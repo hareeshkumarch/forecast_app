@@ -73,7 +73,7 @@ from app.models.enums import (
     PointKind,
     RunStatus,
 )
-from app.services import dataset_service, insight_service, job_runner
+from app.services import audit_service, dataset_service, insight_service, job_runner
 from app.services.job_runner import ProgressEvent, as_utc, executors, publish_progress
 
 logger = get_logger(__name__)
@@ -880,6 +880,7 @@ async def run_attempt(attempt: Attempt, work: Awaitable[RunStatus]) -> RunStatus
         if _held.get(attempt.run_id) is attempt:
             _held.pop(attempt.run_id, None)
         _attempt.reset(context)
+        await audit_service.record_run_finish(attempt.run_id)
 
 
 def _requeued(now: datetime) -> dict[str, Any]:

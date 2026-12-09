@@ -50,6 +50,7 @@ from app.schemas.forecast import (
 )
 from app.services import (
     accuracy_service,
+    audit_service,
     diagnostic_service,
     forecast_service,
     retention_service,
@@ -105,10 +106,12 @@ async def list_runs(
     status_code=status.HTTP_202_ACCEPTED,
     summary="Start a forecast run",
 )
+@audit_service.audited("forecast_run", "start")
 async def start_run(
     payload: ForecastRunRequest,
     session: SessionDep,
     user: CurrentUser,
+    request: Request,
     idempotency_key: Annotated[
         str | None, Header(alias="Idempotency-Key", min_length=8, max_length=128)
     ] = None,
@@ -123,6 +126,14 @@ async def start_run(
         aggregation=payload.aggregation,
         unit=payload.unit,
         **payload.shared_settings(),
+    )
+    audit_service.note(
+        request,
+        resource_id=run.id,
+        name=run.name,
+        dataset_id=payload.dataset_id,
+        target=run.target_column,
+        joined_existing=not created,
     )
 
     if not created:
@@ -219,9 +230,12 @@ async def preview_retention(session: SessionDep) -> RetentionRead:
         "showing, and any run a saved scenario refers to are never removed."
     ),
 )
-async def run_retention(user: CurrentUser) -> RetentionRead:
+@audit_service.audited("forecast_run", "retention")
+async def run_retention(user: CurrentUser, request: Request) -> RetentionRead:
     logger.info("Retention pass requested by %s", user.email or "an anonymous caller")
-    return _retention(await retention_service.sweep(force=True))
+    swept = _retention(await retention_service.sweep(force=True))
+    audit_service.note(request, removed=[row.run_id for row in swept.runs])
+    return swept
 
 
 @router.post(
@@ -229,8 +243,10 @@ async def run_retention(user: CurrentUser) -> RetentionRead:
     response_model=ForecastRunRead,
     summary="Cancel a queued or running forecast",
 )
-async def cancel_run(run_id: uuid.UUID, session: SessionDep) -> ForecastRunRead:
+@audit_service.audited("forecast_run", "cancel", key="run_id")
+async def cancel_run(run_id: uuid.UUID, session: SessionDep, request: Request) -> ForecastRunRead:
     run = await forecast_service.cancel_run(session, run_id)
+    audit_service.note(request, name=run.name)
     return ForecastRunRead.model_validate(run)
 
 
@@ -240,9 +256,11 @@ async def cancel_run(run_id: uuid.UUID, session: SessionDep) -> ForecastRunRead:
     status_code=status.HTTP_202_ACCEPTED,
     summary="Retry a failed forecast with the same configuration",
 )
+@audit_service.audited("forecast_run", "retry", key="run_id")
 async def retry_run(
     run_id: uuid.UUID,
     session: SessionDep,
+    request: Request,
     idempotency_key: Annotated[
         str | None, Header(alias="Idempotency-Key", min_length=8, max_length=128)
     ] = None,
@@ -251,6 +269,7 @@ async def retry_run(
     if existing is not None:
         return ForecastRunRead.model_validate(existing)
     run = await forecast_service.retry_run(session, run_id, idempotency_key=idempotency_key)
+    audit_service.note(request, name=run.name, retried_as=run.id)
     await session.commit()
     await forecast_service.dispatch_run(session, run)
     return ForecastRunRead.model_validate(run)
@@ -261,7 +280,10 @@ async def retry_run(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Clear a finished forecast run",
 )
-async def delete_run(run_id: uuid.UUID, session: SessionDep) -> Response:
+@audit_service.audited("forecast_run", "delete", key="run_id")
+async def delete_run(run_id: uuid.UUID, session: SessionDep, request: Request) -> Response:
+    run = await forecast_service.get_run(session, run_id)
+    audit_service.note(request, name=run.name)
     await forecast_service.delete_run(session, run_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -417,15 +439,24 @@ async def get_score(
     response_model=ScorecardResponse,
     summary="Score this forecast against actuals that have since arrived",
 )
+@audit_service.audited("forecast_run", "score", key="run_id")
 async def score(
     run_id: uuid.UUID,
     session: SessionDep,
+    request: Request,
     payload: ScoreRequest | None = None,
     limit: int = Query(default=SCORE_SERIES_LIMIT, ge=0, le=MAX_SCORE_SERIES),
 ) -> ScorecardResponse:
     run = await forecast_service.get_run(session, run_id)
+    audit_service.note(request, name=run.name)
     card = await scoring_service.score_run(
         session, run_id, dataset_id=payload.dataset_id if payload else None
+    )
+    audit_service.note(
+        request,
+        actuals=card.source_dataset_name,
+        scored_periods=card.scored_periods,
+        wmape=card.wmape,
     )
     await session.commit()
     return _scorecard(card, run.target_column, limit)
@@ -467,12 +498,16 @@ async def list_scenarios(run_id: uuid.UUID, session: SessionDep) -> list[SavedSc
     status_code=status.HTTP_201_CREATED,
     summary="Simulate and save a named scenario",
 )
+@audit_service.audited("scenario", "save", key="run_id")
 async def save_scenario(
     run_id: uuid.UUID,
     payload: SavedScenarioCreate,
     session: SessionDep,
+    request: Request,
 ) -> SavedScenarioRead:
+    audit_service.note(request, name=payload.name)
     scenario = await scenario_service.save_scenario(session, run_id, payload)
+    audit_service.note(request, resource_id=scenario.id, run_id=run_id)
     await session.commit()
     return SavedScenarioRead.model_validate(scenario)
 
@@ -482,11 +517,14 @@ async def save_scenario(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a saved scenario",
 )
+@audit_service.audited("scenario", "delete", key="scenario_id")
 async def delete_scenario(
     run_id: uuid.UUID,
     scenario_id: uuid.UUID,
     session: SessionDep,
+    request: Request,
 ) -> Response:
+    audit_service.note(request, run_id=run_id)
     await scenario_service.delete_scenario(session, run_id, scenario_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

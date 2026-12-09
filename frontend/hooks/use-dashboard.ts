@@ -15,7 +15,7 @@ import { setCurrencySymbol } from "@/lib/format";
 import { llmRunFields, loadLlmConfig, type LlmConfig } from "@/lib/llm-config";
 import { toast } from "@/stores/toast-store";
 import { useDashboardFilters, useUiStore } from "@/stores/ui-store";
-import type { CombinedSelection, DatasetQuery, RunQuery } from "@/lib/api";
+import type { AuditQuery, CombinedSelection, DatasetQuery, RunQuery } from "@/lib/api";
 import type {
   AccessRole,
   AccessStatus,
@@ -71,6 +71,7 @@ const queryKeys = {
   run: (id: string) => ["forecasts", id] as const,
   batch: (id: string) => ["forecast-batches", id] as const,
   combinedReport: (selection: CombinedSelection) => ["combined-report", selection] as const,
+  dataAudit: (query: AuditQuery) => ["audit", "changes", query] as const,
   runMetrics: (id: string) => ["forecasts", id, "metrics"] as const,
   runPoints: (id: string, start?: string | null, end?: string | null, seriesId?: string | null) =>
     ["forecasts", id, "points", start ?? null, end ?? null, seriesId ?? null] as const,
@@ -842,6 +843,14 @@ export function useRetryForecastBatch() {
       void client.invalidateQueries({ queryKey: queryKeys.allRuns });
     },
     onError: (error: unknown) => toast.error("Could not retry the batch", errorMessage(error)),
+  });
+}
+
+export function useDataAudit(query: AuditQuery) {
+  return useQuery({
+    queryKey: queryKeys.dataAudit(query),
+    queryFn: ({ signal }) => api.getDataAudit(query, signal),
+    placeholderData: keepPreviousData,
   });
 }
 

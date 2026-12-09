@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
 
 from app.api.deps import CurrentUser, SessionDep
 from app.schemas.forecast import (
@@ -12,7 +12,7 @@ from app.schemas.forecast import (
     ForecastBatchRequest,
     ForecastRunRead,
 )
-from app.services import batch_service, forecast_service, user_service
+from app.services import audit_service, batch_service, forecast_service, user_service
 
 router = APIRouter(prefix="/forecast-batches", tags=["forecasts"])
 
@@ -47,9 +47,16 @@ def _read(state: batch_service.BatchState) -> ForecastBatchRead:
         "If any measure is refused, none of the runs is started."
     ),
 )
+@audit_service.audited("forecast_batch", "start")
 async def start_batch(
-    payload: ForecastBatchRequest, session: SessionDep, user: CurrentUser
+    payload: ForecastBatchRequest, session: SessionDep, user: CurrentUser, request: Request
 ) -> ForecastBatchRead:
+    audit_service.note(
+        request,
+        name=payload.name,
+        dataset_id=payload.dataset_id,
+        measures=[measure.target_column for measure in payload.measures],
+    )
     batch, runs = await batch_service.create_batch(
         session,
         dataset_id=payload.dataset_id,
@@ -57,6 +64,9 @@ async def start_batch(
         measures=[measure.model_dump(mode="json") for measure in payload.measures],
         created_by_user_id=await user_service.owner_id(session, user),
         **payload.shared_settings(),
+    )
+    audit_service.note(
+        request, resource_id=batch.id, name=batch.name, runs=[run.id for run in runs]
     )
     await session.commit()
     for run in runs:
@@ -85,8 +95,12 @@ async def get_batch(batch_id: uuid.UUID, session: SessionDep) -> ForecastBatchRe
     status_code=status.HTTP_202_ACCEPTED,
     summary="Retry the measures of a batch whose latest run failed",
 )
-async def retry_batch(batch_id: uuid.UUID, session: SessionDep) -> ForecastBatchRead:
+@audit_service.audited("forecast_batch", "retry", key="batch_id")
+async def retry_batch(
+    batch_id: uuid.UUID, session: SessionDep, request: Request
+) -> ForecastBatchRead:
     runs = await batch_service.retry_failed(session, batch_id)
+    audit_service.note(request, retried=[run.target_column for run in runs])
     await session.commit()
     for run in runs:
         await forecast_service.dispatch_run(session, run)

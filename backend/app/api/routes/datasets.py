@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 
 from app.api.deps import CurrentUser, SessionDep
 from app.core.config import settings
@@ -26,7 +26,13 @@ from app.schemas.dataset import (
     MappingAcceptRequest,
     MappingProposalRead,
 )
-from app.services import dataset_service, forecast_service, mapping_service, user_service
+from app.services import (
+    audit_service,
+    dataset_service,
+    forecast_service,
+    mapping_service,
+    user_service,
+)
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
@@ -72,15 +78,18 @@ async def list_datasets(
         "is merely ambiguous comes back with questions to answer."
     ),
 )
+@audit_service.audited("dataset", "upload")
 async def upload_dataset(
     session: SessionDep,
     user: CurrentUser,
+    request: Request,
     file: UploadFile = File(..., description="CSV or XLSX, 20 MB maximum."),
     name: str | None = Form(default=None),
     date_order: Literal["auto", "day_first", "month_first"] = Form(default="auto"),
 ) -> DatasetUploadResponse:
     if not file.filename:
         raise ValidationError("The upload is missing a filename.")
+    audit_service.note(request, name=name or file.filename, file=file.filename)
 
     chunks: list[bytes] = []
     total = 0
@@ -105,6 +114,7 @@ async def upload_dataset(
         day_first={"day_first": True, "month_first": False}.get(date_order),
         created_by_user_id=await user_service.owner_id(session, user),
     )
+    audit_service.note(request, resource_id=dataset.id, name=dataset.name, rows=dataset.row_count)
 
     return DatasetUploadResponse(
         dataset=DatasetDetail.model_validate(dataset),
@@ -130,9 +140,11 @@ async def get_profile(dataset_id: uuid.UUID, session: SessionDep) -> DatasetProf
     response_model=DatasetDetail,
     summary="Set the time column, target, frequency and horizon",
 )
+@audit_service.audited("dataset", "configure", key="dataset_id")
 async def configure_dataset(
-    dataset_id: uuid.UUID, payload: DatasetConfigureRequest, session: SessionDep
+    dataset_id: uuid.UUID, payload: DatasetConfigureRequest, session: SessionDep, request: Request
 ) -> DatasetDetail:
+    audit_service.note(request, changed=sorted(payload.model_fields_set))
     dataset = await dataset_service.configure(
         session,
         dataset_id,
@@ -142,6 +154,7 @@ async def configure_dataset(
         horizon=payload.horizon,
         name=payload.name,
     )
+    audit_service.note(request, name=dataset.name)
     return DatasetDetail.model_validate(dataset)
 
 
@@ -151,15 +164,19 @@ async def configure_dataset(
     response_class=Response,
     summary="Delete a dataset",
 )
+@audit_service.audited("dataset", "delete", key="dataset_id")
 async def delete_dataset(
     dataset_id: uuid.UUID,
     session: SessionDep,
+    request: Request,
     confirm: bool = Query(
         default=False,
         description="Also delete the dataset's forecast runs and the actuals other runs were "
         "scored against. Without it, a dataset with dependent results is refused with 409.",
     ),
 ) -> Response:
+    dataset = await dataset_service.get_dataset(session, dataset_id)
+    audit_service.note(request, name=dataset.name, confirm=confirm)
     await dataset_service.delete_dataset(session, dataset_id, confirm=confirm)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -273,9 +290,21 @@ async def get_mapping(dataset_id: uuid.UUID, session: SessionDep) -> MappingProp
         "the dataset's time column, target column and frequency at what was accepted."
     ),
 )
+@audit_service.audited("mapping", "accept", key="dataset_id")
 async def accept_mapping(
-    dataset_id: uuid.UUID, payload: MappingAcceptRequest, session: SessionDep
+    dataset_id: uuid.UUID, payload: MappingAcceptRequest, session: SessionDep, request: Request
 ) -> MappingProposalRead:
+    dataset = await dataset_service.get_dataset(session, dataset_id)
+    audit_service.note(
+        request,
+        name=dataset.name,
+        target=payload.target_col,
+        time=payload.date_col,
+        series=payload.series_keys,
+        drivers=payload.covariates,
+        frequency=payload.frequency,
+        aggregation=payload.aggregation,
+    )
     proposal = await mapping_service.accept(
         session,
         dataset_id,

@@ -33,7 +33,7 @@ from app.schemas.dashboard import (
     LlmCheckResponse,
     LlmCredentials,
 )
-from app.services import dashboard_service, forecast_service, insight_service
+from app.services import audit_service, dashboard_service, forecast_service, insight_service
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -207,16 +207,21 @@ async def insights(
     response_model=InsightRewriteResponse,
     summary="Re-say this run's insights in the configured model's words",
 )
+@audit_service.audited("insights", "rewrite")
 async def rewrite_insights(
-    session: SessionDep, payload: InsightRewriteRequest
+    session: SessionDep, payload: InsightRewriteRequest, request: Request
 ) -> InsightRewriteResponse:
     run = await forecast_service.resolve_run(session, payload.run_id)
     if run is None:
         raise NotFoundError("There is no completed forecast to write insights for yet.")
+    audit_service.note(request, resource_id=run.id, name=run.name)
 
     config = payload.model_dump(exclude={"run_id"})
     require_approved_destination(config)
     outcome = await insight_service.rewrite(session, run.id, config)
+    audit_service.note(
+        request, rewritten=outcome.rewritten, provider=outcome.provider, model=outcome.model
+    )
     forget_run(run.id)
     stored = await dashboard_service.insights(session, _query_for(run.id))
 
@@ -236,10 +241,14 @@ async def rewrite_insights(
     response_model=InsightRewriteResponse,
     summary="Put the platform's own wording back",
 )
-async def plain_insights(session: SessionDep, query: DashboardQueryDep) -> InsightRewriteResponse:
+@audit_service.audited("insights", "reset")
+async def plain_insights(
+    session: SessionDep, query: DashboardQueryDep, request: Request
+) -> InsightRewriteResponse:
     run = await forecast_service.resolve_run(session, query.run_id)
     if run is None:
         raise NotFoundError("There is no completed forecast to write insights for yet.")
+    audit_service.note(request, resource_id=run.id, name=run.name)
 
     restored = await insight_service.reset(session, run.id)
     forget_run(run.id)

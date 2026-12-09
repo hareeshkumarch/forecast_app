@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Request, Response, status
 
 from app.api.deps import SessionDep
 from app.connectors.registry import describe_all, split_submission
@@ -16,7 +16,7 @@ from app.schemas.connector import (
     ConnectorUpdate,
 )
 from app.schemas.dataset import DatasetRead
-from app.services import connector_service
+from app.services import audit_service, connector_service
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
 
@@ -38,7 +38,11 @@ async def connector_types() -> list[dict]:
     status_code=status.HTTP_201_CREATED,
     summary="Create a connector",
 )
-async def create_connector(payload: ConnectorCreate, session: SessionDep) -> ConnectorRead:
+@audit_service.audited("connector", "create")
+async def create_connector(
+    payload: ConnectorCreate, session: SessionDep, request: Request
+) -> ConnectorRead:
+    audit_service.note(request, name=payload.name, type=payload.type.value)
     submission: dict[str, object] = {
         **payload.config.model_dump(exclude_none=True),
         **payload.credentials,
@@ -52,6 +56,7 @@ async def create_connector(payload: ConnectorCreate, session: SessionDep) -> Con
         config=config,
         credentials=credentials,
     )
+    audit_service.note(request, resource_id=connector.id)
     return connector_service.to_read_model(connector)
 
 
@@ -94,10 +99,12 @@ async def get_connector(connector_id: uuid.UUID, session: SessionDep) -> Connect
 
 
 @router.patch("/{connector_id}", response_model=ConnectorRead, summary="Update a connector")
+@audit_service.audited("connector", "update", key="connector_id")
 async def update_connector(
-    connector_id: uuid.UUID, payload: ConnectorUpdate, session: SessionDep
+    connector_id: uuid.UUID, payload: ConnectorUpdate, session: SessionDep, request: Request
 ) -> ConnectorRead:
     connector = await connector_service.get_connector(session, connector_id)
+    audit_service.note(request, name=connector.name, changed=sorted(payload.model_fields_set))
 
     config: dict | None = None
     credentials: dict[str, str] | None = None
@@ -123,7 +130,12 @@ async def update_connector(
     response_class=Response,
     summary="Delete a connector",
 )
-async def delete_connector(connector_id: uuid.UUID, session: SessionDep) -> Response:
+@audit_service.audited("connector", "delete", key="connector_id")
+async def delete_connector(
+    connector_id: uuid.UUID, session: SessionDep, request: Request
+) -> Response:
+    connector = await connector_service.get_connector(session, connector_id)
+    audit_service.note(request, name=connector.name)
     await connector_service.delete_connector(session, connector_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -144,9 +156,16 @@ async def list_schemas(connector_id: uuid.UUID, session: SessionDep) -> Connecto
     status_code=status.HTTP_201_CREATED,
     summary="Import a table into a dataset",
 )
+@audit_service.audited("connector", "import", key="connector_id")
 async def import_table(
-    connector_id: uuid.UUID, payload: ConnectorImportRequest, session: SessionDep
+    connector_id: uuid.UUID, payload: ConnectorImportRequest, session: SessionDep, request: Request
 ) -> DatasetRead:
+    audit_service.note(
+        request,
+        table=payload.table_name,
+        schema=payload.schema_name,
+        custom_query=payload.query is not None,
+    )
     dataset = await connector_service.import_dataset(
         session,
         connector_id,
@@ -156,4 +175,5 @@ async def import_table(
         dataset_name=payload.dataset_name,
         row_limit=payload.row_limit,
     )
+    audit_service.note(request, dataset_id=dataset.id, dataset=dataset.name)
     return DatasetRead.model_validate(dataset)

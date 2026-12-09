@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.deps import current_user, permitted
 from app.api.routes import (
+    audit,
     auth,
     batches,
     connectors,
@@ -33,6 +34,7 @@ from app.core.middleware import (
 from app.database.session import active_target, engine
 from app.insights.llm import llm_enabled
 from app.schemas.common import ErrorResponse
+from app.services.audit_service import DataAuditMiddleware
 from app.services.forecast_service import release_held_attempts
 from app.services.job_runner import executors
 from app.services.mail_sender import sender as mail_sender
@@ -156,6 +158,7 @@ app = FastAPI(
     },
 )
 
+app.add_middleware(DataAuditMiddleware)
 app.add_middleware(
     ConcurrencyLimitMiddleware,
     limit=settings.max_concurrent_requests,
@@ -198,6 +201,7 @@ api.include_router(dashboard.router, dependencies=guarded)
 api.include_router(dashboard.insights_router, dependencies=guarded)
 api.include_router(exports.router, dependencies=guarded)
 api.include_router(reports.router, dependencies=guarded)
+api.include_router(audit.router, dependencies=guarded)
 api.include_router(usage.router, dependencies=guarded)
 
 app.include_router(api)

@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"] = Field(
         default="development", alias="APP_ENV"
     )
+    workspace_name: str = Field(default="default", alias="WORKSPACE_NAME")
     log_level: str = "INFO"
     log_format: Literal["text", "json"] = "text"
 

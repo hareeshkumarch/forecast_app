@@ -2,10 +2,12 @@ import type {
   DiagnosticReport,
   AccuracyReport,
   ApiErrorBody,
+  AuditOutcome,
   BatchMeasure,
   BreakdownResponse,
   CapabilitiesResponse,
   CombinedReport,
+  DataAuditPage,
   Connector,
   ConnectorSchemaList,
   ConnectorTestResult,
@@ -590,6 +592,17 @@ export const getForecastBatch = (id: string, signal?: AbortSignal) =>
 
 export const retryForecastBatch = (id: string) =>
   request<ForecastBatch>(`/api/forecast-batches/${id}/retry`, { method: "POST" });
+
+export type AuditQuery = {
+  resource_type?: string;
+  outcome?: AuditOutcome;
+  actor?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export const getDataAudit = (query: AuditQuery, signal?: AbortSignal) =>
+  request<DataAuditPage>(`/api/audit/changes${buildQuery(query)}`, { signal });
 
 export type CombinedSelection = { batch_id?: string; run_ids?: string[] };
 

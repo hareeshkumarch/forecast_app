@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 
+import { DataChanges } from "@/components/account/data-changes";
 import {
   Badge,
   Button,
@@ -71,6 +72,7 @@ export function AccountWorkspace() {
 
         {isPending ? <Skeleton className="h-32 w-full" /> : <Profile />}
         {me?.is_admin ? <People /> : null}
+        {me?.is_admin || me?.authenticated === false ? <DataChanges /> : null}
       </div>
     </main>
   );

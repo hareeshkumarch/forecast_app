@@ -352,6 +352,32 @@ export interface ForecastBatch {
   state: "running" | "completed" | "partial" | "failed";
 }
 
+export type AuditOutcome = "succeeded" | "refused" | "failed";
+
+export interface DataAuditEntry {
+  id: string;
+  at: string;
+  workspace: string;
+  actor_email: string | null;
+  resource_type: string;
+  resource_id: string | null;
+  resource_name: string | null;
+  action: string;
+  outcome: AuditOutcome;
+  status_code: number | null;
+  request_id: string | null;
+  detail: Record<string, unknown> | null;
+}
+
+export interface DataAuditPage {
+  workspace: string;
+  total: number;
+  limit: number;
+  offset: number;
+  resource_types: string[];
+  rows: DataAuditEntry[];
+}
+
 export type CombinedInclusion = "included" | "incomplete" | "incompatible";
 
 export interface CombinedValidation {

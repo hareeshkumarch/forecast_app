@@ -823,3 +823,26 @@ class AccessAudit(UUIDPrimaryKeyMixin, Base):
         Index("ix_access_audit_at", "at"),
         Index("ix_access_audit_subject", "subject_email"),
     )
+
+
+class DataAudit(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "data_audit"
+
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+    workspace: Mapped[str] = mapped_column(String(80), nullable=False)
+    actor_email: Mapped[str | None] = mapped_column(Text)
+    resource_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(64))
+    resource_name: Mapped[str | None] = mapped_column(Text)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    status_code: Mapped[int | None] = mapped_column(Integer)
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    detail: Mapped[dict | None] = mapped_column(JSONType)
+
+    __table_args__ = (
+        Index("ix_data_audit_at", "at"),
+        Index("ix_data_audit_resource", "resource_type", "resource_id"),
+    )
