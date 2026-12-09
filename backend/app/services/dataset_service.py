@@ -13,7 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core import object_store
 from app.core.config import settings
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.core.storage import file_exists, remove_file
 from app.datasets import quality, queries, refusal
@@ -24,13 +24,14 @@ from app.datasets.profiler import (
     profile_frame,
     suggestions,
 )
-from app.models.entities import Dataset, DatasetColumn
+from app.models.entities import Dataset, DatasetColumn, ForecastRun
 from app.models.enums import (
     ColumnRole,
     DatasetStatus,
     ForecastFrequency,
     GapFill,
     MeasureAggregation,
+    RunStatus,
 )
 from app.schemas.dataset import ColumnSuggestion, DatasetColumnRead, DatasetProfile
 
@@ -447,15 +448,63 @@ async def profile_stored(session: AsyncSession, dataset_id: uuid.UUID) -> Datase
     )
 
 
-async def delete_dataset(session: AsyncSession, dataset_id: uuid.UUID) -> None:
+FILE_REMOVAL_ATTEMPTS = 3
+
+
+async def delete_dataset(
+    session: AsyncSession, dataset_id: uuid.UUID, *, confirm: bool = False
+) -> None:
+    from app.services import forecast_service
+
     dataset = await get_dataset(session, dataset_id)
+    await session.execute(select(Dataset.id).where(Dataset.id == dataset.id).with_for_update())
+
+    statuses = list(
+        await session.scalars(
+            select(ForecastRun.status).where(ForecastRun.dataset_id == dataset.id)
+        )
+    )
+    active = sum(status in (RunStatus.PENDING, RunStatus.RUNNING) for status in statuses)
+    if active:
+        raise ConflictError(
+            f"{active} forecast run(s) on this dataset are still queued or running. Cancel them "
+            "or let them finish before deleting it.",
+            detail={"active_runs": active},
+        )
+
+    scorecards = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(ForecastRun)
+            .where(ForecastRun.scored_dataset_id == dataset.id)
+            .where(ForecastRun.dataset_id != dataset.id)
+        )
+        or 0
+    )
+    if (statuses or scorecards) and not confirm:
+        raise ConflictError(
+            f"Deleting this dataset also deletes its {len(statuses)} forecast run(s) and removes "
+            f"the actuals behind {scorecards} other run(s)' scorecards. Repeat the request with "
+            "confirm=true to go ahead.",
+            detail={"forecast_runs": len(statuses), "scored_runs": scorecards},
+        )
+
     files = [dataset.parquet_path, dataset.raw_path]
-
+    removed_runs = await forecast_service.delete_runs_of_dataset(session, dataset.id)
     await session.execute(delete(Dataset).where(Dataset.id == dataset.id))
-    await session.flush()
+    await session.commit()
 
+    await removed_runs.clean_up()
     for path in files:
-        await remove_file(path)
+        await _remove_with_retry(path)
+
+
+async def _remove_with_retry(path: str | None) -> None:
+    for attempt in range(FILE_REMOVAL_ATTEMPTS):
+        if await remove_file(path):
+            return
+        await asyncio.sleep(0.2 * (attempt + 1))
+    logger.warning("Left %s behind after deleting its dataset; remove it by hand.", path)
 
 
 def dimension_columns(dataset: Dataset) -> list[str]:

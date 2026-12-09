@@ -149,8 +149,16 @@ async def configure_dataset(
     response_class=Response,
     summary="Delete a dataset",
 )
-async def delete_dataset(dataset_id: uuid.UUID, session: SessionDep) -> Response:
-    await dataset_service.delete_dataset(session, dataset_id)
+async def delete_dataset(
+    dataset_id: uuid.UUID,
+    session: SessionDep,
+    confirm: bool = Query(
+        default=False,
+        description="Also delete the dataset's forecast runs and the actuals other runs were "
+        "scored against. Without it, a dataset with dependent results is refused with 409.",
+    ),
+) -> Response:
+    await dataset_service.delete_dataset(session, dataset_id, confirm=confirm)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

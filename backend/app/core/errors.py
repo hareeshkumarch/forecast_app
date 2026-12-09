@@ -37,6 +37,11 @@ class ValidationError(AppError):
     code = "validation_error"
 
 
+class ConflictError(AppError):
+    status_code = 409
+    code = "conflict"
+
+
 class UnsupportedFileError(AppError):
     status_code = 415
     code = "unsupported_file"

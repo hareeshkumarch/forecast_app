@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, deleteConnector, filterParams, getSummary, listConnectors } from "@/lib/api";
+import {
+  ApiError,
+  datasetDependents,
+  deleteConnector,
+  deleteDataset,
+  filterParams,
+  getSummary,
+  listConnectors,
+} from "@/lib/api";
 import { errorMessage, errorTitle, isRetryable } from "@/lib/errors";
 
 function mockFetch(status: number, body: unknown, ok = status < 400, headers: HeadersInit = {}) {
@@ -137,6 +145,40 @@ describe("request handling", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(0);
     expect((error as ApiError).isRetryable).toBe(true);
+  });
+});
+
+describe("dataset deletion", () => {
+  it("only asks the server to delete dependents once the user has confirmed", async () => {
+    const spy = mockFetch(204, null);
+
+    await deleteDataset({ id: "abc" });
+    await deleteDataset({ id: "abc", confirm: true });
+
+    expect(spy.mock.calls[0]?.[0]).not.toContain("confirm");
+    expect(spy.mock.calls[1]?.[0]).toContain("/api/datasets/abc?confirm=true");
+  });
+
+  it("reads the dependents a refused deletion reports", async () => {
+    mockFetch(409, {
+      error: {
+        code: "conflict",
+        message: "Deleting this dataset also deletes its 2 forecast run(s).",
+        detail: { forecast_runs: 2, scored_runs: 1 },
+      },
+    });
+
+    const failure = await deleteDataset({ id: "abc" }).catch((error: unknown) => error);
+
+    expect(datasetDependents(failure)).toEqual({ forecastRuns: 2, scoredRuns: 1 });
+  });
+
+  it("leaves other refusals to the usual error message", () => {
+    const busy = new ApiError(409, "conflict", "Still running.", { active_runs: 1 });
+
+    expect(datasetDependents(busy)).toBeNull();
+    expect(datasetDependents(new ApiError(404, "not_found", "Gone.", {}))).toBeNull();
+    expect(datasetDependents(new Error("offline"))).toBeNull();
   });
 });
 

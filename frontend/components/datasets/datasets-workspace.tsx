@@ -18,6 +18,7 @@ import { SortableHeader, type SortState } from "@/components/ui/sortable-header"
 import { useApiFeatures, useDatasets, useDeleteDataset } from "@/hooks/use-dashboard";
 import { useDebounced } from "@/hooks/use-debounced";
 import { pageRange, usePageInRange } from "@/hooks/use-paged";
+import { datasetDependents, type DatasetDependents } from "@/lib/api";
 import { formatBytes, formatDateRange, formatRelativeTime, humanizeKey } from "@/lib/format";
 import { labelGranularity } from "@/lib/periods";
 import { cn } from "@/lib/utils";
@@ -105,10 +106,25 @@ export function DatasetsWorkspace() {
   async function handleRemove(dataset: Dataset) {
     const confirmed = await confirm({
       title: "Delete this dataset?",
-      message: `"${dataset.name}" will be deleted along with the uploaded file. Any forecast built from it is removed too.`,
+      message: `"${dataset.name}" will be deleted along with the uploaded file.`,
       confirmLabel: "Delete dataset",
     });
-    if (confirmed) remove.mutate(dataset.id);
+    if (!confirmed) return;
+    remove.mutate(
+      { id: dataset.id },
+      {
+        onError: async (error) => {
+          const dependents = datasetDependents(error);
+          if (!dependents) return;
+          const alsoDelete = await confirm({
+            title: "Delete its forecasts too?",
+            message: describeDependents(dataset.name, dependents),
+            confirmLabel: "Delete dataset and forecasts",
+          });
+          if (alsoDelete) remove.mutate({ id: dataset.id, confirm: true });
+        },
+      },
+    );
   }
 
   return (
@@ -381,4 +397,17 @@ export function DatasetsWorkspace() {
       <CoverageModal dataset={inspecting} onClose={() => setInspecting(null)} />
     </main>
   );
+}
+
+function describeDependents(name: string, { forecastRuns, scoredRuns }: DatasetDependents): string {
+  const parts = [];
+  if (forecastRuns) {
+    parts.push(`its ${forecastRuns} forecast ${forecastRuns === 1 ? "run" : "runs"} are deleted with it`);
+  }
+  if (scoredRuns) {
+    parts.push(
+      `${scoredRuns} other ${scoredRuns === 1 ? "forecast loses" : "forecasts lose"} the actuals they were scored against`,
+    );
+  }
+  return `If you delete "${name}", ${parts.join(" and ")}. This cannot be undone.`;
 }

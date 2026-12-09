@@ -788,34 +788,61 @@ def _record_terminal(
         metrics.forecast_run_seconds.observe(elapsed)
 
 
+@dataclass(slots=True)
+class RemovedRuns:
+    run_ids: list[uuid.UUID]
+    task_ids: list[str]
+    export_paths: list[Path]
+
+    async def clean_up(self) -> None:
+        from app.services.progress_relay import forget_progress
+
+        for run_id in self.run_ids:
+            await forget_progress(run_id)
+            cache.forget_run(run_id)
+
+        if settings.distributed and self.task_ids:
+            from app.workers.celery_app import celery_app
+
+            for task_id in self.task_ids:
+                try:
+                    await asyncio.to_thread(celery_app.backend.forget, task_id)
+                except Exception:
+                    logger.warning("Could not clear Celery result %s", task_id, exc_info=True)
+
+        await asyncio.gather(*(_remove_export_file(path) for path in self.export_paths))
+
+
+async def _remove_runs(session: AsyncSession, run_ids: list[uuid.UUID]) -> RemovedRuns:
+    exported = await session.scalars(
+        select(ExportJob.file_path).where(ExportJob.run_id.in_(run_ids))
+    )
+    export_paths = [Path(path) for path in exported if path]
+    tasks = await session.scalars(select(ForecastRun.task_id).where(ForecastRun.id.in_(run_ids)))
+    task_ids = [task_id for task_id in tasks if task_id]
+
+    for run_id in run_ids:
+        await _clear_results(session, run_id)
+    await session.execute(delete(ExportJob).where(ExportJob.run_id.in_(run_ids)))
+    await session.execute(delete(ForecastRun).where(ForecastRun.id.in_(run_ids)))
+    return RemovedRuns(run_ids=run_ids, task_ids=task_ids, export_paths=export_paths)
+
+
+async def delete_runs_of_dataset(session: AsyncSession, dataset_id: uuid.UUID) -> RemovedRuns:
+    run_ids = list(
+        await session.scalars(select(ForecastRun.id).where(ForecastRun.dataset_id == dataset_id))
+    )
+    return await _remove_runs(session, run_ids)
+
+
 async def delete_run(session: AsyncSession, run_id: uuid.UUID) -> None:
     run = await get_run_state(session, run_id)
     if run.status not in (RunStatus.COMPLETED, RunStatus.FAILED):
         raise ValidationError("A forecast must finish or be cancelled before it can be cleared.")
 
-    exported = await session.scalars(select(ExportJob.file_path).where(ExportJob.run_id == run_id))
-    export_paths = [Path(path) for path in exported if path]
-    task_id = run.task_id
-
-    await _clear_results(session, run_id)
-    await session.execute(delete(ExportJob).where(ExportJob.run_id == run_id))
-    await session.execute(delete(ForecastRun).where(ForecastRun.id == run_id))
+    removed = await _remove_runs(session, [run_id])
     await session.commit()
-
-    from app.services.progress_relay import forget_progress
-
-    await forget_progress(run_id)
-    cache.forget_run(run_id)
-
-    if settings.distributed and task_id:
-        from app.workers.celery_app import celery_app
-
-        try:
-            await asyncio.to_thread(celery_app.backend.forget, task_id)
-        except Exception:
-            logger.warning("Could not clear Celery result %s", task_id, exc_info=True)
-
-    await asyncio.gather(*(_remove_export_file(path) for path in export_paths))
+    await removed.clean_up()
 
 
 async def _remove_export_file(path: Path) -> None:

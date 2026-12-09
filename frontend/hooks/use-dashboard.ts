@@ -738,7 +738,10 @@ export function useDeleteDataset() {
       void client.invalidateQueries({ queryKey: ["dashboard"] });
       toast.success("File removed", "The upload and anything forecast from it were deleted.");
     },
-    onError: (error: unknown) => toast.error("Could not remove the file", errorMessage(error)),
+    onError: (error: unknown) => {
+      if (api.datasetDependents(error)) return;
+      toast.error("Could not remove the file", errorMessage(error));
+    },
   });
 }
 

@@ -456,8 +456,22 @@ export async function uploadDataset(
   }, LONG_REQUEST_TIMEOUT_MS);
 }
 
-export const deleteDataset = (id: string) =>
-  request<void>(`/api/datasets/${id}`, { method: "DELETE" });
+export const deleteDataset = ({ id, confirm = false }: { id: string; confirm?: boolean }) =>
+  request<void>(`/api/datasets/${id}${buildQuery({ confirm: confirm || null })}`, {
+    method: "DELETE",
+  });
+
+export interface DatasetDependents {
+  forecastRuns: number;
+  scoredRuns: number;
+}
+
+export function datasetDependents(error: unknown): DatasetDependents | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const { forecast_runs: forecastRuns, scored_runs: scoredRuns } = error.detail;
+  if (typeof forecastRuns !== "number" || typeof scoredRuns !== "number") return null;
+  return { forecastRuns, scoredRuns };
+}
 
 export const configureDataset = (
   id: string,
