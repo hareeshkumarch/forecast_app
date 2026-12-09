@@ -216,6 +216,22 @@ class Settings(BaseSettings):
                 )
             if "*" in self.cors_origins:
                 raise ValueError("CORS_ORIGINS cannot contain '*' in production.")
+            if not self.auth_enabled:
+                raise ValueError(
+                    "AUTH_ENABLED must be true in production: with it off every guarded route "
+                    "is served to anyone who can reach the API."
+                )
+            if not self.auth_require_approval:
+                raise ValueError(
+                    "AUTH_REQUIRE_APPROVAL must be true in production so a new sign-in waits "
+                    "for an administrator before it can read or change anything."
+                )
+            if not (self.supabase_jwks_url or self.supabase_jwt_secret):
+                raise ValueError(
+                    "Production needs a way to verify sign-in tokens: set SUPABASE_URL to the "
+                    "project's https://<ref>.supabase.co address, or SUPABASE_JWT_SECRET for a "
+                    "project that signs with HS256."
+                )
             if secrets_load.configured and not secrets_load.loaded:
                 raise ValueError(
                     "Infisical is configured but its secrets could not be read "

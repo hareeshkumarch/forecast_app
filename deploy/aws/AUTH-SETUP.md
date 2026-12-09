@@ -1,9 +1,11 @@
 # Turning on Google sign-in
 
-Auth ships **off**. `AUTH_ENABLED` defaults to `false`, so deploying this
-changes nothing until the steps below are done. That is deliberate: the API
-cannot verify a token before a Supabase project is configured to issue one,
-so a default of `true` would answer 401 to every request the moment it shipped.
+Production requires sign-in. With `APP_ENV=production` the API refuses to
+start unless `AUTH_ENABLED=true`, `AUTH_REQUIRE_APPROVAL=true`, and either
+`SUPABASE_URL` (a `https://<ref>.supabase.co` project, whose published key set
+verifies tokens) or `SUPABASE_JWT_SECRET` is set. Development and test
+deployments still default to `AUTH_ENABLED=false`, which is where to prove the
+Google sign-in flow before the production rollout.
 
 ## 1. Supabase
 
@@ -65,7 +67,7 @@ Then redeploy: `sudo /opt/forecast/deploy/aws/update-backend.sh`
 # Still open, and must stay open — the redeploy script polls it
 curl -fsS http://<host>/api/health
 
-# With AUTH_ENABLED=false: 200. With it true: 401.
+# 401 — update-backend.sh checks this after every rollout
 curl -s -o /dev/null -w '%{http_code}\n' http://<host>/api/datasets
 
 # With a real token from the browser (Application → Local Storage → the
@@ -74,9 +76,10 @@ curl -s -o /dev/null -w '%{http_code}\n' \
   -H "Authorization: Bearer <token>" http://<host>/api/datasets
 ```
 
-Flip `AUTH_ENABLED` **after** sign-in is proven to work in the browser, not
-before. The order matters: turn it on first and a misconfigured redirect locks
-everybody out of a working deployment with no way back in but a shell on the box.
+Prove sign-in in the browser on a development deployment before the
+production rollout: a misconfigured redirect locks everybody out, and with
+production refusing to run open there is no way back in but fixing the
+configuration on the box.
 
 ## What is not done yet
 

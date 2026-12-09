@@ -83,12 +83,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             settings.forecast_candidate_workers,
             settings.forecast_model_concurrency,
         )
-    if settings.environment == "production" and not settings.auth_enabled:
+    if settings.environment == "production" and not settings.auth_admin_emails:
         logger.warning(
-            "AUTH_ENABLED is false in production, so every guarded route resolves to the "
-            "anonymous user and this API is served to anyone who can reach it. That is a "
-            "deliberate setting in deploy/aws/env.production.example until Google sign-in is "
-            "proven in a browser — turn it on once it is."
+            "AUTH_ADMIN_EMAILS is empty, so only accounts already given the administrator role "
+            "can approve new sign-ins. On a new deployment nobody can; name at least one address."
         )
     if settings.rate_limit_enabled and not settings.rate_limit_trusted_proxies:
         logger.warning(

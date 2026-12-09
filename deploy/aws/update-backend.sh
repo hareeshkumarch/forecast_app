@@ -90,6 +90,21 @@ done
 echo "==> up"
 echo "$health" | tr ',' '\n' | grep -E '"(status|database_target|unavailable_models)"' | sed 's/^/    /'
 
+case "$health" in
+  *'"auth_enabled":true'*'"auth_requires_approval":true'*) ;;
+  *)
+    echo "!!  the API reports sign-in or approval switched off; production must require both." >&2
+    exit 1
+    ;;
+esac
+PROTECTED_URL="${HEALTH_URL%/health}/datasets"
+anonymous=$(curl -s -o /dev/null -w '%{http_code}' "$PROTECTED_URL" || true)
+if [ "$anonymous" != "401" ]; then
+  echo "!!  $PROTECTED_URL answered $anonymous without a session; expected 401." >&2
+  exit 1
+fi
+echo "==> unauthenticated requests are refused"
+
 # The check this script exists for. An empty list is a complete roster; a
 # populated one means the image built without a model it was supposed to have,
 # and the reason is in the backend log rather than in this response — it is
