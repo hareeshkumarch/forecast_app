@@ -59,6 +59,8 @@ def test_the_configured_list_outranks_the_column() -> None:
         ("POST", "/api/forecasts", Permission.FORECAST_RUN),
         ("POST", "/api/forecasts/x/scenarios", Permission.FORECAST_RUN),
         ("DELETE", "/api/forecasts/x", Permission.FORECAST_DELETE),
+        ("POST", "/api/forecast-batches", Permission.FORECAST_RUN),
+        ("POST", "/api/forecast-batches/x/retry", Permission.FORECAST_RUN),
         ("POST", "/api/connectors", Permission.CONNECTOR_MANAGE),
         ("DELETE", "/api/connectors/x", Permission.CONNECTOR_MANAGE),
         ("GET", "/api/auth/users", Permission.READ),
