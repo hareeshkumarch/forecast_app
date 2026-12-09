@@ -703,6 +703,7 @@ export interface CoveragePoint {
   n_observations: number;
   measurable: boolean;
   holds: boolean;
+  mean_width: number | null;
 }
 
 export interface ValueAdd {

@@ -136,11 +136,12 @@ const ACCURACY = {
     {
       nominal: 0.95,
       horizon: 1,
-      observed: 93.0,
+      observed: 0.93,
       gap_pp: -2.0,
       n_observations: 24,
       measurable: true,
       holds: true,
+      mean_width: 410.0,
     },
   ],
   coverage_tolerance_pp: 5,

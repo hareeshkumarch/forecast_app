@@ -20,6 +20,7 @@ class CoveragePoint:
     horizon: int
     observed: float
     n_observations: int
+    mean_width: float = float("nan")
 
     @property
     def gap_pp(self) -> float:
@@ -70,6 +71,7 @@ class CoverageReport:
                 "n_observations": point.n_observations,
                 "measurable": point.measurable,
                 "holds": point.holds,
+                "mean_width": _round_or_none(point.mean_width),
             }
             for point in self.points
         ]
@@ -106,6 +108,7 @@ def measure_coverage(
                 horizon=horizon,
                 observed=inside / len(members),
                 n_observations=len(members),
+                mean_width=2.0 * halfwidth,
             )
         )
     return report
@@ -142,6 +145,7 @@ def realised_coverage(intervals: Iterable[Interval], nominal: float) -> Coverage
                 horizon=horizon,
                 observed=sum(1 for member in members if member.contains) / len(members),
                 n_observations=len(members),
+                mean_width=float(np.mean([member.upper - member.lower for member in members])),
             )
         )
     return report
@@ -257,7 +261,7 @@ def calibrate(
 
 
 def _round_or_none(value: float) -> float | None:
-    return None if not np.isfinite(value) else round(value, 2)
+    return None if not np.isfinite(value) else round(float(value), 2)
 
 
 def gaussian_halfwidths(

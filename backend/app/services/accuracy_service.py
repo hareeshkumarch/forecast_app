@@ -425,6 +425,14 @@ def _backtest_interval_caveats(diagnostics: dict[str, object], nominal: float | 
     if nominal is None or not isinstance(check, dict) or not check.get("measured"):
         return []
 
+    stated = f"{nominal * 100:.0f}%"
+    seen = check.get("served_pooled_observations")
+    if check.get("sufficient_evidence") is False:
+        return [
+            f"The {stated} range could only be checked against {seen or 0} held-out period(s) "
+            f"it was not built from, too few to vouch for it. {MIN_COVERAGE_SAMPLE} are needed."
+        ]
+
     if check.get("served_pooled_holds"):
         return []
 
@@ -433,9 +441,14 @@ def _backtest_interval_caveats(diagnostics: dict[str, object], nominal: float | 
         return []
 
     direction = "narrower" if gap < 0 else "wider"
-    seen = check.get("served_pooled_observations")
     evidence = f" over {seen} held-out period(s)" if isinstance(seen, int) and seen else ""
-    return [
-        f"On held-out stretches of your own history the {nominal * 100:.0f}% range came out "
+    caveat = (
+        f"On held-out stretches of your own history the {stated} range came out "
         f"{abs(gap):.0f} points {direction} than it promises{evidence}."
-    ]
+    )
+    if check.get("verdict") == "candidate_holds":
+        caveat += (
+            " A range calibrated only on the stretches before each one did keep its promise, "
+            "so the published range is the one to distrust."
+        )
+    return [caveat]

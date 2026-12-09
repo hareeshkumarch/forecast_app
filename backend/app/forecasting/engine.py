@@ -28,11 +28,11 @@ from app.forecasting.backtest import (
     with_scheme,
 )
 from app.forecasting.calibration import (
+    CoveragePoint,
     HeldOutPoint,
     Interval,
+    apply_halfwidths,
     calibrate,
-    conformal_halfwidths,
-    measure_coverage,
     realised_coverage,
 )
 from app.forecasting.decomposition import Driver, decompose_drivers
@@ -686,9 +686,11 @@ def run_forecast(
         )
         interval_check = _interval_check(
             winner_result,
-            point_forecast,
-            bands,
+            training,
+            values,
             payload.confidence_level,
+            non_negative,
+            profile.demand_class,
         )
 
     metrics = {
@@ -842,71 +844,108 @@ def _held_out(winner: BacktestResult) -> list[HeldOutPoint]:
 
 def _interval_check(
     winner: BacktestResult,
-    point_forecast: FloatArray,
-    bands: IntervalBands,
+    plan: BacktestPlan,
+    values: FloatArray,
     confidence_level: float,
+    non_negative: bool,
+    demand_class: str,
 ) -> dict[str, object]:
-    points = _held_out(winner)
-    if not points:
+    folds = sorted(winner.folds, key=lambda fold: fold.fold)
+    if not folds:
         return {"measured": False, "reason": "No held-out fold produced a comparable pair."}
 
-    lower = np.asarray(bands.lower, dtype=float)
-    upper = np.asarray(bands.upper, dtype=float)
-    reach = lower.size
-    if reach == 0:
-        return {"measured": False, "reason": "This run published no interval to check."}
-
-    clipped = (lower <= 0.0) & (point_forecast > 0.0)
-    below = lower - point_forecast
-    above = upper - point_forecast
-
-    transferable = [
-        (point, min(point.horizon, reach) - 1)
-        for point in points
-        if not clipped[min(point.horizon, reach) - 1]
-    ]
-    transferred = [
-        Interval(
-            horizon=point.horizon,
-            actual=point.actual,
-            lower=point.predicted + float(below[step]),
-            upper=point.predicted + float(above[step]),
+    served: list[Interval] = []
+    candidate: list[Interval] = []
+    for index, fold in enumerate(folds):
+        steps = fold.steps()
+        earlier = BacktestResult(model=winner.model, folds=folds[:index])
+        point = np.zeros(max(steps))
+        point[np.asarray(steps) - 1] = fold.y_pred
+        bands = build_intervals(
+            point,
+            earlier,
+            confidence_level,
+            history=values[: plan.cut_points[fold.fold]],
+            non_negative=non_negative,
         )
-        for point, step in transferable
-    ]
-    served = realised_coverage(transferred, confidence_level)
-    pooled = realised_coverage(
-        (
-            Interval(horizon=1, actual=one.actual, lower=one.lower, upper=one.upper)
-            for one in transferred
-        ),
-        confidence_level,
-    )
-    repaired = calibrate(points, confidence_level)
-    flattened = [HeldOutPoint(horizon=1, actual=p.actual, predicted=p.predicted) for p in points]
-    repaired_pooled = measure_coverage(
-        flattened, conformal_halfwidths(flattened, confidence_level), confidence_level
-    )
+        served.extend(
+            Interval(
+                horizon=step,
+                actual=actual,
+                lower=bands.lower[step - 1],
+                upper=bands.upper[step - 1],
+            )
+            for step, actual in zip(steps, fold.y_true, strict=True)
+        )
 
-    at_all = pooled.points[0] if pooled.points else None
+        seen = _held_out(earlier)
+        if not seen:
+            continue
+        lower, upper = apply_halfwidths(
+            fold.y_pred, steps, calibrate(seen, confidence_level).halfwidths
+        )
+        candidate.extend(
+            Interval(
+                horizon=step,
+                actual=actual,
+                lower=max(low, 0.0) if non_negative else low,
+                upper=high,
+            )
+            for step, actual, low, high in zip(steps, fold.y_true, lower, upper, strict=True)
+        )
+
+    served_report = realised_coverage(served, confidence_level)
+    served_pooled = _pooled(served, confidence_level)
+    candidate_pooled = _pooled(candidate, confidence_level)
 
     return {
         "measured": True,
+        "method": "calibrated_on_earlier_folds_only",
         "nominal": round(confidence_level, 4),
-        "steps_skipped_at_zero": int(clipped.sum()),
-        "served": served.as_dict(),
-        "served_holds": served.holds,
-        "served_worst_gap_pp": _finite_or_none(served.worst_gap_pp),
-        "served_pooled": round(at_all.observed, 4) if at_all else None,
-        "served_pooled_observations": at_all.n_observations if at_all else 0,
-        "served_pooled_holds": pooled.holds,
-        "served_pooled_gap_pp": _finite_or_none(pooled.worst_gap_pp),
+        "demand_class": demand_class,
+        "served": served_report.as_dict(),
+        "served_holds": served_report.holds,
+        "served_worst_gap_pp": _finite_or_none(served_report.worst_gap_pp),
+        **_pooled_fields("served", served_pooled),
+        "candidate": realised_coverage(candidate, confidence_level).as_dict(),
+        **_pooled_fields("candidate", candidate_pooled),
         "conformal_halfwidths": {
-            str(h): round(w, 6) for h, w in sorted(repaired.halfwidths.items())
+            str(step): round(width, 6)
+            for step, width in sorted(
+                calibrate(_held_out(winner), confidence_level).halfwidths.items()
+            )
         },
-        "conformal_worst_gap_pp": _finite_or_none(repaired.after.worst_gap_pp),
-        "conformal_pooled_gap_pp": _finite_or_none(repaired_pooled.worst_gap_pp),
+        "sufficient_evidence": served_pooled is not None and served_pooled.measurable,
+        "verdict": _interval_verdict(served_pooled, candidate_pooled),
     }
+
+
+def _pooled(intervals: list[Interval], confidence_level: float) -> CoveragePoint | None:
+    report = realised_coverage(
+        (replace(one, horizon=1) for one in intervals),
+        confidence_level,
+    )
+    return report.points[0] if report.points else None
+
+
+def _pooled_fields(prefix: str, pooled: CoveragePoint | None) -> dict[str, object]:
+    return {
+        f"{prefix}_pooled": round(pooled.observed, 4) if pooled else None,
+        f"{prefix}_pooled_observations": pooled.n_observations if pooled else 0,
+        f"{prefix}_pooled_holds": bool(pooled and pooled.measurable and pooled.holds),
+        f"{prefix}_pooled_gap_pp": _finite_or_none(pooled.gap_pp) if pooled else None,
+        f"{prefix}_pooled_width": _finite_or_none(pooled.mean_width) if pooled else None,
+    }
+
+
+def _interval_verdict(served: CoveragePoint | None, candidate: CoveragePoint | None) -> str:
+    if served is None or not served.measurable:
+        return "insufficient_evidence"
+    if served.holds:
+        return "served_holds"
+    if candidate is not None and candidate.measurable and candidate.holds:
+        return "candidate_holds"
+    return "neither_holds"
 
 
 def _finite_or_none(value: float) -> float | None:

@@ -385,12 +385,12 @@ function CoverageLine({ report }: { report: AccuracyReport }) {
             held ? "text-positive" : "text-warning",
           )}
         >
-          {worst.observed.toFixed(0)}%
+          {Math.round(worst.observed * 100)}%
         </span>{" "}
-        landed inside the {nominal}% range
+        of {worst.n_observations} landed inside the {nominal}% range
         {held
           ? " — as promised"
-          : `, ${Math.abs(worst.gap_pp).toFixed(0)}pp short at its worst`}
+          : `, ${Math.abs(worst.gap_pp).toFixed(0)}pp ${worst.gap_pp < 0 ? "short" : "wider than needed"} at its worst`}
       </p>
     </div>
   );
