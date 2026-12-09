@@ -650,6 +650,49 @@ async def _admission_for(dataset: Dataset, grain: list[str]) -> budget.Admission
     )
 
 
+@dataclass(frozen=True, slots=True)
+class GroupingPreview:
+    columns: list[str]
+    series_count: int
+    series_limit: int
+    admission: budget.Admission
+    message: str
+
+    @property
+    def pooled_series(self) -> int:
+        if self.series_count <= self.series_limit:
+            return 0
+        return self.series_count - (self.series_limit - 1)
+
+    @property
+    def own_models(self) -> int:
+        return self.series_count - self.pooled_series
+
+
+async def preview_grouping(
+    session: AsyncSession,
+    dataset_id: uuid.UUID,
+    *,
+    time_column: str,
+    target_column: str,
+    group_by: list[str],
+    max_series: int | None,
+) -> GroupingPreview | None:
+    dataset = await dataset_service.get_dataset(session, dataset_id)
+    available = {column.name for column in dataset.columns}
+    grain = _validated_grain(group_by, available, time_column, target_column)
+    if not grain:
+        return None
+    decision = await _admission_for(dataset, grain)
+    return GroupingPreview(
+        columns=grain,
+        series_count=decision.series_count,
+        series_limit=queries.series_limit(max_series),
+        admission=decision.admission,
+        message=decision.message,
+    )
+
+
 def _validated_grain(
     group_by: list[str] | None, available: set[str], time_column: str, target_column: str
 ) -> list[str]:
@@ -1064,11 +1107,7 @@ async def cancel_run(session: AsyncSession, run_id: uuid.UUID) -> ForecastRun:
             from app.services.series_service import cancellation_task_ids
 
             requested = RunOverrides.from_stored(run.options).max_series
-            maximum = max(
-                1,
-                min(int(requested or queries.DEFAULT_MAX_SERIES), queries.DEFAULT_MAX_SERIES),
-            )
-            task_ids.extend(cancellation_task_ids(run_id, maximum))
+            task_ids.extend(cancellation_task_ids(run_id, queries.series_limit(requested)))
 
         try:
             await asyncio.to_thread(

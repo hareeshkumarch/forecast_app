@@ -132,10 +132,14 @@ function mutationKey(scope: string): string {
   return `${scope}:${suffix}`;
 }
 
-function buildQuery(params: Record<string, string | number | boolean | null | undefined>): string {
+function buildQuery(
+  params: Record<string, string | number | boolean | string[] | null | undefined>,
+): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== null && value !== undefined && value !== "") {
+    if (Array.isArray(value)) {
+      value.forEach((item) => search.append(key, item));
+    } else if (value !== null && value !== undefined && value !== "") {
       search.set(key, String(value));
     }
   }
@@ -358,6 +362,8 @@ export const getDatasetQuality = (
     frequency: ForecastFrequency;
     aggregation?: MeasureAggregation;
     gap_fill?: GapFill;
+    group_by?: string[];
+    max_series?: number;
   },
   signal?: AbortSignal,
 ) => request<DataQualityResponse>(`/api/datasets/${id}/quality${buildQuery(params)}`, { signal });

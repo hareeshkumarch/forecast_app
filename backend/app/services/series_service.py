@@ -16,7 +16,7 @@ from app.core.logging import get_logger
 from app.core.numbers import finite, fit
 from app.database.session import session_scope
 from app.datasets import queries
-from app.datasets.queries import DEFAULT_MAX_SERIES
+from app.datasets.queries import series_limit
 from app.forecasting.engine import (
     LEAF_MODELS,
     LeafFit,
@@ -118,7 +118,7 @@ async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
             if run.outlier_treatment is OutlierTreatment.WINSORISE
             else None
         )
-        max_series = max(1, min(overrides.max_series or DEFAULT_MAX_SERIES, DEFAULT_MAX_SERIES))
+        max_series = series_limit(overrides.max_series)
         leaf_settings = LeafSettings.chosen(
             overrides.candidate_models,
             overrides.metric_weights,

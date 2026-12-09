@@ -468,10 +468,20 @@ export function useDatasetQuality(
     frequency: ForecastFrequency;
     aggregation: MeasureAggregation;
     gap_fill: GapFill;
+    group_by: string[];
+    max_series: number;
   },
 ) {
   const ready = Boolean(id && params.time_column && params.target_column);
-  const key = [params.time_column, params.target_column, params.frequency, params.aggregation, params.gap_fill].join("|");
+  const key = [
+    params.time_column,
+    params.target_column,
+    params.frequency,
+    params.aggregation,
+    params.gap_fill,
+    params.group_by.join(","),
+    params.max_series,
+  ].join("|");
 
   return useQuery({
     queryKey: queryKeys.datasetQuality(id ?? "none", key),
@@ -482,6 +492,8 @@ export function useDatasetQuality(
         frequency: params.frequency,
         aggregation: params.aggregation,
         gap_fill: params.gap_fill,
+        group_by: params.group_by,
+        max_series: params.max_series,
       }, signal),
     enabled: ready,
     retry: false,

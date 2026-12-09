@@ -827,6 +827,17 @@ export interface DataQualityResponse {
   blocked: boolean;
   severity: IssueSeverity;
   issues: QualityIssue[];
+  grouping: GroupingPreview | null;
+}
+
+export interface GroupingPreview {
+  columns: string[];
+  series_count: number;
+  series_limit: number;
+  own_models: number;
+  pooled_series: number;
+  admission: "inline" | "queue" | "refuse";
+  message: string;
 }
 
 export interface HealthResponse {

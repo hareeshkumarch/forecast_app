@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 from typing_extensions import Self  # noqa: UP035
@@ -156,6 +156,18 @@ class QualityIssueRead(BaseModel):
     count: NonNegativeInt
 
 
+class GroupingPreviewRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    columns: list[Identifier]
+    series_count: NonNegativeInt
+    series_limit: Annotated[int, Field(ge=1, le=DEFAULT_MAX_SERIES)]
+    own_models: NonNegativeInt
+    pooled_series: NonNegativeInt
+    admission: Literal["inline", "queue", "refuse"]
+    message: str
+
+
 class DataQualityResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -184,6 +196,7 @@ class DataQualityResponse(BaseModel):
     fill_applied: GapFill
     blocked: bool
     issues: list[QualityIssueRead] = Field(default_factory=list)
+    grouping: GroupingPreviewRead | None = None
 
     @computed_field
     @property

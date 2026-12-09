@@ -8,6 +8,7 @@ from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
 from app.api.deps import CurrentUser, SessionDep
 from app.core.config import settings
 from app.core.errors import PayloadTooLargeError, ValidationError
+from app.datasets.queries import DEFAULT_MAX_SERIES
 from app.models.enums import ForecastFrequency, GapFill, MeasureAggregation
 from app.schema import coverage
 from app.schema.contract import MappingProposal
@@ -21,10 +22,11 @@ from app.schemas.dataset import (
     DatasetProfile,
     DatasetRead,
     DatasetUploadResponse,
+    GroupingPreviewRead,
     MappingAcceptRequest,
     MappingProposalRead,
 )
-from app.services import dataset_service, mapping_service, user_service
+from app.services import dataset_service, forecast_service, mapping_service, user_service
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
@@ -175,6 +177,12 @@ async def dataset_quality(
     frequency: ForecastFrequency = ForecastFrequency.MONTHLY,
     aggregation: MeasureAggregation = MeasureAggregation.SUM,
     gap_fill: GapFill = GapFill.AUTO,
+    group_by: list[str] = Query(
+        default=[],
+        max_length=4,
+        description="Grouping columns, outermost first, to count the series a grouped run makes.",
+    ),
+    max_series: int | None = Query(default=None, ge=1, le=DEFAULT_MAX_SERIES),
 ) -> DataQualityResponse:
     report = await dataset_service.assess_quality(
         session,
@@ -184,6 +192,14 @@ async def dataset_quality(
         frequency=frequency,
         aggregation=aggregation,
         gap_fill=gap_fill,
+    )
+    grouping = await forecast_service.preview_grouping(
+        session,
+        dataset_id,
+        time_column=time_column,
+        target_column=target_column,
+        group_by=group_by,
+        max_series=max_series,
     )
 
     return DataQualityResponse(
@@ -211,6 +227,17 @@ async def dataset_quality(
         zero_periods=report.zero_periods,
         constant_target=report.constant_target,
         fill_applied=report.fill_applied,
+        grouping=None
+        if grouping is None
+        else GroupingPreviewRead(
+            columns=grouping.columns,
+            series_count=grouping.series_count,
+            series_limit=grouping.series_limit,
+            own_models=grouping.own_models,
+            pooled_series=grouping.pooled_series,
+            admission=grouping.admission.value,
+            message=grouping.message,
+        ),
     )
 
 

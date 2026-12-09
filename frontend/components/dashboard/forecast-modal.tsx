@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  ArrowUp,
   CalendarDays,
   CheckCircle2,
   ChevronRight,
@@ -9,8 +10,10 @@ import {
   Loader2,
   Minus,
   MessageSquareText,
+  Plus,
   Sigma,
   TrendingUp,
+  X,
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -52,6 +55,7 @@ import type {
 } from "@/types/api";
 
 const NONE = "__none__";
+const MAX_LEVELS = 4;
 
 const PLAIN = "__plain__";
 
@@ -170,8 +174,8 @@ export function ForecastModal() {
   const [frequency, setFrequency] = useState<ForecastFrequency>("monthly");
   const [horizon, setHorizon] = useState(6);
   const [confidence, setConfidence] = useState(80);
-  const [regionColumn, setRegionColumn] = useState(NONE);
-  const [categoryColumn, setCategoryColumn] = useState(NONE);
+  const [targetColumn, setTargetColumn] = useState("");
+  const [levels, setLevels] = useState<string[]>([]);
 
   const [forecastEach, setForecastEach] = useState(false);
   const [weightColumn, setWeightColumn] = useState(NONE);
@@ -235,12 +239,17 @@ export function ForecastModal() {
   const { data: dataset } = useDataset(datasetId || null);
   const { data: profile } = useDatasetProfile(datasetId || null);
 
+  const maxSeries = profile?.max_series;
+  const effectiveSeriesLimit = Math.min(seriesLimit, maxSeries ?? seriesLimit);
+
   const quality = useDatasetQuality(datasetId || null, {
     time_column: dataset?.time_column ?? null,
-    target_column: dataset?.target_column ?? null,
+    target_column: targetColumn || null,
     frequency,
     aggregation,
     gap_fill: gapFill,
+    group_by: levels,
+    max_series: effectiveSeriesLimit,
   });
 
   const progress = useActiveForecastProgress();
@@ -285,11 +294,38 @@ export function ForecastModal() {
     );
     const weight = dataset.columns.find((column) => column.role === "weight");
 
-    setRegionColumn(region?.name ?? dimensions[0]?.name ?? NONE);
-    setCategoryColumn(category?.name ?? dimensions[1]?.name ?? NONE);
+    const first = region?.name ?? dimensions[0]?.name;
+    const second = [category, ...dimensions].find((column) => column && column.name !== first)?.name;
+    setLevels([first, second].filter((name): name is string => Boolean(name)));
     setWeightColumn(weight?.name ?? NONE);
+    setTargetColumn(dataset.target_column ?? "");
     setAggregation(suggestAggregation(dataset.target_column));
   }, [dataset]);
+
+  function chooseTarget(next: string) {
+    setTargetColumn(next);
+    setAggregation(suggestAggregation(next));
+    setLevels((current) => current.filter((name) => name !== next));
+    setSelectedDrivers((drivers) => drivers.filter((name) => name !== next));
+    setWeightColumn((weight) => (weight === next ? NONE : weight));
+  }
+
+  function setLevel(index: number, next: string) {
+    setLevels((current) =>
+      next === NONE
+        ? current.filter((_, position) => position !== index)
+        : current.map((name, position) => (position === index ? next : name)),
+    );
+  }
+
+  function raiseLevel(index: number) {
+    setLevels((current) => [
+      ...current.slice(0, index - 1),
+      ...current.slice(index, index + 1),
+      ...current.slice(index - 1, index),
+      ...current.slice(index + 1),
+    ]);
+  }
 
   useEffect(() => {
     if (profile?.max_series) setSeriesLimit(profile.max_series);
@@ -322,6 +358,10 @@ export function ForecastModal() {
       );
       return;
     }
+    if (refused) {
+      setError(grouping?.message ?? "This grouping makes more series than a run can forecast.");
+      return;
+    }
     if (quality.data?.blocked) {
       setError(
         quality.data.issues.find((issue) => issue.severity === "severe")?.remedy ??
@@ -340,8 +380,9 @@ export function ForecastModal() {
         frequency,
         horizon,
         confidence_level: confidence / 100,
-        region_column: regionColumn === NONE ? null : regionColumn,
-        category_column: categoryColumn === NONE ? null : categoryColumn,
+        target_column: targetColumn || null,
+        region_column: levels[0] ?? null,
+        category_column: levels[1] ?? null,
         group_by: grain,
         weight_column: weightColumn === NONE ? null : weightColumn,
         aggregation,
@@ -405,16 +446,23 @@ export function ForecastModal() {
   const numerics = dataset?.columns.filter((column) => column.kind === "numeric") ?? [];
   const blocked = quality.data?.blocked ?? false;
 
-  const splits = [regionColumn, categoryColumn].filter((column) => column !== NONE);
+  const splits = levels;
   const grain = forecastEach ? splits : [];
+  const measures = numerics.filter((column) => column.name !== dataset?.time_column);
+  const grouping = quality.data?.grouping ?? null;
+  const refused = forecastEach && grouping?.admission === "refuse";
+  const nextLevel = dimensions.find(
+    (column) => column.name !== targetColumn && !levels.includes(column.name),
+  );
 
-  const maxSeries = profile?.max_series;
-  const effectiveSeriesLimit = Math.min(seriesLimit, maxSeries ?? seriesLimit);
-
-  const grainSize = splits.reduce((product, column) => {
-    const distinct = dimensions.find((c) => c.name === column)?.distinct_count ?? 0;
-    return distinct > 0 ? product * distinct : product;
-  }, 1);
+  const grainSize =
+    grouping?.series_count ??
+    splits.reduce((product, column) => {
+      const distinct = dimensions.find((c) => c.name === column)?.distinct_count ?? 0;
+      return distinct > 0 ? product * distinct : product;
+    }, 1);
+  const ownModels = grouping?.own_models ?? Math.min(grainSize, effectiveSeriesLimit - 1);
+  const pooledSeries = grouping?.pooled_series ?? Math.max(0, grainSize - ownModels);
 
   return (
     <Modal
@@ -478,8 +526,14 @@ export function ForecastModal() {
               variant="primary"
               onClick={handleRun}
               loading={startMutation.isPending}
-              disabled={blocked}
-              title={blocked ? "Resolve the data problems listed in the panel first" : undefined}
+              disabled={blocked || refused}
+              title={
+                blocked
+                  ? "Resolve the data problems listed in the panel first"
+                  : refused
+                    ? grouping?.message
+                    : undefined
+              }
             >
               Run Forecast
             </Button>
@@ -531,6 +585,23 @@ export function ForecastModal() {
           </Field>
 
           <Section title="What to forecast">
+            <div className="mb-3">
+              <Field label="Measure" hint="Any numeric column in this dataset" required>
+                <Select
+                  value={targetColumn}
+                  onChange={chooseTarget}
+                  placeholder="Select a measure…"
+                  options={measures.map((column) => ({
+                    value: column.name,
+                    label: column.name,
+                    hint:
+                      column.name === dataset?.target_column
+                        ? "The dataset's usual target"
+                        : undefined,
+                  }))}
+                />
+              </Field>
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Field label="Time step" hint="How often the data is recorded" required>
                 <Select value={frequency} onChange={setFrequency} options={FREQUENCIES} />
@@ -562,35 +633,68 @@ export function ForecastModal() {
             title="Break it down"
             note={splits.length === 0 ? "Optional" : splits.join(" · ")}
           >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Field label="Split by" hint="Region, store, channel — one slice per value">
-                <DimensionSelect
-                  value={regionColumn}
-                  onChange={(next) => {
-                    setRegionColumn(next);
-                    if (next === NONE || next === categoryColumn) setCategoryColumn(NONE);
-                  }}
-                  options={dimensions.map((column) => column.name)}
-                />
-              </Field>
-              <Field
-                label="And by"
-                hint={regionColumn === NONE ? "Pick the first one" : "A second split: product, SKU, team"}
+            <p className="mb-1.5 text-caption text-text-muted">
+              Region, store, channel — one slice per value, each level within the one above.
+            </p>
+            <ol className="space-y-2" aria-label="Grouping levels, outermost first">
+              {levels.map((level, index) => (
+                <li key={`${index}-${level}`} className="flex items-end gap-2">
+                  <div className="min-w-0 flex-1">
+                    <Field
+                      label={index === 0 ? "Split by" : `Level ${index + 1}, within the one above`}
+                    >
+                      <DimensionSelect
+                        value={level}
+                        onChange={(next) => setLevel(index, next)}
+                        options={dimensions
+                          .map((column) => column.name)
+                          .filter(
+                            (name) =>
+                              name === level || (name !== targetColumn && !levels.includes(name)),
+                          )}
+                      />
+                    </Field>
+                  </div>
+                  {index > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => raiseLevel(index)}
+                      aria-label={`Move ${level} up a level`}
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" aria-hidden />
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setLevel(index, NONE)}
+                    aria-label={`Remove ${level}`}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </Button>
+                </li>
+              ))}
+            </ol>
+            {levels.length < MAX_LEVELS && nextLevel ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="mt-2"
+                onClick={() => setLevels([...levels, nextLevel.name])}
               >
-                <DimensionSelect
-                  value={categoryColumn}
-                  onChange={setCategoryColumn}
-                  disabled={regionColumn === NONE}
-                  options={dimensions
-                    .map((column) => column.name)
-                    .filter((name) => name !== regionColumn)}
-                />
-              </Field>
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+                {levels.length === 0 ? "Split by a column" : "Add a level"}
+              </Button>
+            ) : null}
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Field label="Weight by" hint="Make bigger periods count for more">
                 <DimensionSelect
                   value={weightColumn}
                   onChange={setWeightColumn}
-                  options={numerics.map((column) => column.name)}
+                  options={numerics
+                    .map((column) => column.name)
+                    .filter((name) => name !== targetColumn)}
                 />
               </Field>
             </div>
@@ -609,26 +713,40 @@ export function ForecastModal() {
                   </span>
                   <span className="mt-0.5 block text-caption text-text-muted">
                     {forecastEach ? (
-                      grainSize > effectiveSeriesLimit ? (
+                      pooledSeries > 0 ? (
                         <>
-                          About {grainSize.toLocaleString()} combinations of{" "}
-                          {splits.join(" and ")}, limited to{" "}
-                          {effectiveSeriesLimit.toLocaleString()}. The largest are kept and the
-                          tail is pooled into “Others”, so the total stays whole.
+                          {grouping ? "" : "About "}
+                          {grainSize.toLocaleString()} combinations of {splits.join(", then ")},
+                          limited to {effectiveSeriesLimit.toLocaleString()}. The largest{" "}
+                          {ownModels.toLocaleString()} each get their own model; the other{" "}
+                          {pooledSeries.toLocaleString()} are pooled into “Others”, so the total
+                          stays whole.
                         </>
                       ) : (
                         <>
-                          About {grainSize.toLocaleString()} combinations of{" "}
-                          {splits.join(" and ")}, each with its own model, reconciled so the levels
-                          still add up. They appear under Series.
+                          {grouping ? "" : "About "}
+                          {grainSize.toLocaleString()} combinations of {splits.join(", then ")},
+                          each with its own model, reconciled so the levels still add up. They
+                          appear under Series.
                         </>
                       )
                     ) : (
                       <>
-                        Off, the splits are charts only and one model covers the total. On, every
-                        combination is forecast in its own right and gets a line under Series.
+                        Off, {splits.length > 2 ? "only the first two splits are" : "the splits are"}{" "}
+                        charts and one model covers the total. On, every combination is forecast
+                        in its own right and gets a line under Series.
                       </>
                     )}
+                    {forecastEach && grouping && grouping.admission !== "inline" ? (
+                      <span
+                        className={cn(
+                          "mt-1 block",
+                          grouping.admission === "refuse" ? "text-negative" : "text-warning",
+                        )}
+                      >
+                        {grouping.message}
+                      </span>
+                    ) : null}
                   </span>
                 </span>
               </label>
@@ -738,7 +856,7 @@ export function ForecastModal() {
               </p>
               <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
                 {numerics
-                  .filter((col) => col.name !== dataset?.target_column)
+                  .filter((col) => col.name !== targetColumn)
                   .map((col) => (
                     <CheckRow
                       key={col.name}
@@ -1027,18 +1145,15 @@ function DimensionSelect({
   value,
   onChange,
   options,
-  disabled,
 }: {
   value: string;
   onChange: (next: string) => void;
   options: string[];
-  disabled?: boolean;
 }) {
   return (
     <Select
       value={value}
       onChange={onChange}
-      disabled={disabled}
       options={[
         { value: NONE, label: "None" },
         ...options.map((name) => ({ value: name, label: name })),

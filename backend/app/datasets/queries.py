@@ -497,6 +497,10 @@ DEFAULT_MAX_SERIES = 500
 SERIES_LABEL_SEPARATOR = " · "
 
 
+def series_limit(requested: int | None) -> int:
+    return max(1, min(int(requested or DEFAULT_MAX_SERIES), DEFAULT_MAX_SERIES))
+
+
 def aggregate_grouped(
     parquet_path: Path,
     time_column: str,
