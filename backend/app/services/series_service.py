@@ -60,6 +60,7 @@ class GroupedPlan:
     forecast_periods: list[date]
     gap_fill: GapFill = GapFill.NONE
     winsorise_sigmas: float | None = None
+    aggregation: MeasureAggregation = MeasureAggregation.SUM
 
 
 async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
@@ -112,6 +113,7 @@ async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
         forecast_periods=periods,
         gap_fill=gap_fill,
         winsorise_sigmas=winsorise_sigmas,
+        aggregation=aggregation,
     )
 
 
@@ -144,6 +146,7 @@ def _aggregate_leaves(
             periods=series.periods,
             values=series.values,
             key=series.key,
+            counts=series.counts,
         )
         for series in grouped
     ]
@@ -392,6 +395,7 @@ async def finalise(
         fits,
         resolved.group_by,
         np.asarray(resolved.total_path, dtype=float),
+        resolved.aggregation,
     )
 
     history_periods = resolved.leaves[0].periods if resolved.leaves else []

@@ -50,6 +50,18 @@ def reconcile_to_total(
     return list(weights * total)
 
 
+def weighted_means(
+    values: list[FloatArray], weights: list[FloatArray]
+) -> tuple[FloatArray, FloatArray]:
+    stacked = np.vstack([np.asarray(row, dtype=float) for row in values])
+    counted = np.vstack([np.asarray(row, dtype=float) for row in weights])
+    usable = np.isfinite(stacked) & (counted > 0)
+    total = np.where(usable, counted, 0.0).sum(axis=0)
+    amount = np.where(usable, stacked * counted, 0.0).sum(axis=0)
+    means = np.divide(amount, total, out=np.full(total.shape, np.nan), where=total > 0)
+    return means, total
+
+
 def bottom_up(segment_forecasts: list[FloatArray]) -> FloatArray:
     if not segment_forecasts:
         return np.zeros(0)

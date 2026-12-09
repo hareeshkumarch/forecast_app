@@ -31,6 +31,7 @@ from app.database.session import session_scope
 from app.datasets import quality, queries
 from app.datasets.profiler import is_currency_like, natural_aggregation
 from app.forecasting.engine import (
+    RECONCILABLE_AGGREGATIONS,
     ForecastInput,
     ForecastOutput,
     InsufficientDataError,
@@ -383,13 +384,16 @@ async def create_run(
 
     grain = _validated_grain(group_by, available, resolved_time, resolved_target)
     resolved_aggregation = _validated_aggregation(aggregation, resolved_target)
+    _require_combinable(resolved_aggregation, grain, region_column, category_column)
     _validated_drivers(driver_columns, kinds)
     _validated_models(candidate_models)
     resolved_horizon = _validated_horizon(
         resolved_horizon, dataset, resolved_frequency, requested=horizon is not None
     )
 
-    if region_column is None or category_column is None:
+    if resolved_aggregation in RECONCILABLE_AGGREGATIONS and (
+        region_column is None or category_column is None
+    ):
         guessed_region, guessed_category = dataset_service.guess_segment_columns(dataset)
         region_column = region_column or guessed_region
         category_column = category_column or guessed_category
@@ -548,6 +552,25 @@ def _require_kind(
 
 def _validated_aggregation(requested: MeasureAggregation | None, target: str) -> MeasureAggregation:
     return requested if requested is not None else natural_aggregation(target)
+
+
+def _require_combinable(
+    aggregation: MeasureAggregation,
+    grain: list[str],
+    region_column: str | None,
+    category_column: str | None,
+) -> None:
+    if aggregation in RECONCILABLE_AGGREGATIONS:
+        return
+    split_by = [*grain, *(column for column in (region_column, category_column) if column)]
+    if split_by:
+        raise ValidationError(
+            f"A {aggregation.value} cannot be split by {', '.join(repr(c) for c in split_by)}: "
+            f"the {aggregation.value} of each group does not combine into the overall "
+            f"{aggregation.value}, so the groups could not be made to agree with the total. "
+            "Use sum or mean, or forecast without splitting.",
+            detail={"aggregation": aggregation.value, "split_by": split_by},
+        )
 
 
 def _validated_drivers(driver_columns: list[str] | None, kinds: dict[str, ColumnKind]) -> None:
@@ -1487,6 +1510,7 @@ def _build_payload(
         confidence_level=run.confidence_level,
         regions=regions,
         categories=categories,
+        aggregation=run.aggregation,
         max_folds=overrides.max_folds,
         metric_weights=overrides.metric_weights,
         model_options={
@@ -1522,6 +1546,7 @@ def _segments(parquet_path: Path, run: ForecastRun, column: str | None) -> list[
             series=t.series,
             periods=t.periods,
             values=t.values,
+            counts=t.counts,
         )
         for t in totals
     ]

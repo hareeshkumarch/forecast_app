@@ -4,12 +4,19 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationError
 from app.datasets import queries
-from app.models.entities import CategoryForecast, ForecastRun, ForecastSeries, RegionalForecast
+from app.models.entities import (
+    CategoryForecast,
+    ForecastPoint,
+    ForecastRun,
+    ForecastSeries,
+    RegionalForecast,
+)
+from app.models.enums import MeasureAggregation, PointKind
 
 FROM_SERIES = "series"
 FROM_REGION = "region"
@@ -57,6 +64,7 @@ async def available(session: AsyncSession, run: ForecastRun) -> list[BreakdownRe
 
     if grain:
         counts = await _grain_cardinality(session, run.id, grain)
+        combinable = grain[:1] if _averaged(run) else grain
         refs += [
             BreakdownRef(
                 column=column,
@@ -64,7 +72,7 @@ async def available(session: AsyncSession, run: ForecastRun) -> list[BreakdownRe
                 source=FROM_SERIES,
                 cardinality=counts.get(column, 0),
             )
-            for column in grain
+            for column in combinable
             if counts.get(column, 0) > 1
         ]
 
@@ -131,17 +139,22 @@ async def build(session: AsyncSession, run: ForecastRun, column: str) -> Breakdo
         currency=is_currency_like(run.target_column),
     )
 
-    if ref.source == FROM_SERIES:
+    if ref.source == FROM_SERIES and _averaged(run):
+        breakdown.rows = await _from_first_level(session, run.id, column)
+    elif ref.source == FROM_SERIES:
         breakdown.rows = await _from_series(session, run, column)
     elif ref.source == FROM_REGION:
         breakdown.rows = await _from_regions(session, run.id)
     else:
         breakdown.rows = await _from_categories(session, run.id)
 
-    breakdown.total = round(sum(row.forecast for row in breakdown.rows), 4)
-    if breakdown.total:
-        for row in breakdown.rows:
-            row.share = round(row.forecast / breakdown.total * 100.0, 2)
+    if _averaged(run):
+        breakdown.total = await _overall_forecast(session, run.id)
+    else:
+        breakdown.total = round(sum(row.forecast for row in breakdown.rows), 4)
+        if breakdown.total:
+            for row in breakdown.rows:
+                row.share = round(row.forecast / breakdown.total * 100.0, 2)
 
     breakdown.rows.sort(key=lambda row: row.forecast, reverse=True)
     return breakdown
@@ -195,6 +208,46 @@ async def _from_series(session: AsyncSession, run: ForecastRun, column: str) -> 
                 ),
                 accuracy_measured=measured,
                 actual=round(actual[name], 4) if scored[name] else None,
+            )
+        )
+    return rows
+
+
+def _averaged(run: ForecastRun) -> bool:
+    return run.aggregation is MeasureAggregation.MEAN
+
+
+async def _overall_forecast(session: AsyncSession, run_id: uuid.UUID) -> float:
+    total = await session.scalar(
+        select(func.sum(ForecastPoint.forecast)).where(
+            ForecastPoint.run_id == run_id,
+            ForecastPoint.series_id.is_(None),
+            ForecastPoint.kind == PointKind.FORECAST,
+        )
+    )
+    return round(float(total or 0.0), 4)
+
+
+async def _from_first_level(
+    session: AsyncSession, run_id: uuid.UUID, column: str
+) -> list[BreakdownRow]:
+    nodes = await _leaves(session, run_id, 1)
+    rows: list[BreakdownRow] = []
+    for node in nodes:
+        value = (node.key or {}).get(column)
+        if value is None or str(value) == queries.POOLED_KEY:
+            continue
+        was = node.prior_total
+        rows.append(
+            BreakdownRow(
+                label=str(value),
+                forecast=round(node.forecast_total, 4),
+                share=node.share or 0.0,
+                prior=round(was, 4) if was else None,
+                change=(round((node.forecast_total - was) / abs(was) * 100.0, 2) if was else None),
+                accuracy=node.accuracy,
+                accuracy_measured=node.accuracy_measured,
+                actual=node.realized_actual_total,
             )
         )
     return rows

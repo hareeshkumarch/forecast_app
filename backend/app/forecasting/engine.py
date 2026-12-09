@@ -50,6 +50,7 @@ from app.forecasting.hierarchy import (
     reconcile_to_total,
     reconcile_tree,
     walk,
+    weighted_means,
 )
 from app.forecasting.metrics import accuracy_from_wmape, forecast_value_add
 from app.forecasting.models import (
@@ -64,7 +65,7 @@ from app.forecasting.routing import BASELINE_MODELS, route
 from app.forecasting.scenarios import IntervalBands, build_intervals
 from app.forecasting.selection import ScoredCandidate, metric_weights_for, select_model
 from app.forecasting.transforms import TransformedForecaster, build_transform
-from app.models.enums import ForecastFrequency, ModelKind, SeriesStatus
+from app.models.enums import ForecastFrequency, MeasureAggregation, ModelKind, SeriesStatus
 
 _SPAWN = multiprocessing.get_context("spawn")
 
@@ -73,6 +74,9 @@ FloatArray = npt.NDArray[np.float64]
 logger = get_logger(__name__)
 
 SCALABLE_FRACTION = 1e-6
+
+RECONCILABLE_AGGREGATIONS = frozenset({MeasureAggregation.SUM, MeasureAggregation.MEAN})
+MIN_EXPECTED_OBSERVATIONS = 1e-3
 
 
 @dataclass(slots=True)
@@ -91,6 +95,7 @@ class SegmentInput:
     periods: list[date] = field(default_factory=list)
     values: list[float] = field(default_factory=list)
     key: dict[str, str] = field(default_factory=dict)
+    counts: list[int] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -109,6 +114,7 @@ class ForecastInput:
     drivers: dict[str, list[float]] = field(default_factory=dict)
     target_label: str = "the total"
     preparation: Preparation = field(default_factory=Preparation)
+    aggregation: MeasureAggregation = MeasureAggregation.SUM
 
 
 @dataclass(slots=True)
@@ -679,6 +685,7 @@ def run_forecast(
         payload.max_folds,
         payload.confidence_level,
         payload.preparation,
+        payload.aggregation,
     )
     categories = _forecast_segments(
         payload.categories,
@@ -689,6 +696,7 @@ def run_forecast(
         payload.max_folds,
         payload.confidence_level,
         payload.preparation,
+        payload.aggregation,
     )
 
     if progress_callback is not None:
@@ -1163,6 +1171,7 @@ def forecast_grouped(
     max_folds: int | None,
     confidence_level: float = 0.8,
     preparation: Preparation | None = None,
+    aggregation: MeasureAggregation = MeasureAggregation.SUM,
 ) -> list[SeriesResult]:
     if not leaves:
         return []
@@ -1180,15 +1189,30 @@ def forecast_grouped(
         )
         for leaf in leaves
     ]
-    return assemble_grouped(leaves, fits, group_by, total_path)
+    return assemble_grouped(leaves, fits, group_by, total_path, aggregation)
 
 
-def _shares(leaves: list[SegmentInput]) -> list[float] | None:
-    weights = [abs(leaf.current_total) for leaf in leaves]
+def _shares(leaves: list[SegmentInput], observations: list[float]) -> list[float] | None:
+    weights = [
+        abs(leaf.current_total) * expected
+        for leaf, expected in zip(leaves, observations, strict=True)
+    ]
     total = sum(weights)
     if total <= 0:
         return [1.0 / len(leaves)] * len(leaves) if leaves else None
     return [weight / total for weight in weights]
+
+
+def _expected_observations(leaves: list[SegmentInput], averaged: bool) -> list[float]:
+    if not averaged:
+        return [1.0] * len(leaves)
+    window = max((len(leaf.series) for leaf in leaves), default=0) or 1
+    return [
+        max(
+            float(np.mean(leaf.counts[-window:])) if leaf.counts else 1.0, MIN_EXPECTED_OBSERVATIONS
+        )
+        for leaf in leaves
+    ]
 
 
 def assemble_grouped(
@@ -1196,26 +1220,30 @@ def assemble_grouped(
     fits: list[LeafFit],
     group_by: list[str],
     total_path: FloatArray,
+    aggregation: MeasureAggregation = MeasureAggregation.SUM,
 ) -> list[SeriesResult]:
     if not leaves:
         return []
 
-    shares = _shares(leaves)
+    averaged = aggregation is MeasureAggregation.MEAN
+    observations = _expected_observations(leaves, averaged)
+    shares = _shares(leaves, observations)
     if shares is None:
         return []
 
     by_share = dict(zip((leaf.label for leaf in leaves), shares, strict=True))
     by_label = {leaf.label: leaf for leaf in leaves}
+    expected = dict(zip((leaf.label for leaf in leaves), observations, strict=True))
     fitted = {fit.label: fit for fit in fits if fit.fitted}
     blocked = {fit.label: fit.blocked_reason for fit in fits if not fit.fitted}
 
-    total = np.asarray(total_path, dtype=float)
+    total = np.asarray(total_path, dtype=float) * (sum(observations) if averaged else 1.0)
     root = build_tree(
         [
             (
                 leaf.key,
                 leaf.label,
-                np.asarray(fitted[leaf.label].forecast, dtype=float)
+                np.asarray(fitted[leaf.label].forecast, dtype=float) * expected[leaf.label]
                 if leaf.label in fitted
                 else total * by_share[leaf.label],
                 by_share[leaf.label],
@@ -1226,12 +1254,15 @@ def assemble_grouped(
     )
     reconcile_tree(root, total, non_negative=all_non_negative([leaf.values for leaf in leaves]))
 
-    actuals = _roll_up_actuals(root, by_label)
+    window = max((len(leaf.series) for leaf in leaves), default=0) or 1
+    actuals = _roll_up_actuals(root, by_label, averaged=averaged, window=window)
+    scales = _observations_below(root, expected) if averaged else {}
     total_sum = float(np.sum(total))
     results: list[SeriesResult] = []
 
     for node in walk(root):
-        path = node.reconciled if node.reconciled is not None else np.zeros(total.size)
+        amount = node.reconciled if node.reconciled is not None else np.zeros(total.size)
+        path = amount / scales[node.label] if averaged else amount
         value = float(np.sum(path))
         past = actuals[node.label]
         fit = fitted.get(node.label)
@@ -1255,7 +1286,7 @@ def assemble_grouped(
                 history=[float(v) for v in past.history],
                 current_total=round(past.current, 4),
                 prior_total=round(past.prior, 4) if past.prior is not None else None,
-                share=round(value / total_sum * 100.0, 2) if total_sum else None,
+                share=round(float(np.sum(amount)) / total_sum * 100.0, 2) if total_sum else None,
                 status=(
                     SeriesStatus.ESTIMATED
                     if node.is_leaf and node.label in blocked
@@ -1274,6 +1305,7 @@ class _Actuals:
     current: float
     prior: float | None
     history: FloatArray
+    counts: FloatArray
 
 
 MAX_RECONCILIATION_STRETCH = 2.0
@@ -1311,31 +1343,79 @@ def _rescale_band(
     return [float(v) for v in target + offset]
 
 
-def _roll_up_actuals(root: Node, leaves: dict[str, SegmentInput]) -> dict[str, _Actuals]:
+def _observations_below(root: Node, expected: dict[str, float]) -> dict[str, float]:
+    below: dict[str, float] = {}
+
+    def visit(node: Node) -> float:
+        count = (
+            expected.get(node.label, MIN_EXPECTED_OBSERVATIONS)
+            if node.is_leaf
+            else sum(visit(child) for child in node.children)
+        )
+        below[node.label] = count
+        return count
+
+    visit(root)
+    return below
+
+
+def _roll_up_actuals(
+    root: Node, leaves: dict[str, SegmentInput], *, averaged: bool, window: int
+) -> dict[str, _Actuals]:
     totals: dict[str, _Actuals] = {}
 
     def visit(node: Node) -> _Actuals:
         if node.is_leaf:
             leaf = leaves.get(node.label)
-            measured = (
-                _Actuals(leaf.current_total, leaf.prior_total, np.asarray(leaf.values, dtype=float))
-                if leaf
-                else _Actuals(0.0, None, np.zeros(0))
-            )
+            if leaf is None:
+                measured = _Actuals(0.0, None, np.zeros(0), np.zeros(0))
+            else:
+                history = np.asarray(leaf.values, dtype=float)
+                counts = (
+                    np.asarray(leaf.counts, dtype=float)
+                    if len(leaf.counts) == history.size
+                    else np.ones(history.size)
+                )
+                measured = _Actuals(leaf.current_total, leaf.prior_total, history, counts)
         else:
             parts = [visit(child) for child in node.children]
-            priors = [part.prior for part in parts if part.prior is not None]
-            measured = _Actuals(
-                current=sum(part.current for part in parts),
-                prior=sum(priors) if priors else None,
-                history=_sum_histories([part.history for part in parts]),
-            )
+            measured = _averaged(parts, window) if averaged else _summed(parts)
 
         totals[node.label] = measured
         return measured
 
     visit(root)
     return totals
+
+
+def _summed(parts: list[_Actuals]) -> _Actuals:
+    priors = [part.prior for part in parts if part.prior is not None]
+    return _Actuals(
+        current=sum(part.current for part in parts),
+        prior=sum(priors) if priors else None,
+        history=_sum_histories([part.history for part in parts]),
+        counts=_sum_histories([part.counts for part in parts]),
+    )
+
+
+def _averaged(parts: list[_Actuals], window: int) -> _Actuals:
+    usable = [part for part in parts if part.history.size and part.counts.size]
+    if not usable:
+        return _Actuals(0.0, None, np.zeros(0), np.zeros(0))
+    length = usable[0].history.size
+    aligned = [
+        part for part in usable if part.history.size == length and part.counts.size == length
+    ]
+    history, counts = weighted_means(
+        [part.history for part in aligned], [part.counts for part in aligned]
+    )
+    has_prior = any(part.prior is not None for part in parts) and length > window
+    return _Actuals(
+        current=float(np.nansum(history[-window:])),
+        prior=float(np.nansum(history[-2 * window : -window])) if has_prior else None,
+        history=history,
+        counts=counts,
+    )
 
 
 def _sum_histories(histories: list[FloatArray]) -> FloatArray:
@@ -1375,15 +1455,19 @@ def _forecast_segments(
     max_folds: int | None,
     confidence_level: float,
     preparation: Preparation | None = None,
+    aggregation: MeasureAggregation = MeasureAggregation.SUM,
 ) -> list[SegmentOutput]:
     if not segments:
         return []
 
-    shares = _shares(segments)
+    averaged = aggregation is MeasureAggregation.MEAN
+    observations = _expected_observations(segments, averaged)
+    shares = _shares(segments, observations)
     if shares is None:
         return []
 
-    total_forecast = float(np.sum(total_path))
+    total_amount = np.asarray(total_path, dtype=float) * (sum(observations) if averaged else 1.0)
+    total_forecast = float(np.sum(total_amount))
 
     attempted = [
         fit_leaf(
@@ -1401,22 +1485,22 @@ def _forecast_segments(
     fits = {fit.label: fit for fit in attempted if fit.fitted}
 
     paths = [
-        np.asarray(fits[segment.label].forecast, dtype=float)
+        np.asarray(fits[segment.label].forecast, dtype=float) * expected
         if segment.label in fits
-        else np.asarray(total_path, dtype=float) * share
-        for segment, share in zip(segments, shares, strict=True)
+        else total_amount * share
+        for segment, share, expected in zip(segments, shares, observations, strict=True)
     ]
     reconciled = reconcile_to_total(
         paths,
-        np.asarray(total_path, dtype=float),
+        total_amount,
         shares,
         non_negative=all_non_negative([segment.values for segment in segments]),
     )
 
     if fits:
         gap = coherence_gap(
-            [np.asarray(fit.forecast, dtype=float) for fit in fits.values()],
-            np.asarray(total_path, dtype=float),
+            [path for segment, path in zip(segments, paths, strict=True) if segment.label in fits],
+            total_amount,
         )
         if gap > 0.25:
             logger.info(
@@ -1428,7 +1512,8 @@ def _forecast_segments(
     inherited = accuracy_from_wmape(winner.wmape)
 
     out: list[SegmentOutput] = []
-    for segment, path in zip(segments, reconciled, strict=True):
+    for segment, amount, expected in zip(segments, reconciled, observations, strict=True):
+        path = amount / expected if averaged else amount
         change = None
         prior = segment.prior_total
         if prior:
@@ -1448,7 +1533,11 @@ def _forecast_segments(
                 prior_year_value=segment.prior_total,
                 change_vs_last_year=change,
                 accuracy=accuracy,
-                share=round(value / total_forecast * 100.0, 2) if total_forecast else 0.0,
+                share=(
+                    round(float(np.sum(amount)) / total_forecast * 100.0, 2)
+                    if total_forecast
+                    else 0.0
+                ),
                 model=fit.model.value if fit and fit.model else None,
                 accuracy_measured=fit is not None,
             )

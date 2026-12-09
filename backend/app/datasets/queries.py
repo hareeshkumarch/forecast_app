@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -8,9 +9,11 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import numpy as np
 
 from app.core.errors import ValidationError
 from app.forecasting.frequency import comparison_window, periods_per_year
+from app.forecasting.hierarchy import weighted_means
 from app.models.enums import ForecastFrequency, MeasureAggregation
 
 POOLED_LABEL = "Others"
@@ -226,6 +229,7 @@ class SegmentTotals:
     series: list[float]
     periods: list[date] = field(default_factory=list)
     values: list[float] = field(default_factory=list)
+    counts: list[int] = field(default_factory=list)
 
 
 def aggregate_segments(
@@ -265,7 +269,8 @@ def aggregate_segments(
         SELECT
             CAST({segment_sql} AS VARCHAR) AS label,
             date_trunc('{part}', TRY_CAST({time_sql} AS DATE)) AS period,
-            {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value
+            {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value,
+            COUNT(*) AS observations
         FROM {_source(parquet_path)}
         WHERE {" AND ".join(where)}
         GROUP BY label, period
@@ -279,8 +284,10 @@ def aggregate_segments(
         return []
 
     by_label: dict[str, list[tuple[date, float]]] = {}
-    for label, period, value in rows:
+    observations: dict[str, dict[date, int]] = {}
+    for label, period, value, count in rows:
         by_label.setdefault(str(label), []).append((_as_date(period), float(value)))
+        observations.setdefault(str(label), {})[_as_date(period)] = int(count)
 
     all_periods = sorted({period for series in by_label.values() for period, _ in series})
     window = window_periods or comparison_window(frequency, len(all_periods))
@@ -303,6 +310,7 @@ def aggregate_segments(
                 series=[value for period, value in series if period in current_window],
                 periods=list(all_periods),
                 values=values,
+                counts=[observations[label].get(period, 0) for period in all_periods],
             )
         )
 
@@ -310,22 +318,56 @@ def aggregate_segments(
 
     if len(totals) > max_segments:
         head, tail = totals[: max_segments - 1], totals[max_segments - 1 :]
-        pooled = [sum(values) for values in zip(*(t.values for t in tail), strict=True)]
-        others = SegmentTotals(
-            label=POOLED_LABEL,
-            current_total=sum(t.current_total for t in tail),
-            prior_total=(
-                sum(t.prior_total or 0.0 for t in tail)
-                if any(t.prior_total is not None for t in tail)
-                else None
-            ),
-            series=[sum(window) for window in zip(*(t.series for t in tail), strict=False)],
-            periods=list(all_periods),
-            values=pooled,
-        )
+        if aggregation is MeasureAggregation.MEAN:
+            others = _pooled_mean_segment(tail, all_periods, current_window, prior_window)
+        else:
+            others = SegmentTotals(
+                label=POOLED_LABEL,
+                current_total=sum(t.current_total for t in tail),
+                prior_total=(
+                    sum(t.prior_total or 0.0 for t in tail)
+                    if any(t.prior_total is not None for t in tail)
+                    else None
+                ),
+                series=[sum(window) for window in zip(*(t.series for t in tail), strict=False)],
+                periods=list(all_periods),
+                values=[sum(values) for values in zip(*(t.values for t in tail), strict=True)],
+                counts=[sum(counts) for counts in zip(*(t.counts for t in tail), strict=True)],
+            )
         totals = [*head, others]
 
     return totals
+
+
+def _pooled_mean_segment(
+    tail: list[SegmentTotals],
+    all_periods: list[date],
+    current_window: set[date],
+    prior_window: set[date],
+) -> SegmentTotals:
+    pooled, observations = weighted_means(
+        [np.asarray(t.values, dtype=float) for t in tail],
+        [np.asarray(t.counts, dtype=float) for t in tail],
+    )
+    means = [float(value) for value in pooled]
+    observed = [
+        (period, value)
+        for period, value in zip(all_periods, means, strict=True)
+        if math.isfinite(value)
+    ]
+    return SegmentTotals(
+        label=POOLED_LABEL,
+        current_total=sum(value for period, value in observed if period in current_window),
+        prior_total=(
+            sum(value for period, value in observed if period in prior_window)
+            if prior_window
+            else None
+        ),
+        series=[value for period, value in observed if period in current_window],
+        periods=list(all_periods),
+        values=means,
+        counts=[int(count) for count in observations],
+    )
 
 
 def column_names(
@@ -448,6 +490,7 @@ class GroupedSeries:
     current_total: float
     prior_total: float | None
     pooled_from: int = 0
+    counts: list[int] = field(default_factory=list)
 
 
 DEFAULT_MAX_SERIES = 500
@@ -509,6 +552,12 @@ def aggregate_grouped(
         for index in range(len(group_sql))
     )
 
+    combined = (
+        "SUM(amount) / SUM(observations)"
+        if aggregation is MeasureAggregation.MEAN
+        else "SUM(value)"
+    )
+
     if requested_window:
         ranking_window = str(requested_window)
     else:
@@ -523,7 +572,9 @@ def aggregate_grouped(
             SELECT
                 {select_keys},
                 date_trunc('{part}', TRY_CAST({time_sql} AS DATE)) AS period,
-                {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value
+                {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value,
+                SUM(TRY_CAST({target_sql} AS DOUBLE)) AS amount,
+                COUNT(*) AS observations
             FROM {_source(parquet_path)}
             WHERE {" AND ".join(where)}
             GROUP BY {group_keys}, period
@@ -558,6 +609,8 @@ def aggregate_grouped(
                 {bounded_keys},
                 values_by_period.period,
                 values_by_period.value,
+                values_by_period.amount,
+                values_by_period.observations,
                 ({pooled_condition}) AS pooled,
                 CASE WHEN {pooled_condition}
                      THEN ranked_keys.series_total - {keep_count} ELSE 0 END AS pooled_from
@@ -567,9 +620,10 @@ def aggregate_grouped(
         SELECT
             {group_keys},
             period,
-            SUM(value) AS value,
+            {combined} AS value,
             pooled,
-            MAX(pooled_from) AS pooled_from
+            MAX(pooled_from) AS pooled_from,
+            SUM(observations) AS observations
         FROM bounded
         GROUP BY {group_keys}, period, pooled
         ORDER BY pooled, {group_keys}, period
@@ -583,12 +637,15 @@ def aggregate_grouped(
 
     depth = len(group_columns)
     observed: dict[tuple[tuple[str, ...], bool], dict[date, float]] = {}
+    observations: dict[tuple[tuple[str, ...], bool], dict[date, int]] = {}
     pooled_counts: dict[tuple[tuple[str, ...], bool], int] = {}
     for row in rows:
         key = tuple(str(value) for value in row[:depth])
         pooled = bool(row[depth + 2])
         bucket = (key, pooled)
-        observed.setdefault(bucket, {})[_as_date(row[depth])] = float(row[depth + 1] or 0.0)
+        period = _as_date(row[depth])
+        observed.setdefault(bucket, {})[period] = float(row[depth + 1] or 0.0)
+        observations.setdefault(bucket, {})[period] = int(row[depth + 4] or 0)
         pooled_counts[bucket] = int(row[depth + 3] or 0)
 
     calendar = sorted({period for series in observed.values() for period in series})
@@ -609,6 +666,7 @@ def aggregate_grouped(
                 sum(by_period.get(period, 0.0) for period in prior_window) if prior_window else None
             ),
             pooled_from=pooled_counts[bucket],
+            counts=[observations[bucket].get(period, 0) for period in calendar],
         )
 
     series = [build(bucket, by_period) for bucket, by_period in observed.items()]
