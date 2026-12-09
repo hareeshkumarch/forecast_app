@@ -124,7 +124,7 @@ test("a rich selector shows why to pick each option and commits the choice", asy
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
 
-  const frequency = dialog.getByRole("combobox").nth(1);
+  const frequency = dialog.getByRole("combobox", { name: /^Time step/ });
   await expect(frequency).toHaveText(/Monthly/);
 
   await frequency.click();

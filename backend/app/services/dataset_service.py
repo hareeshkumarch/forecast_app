@@ -24,7 +24,7 @@ from app.datasets.profiler import (
     profile_frame,
     suggestions,
 )
-from app.models.entities import Dataset, DatasetColumn, ForecastRun
+from app.models.entities import Dataset, DatasetColumn, ForecastBatch, ForecastRun
 from app.models.enums import (
     ColumnRole,
     DatasetStatus,
@@ -513,6 +513,7 @@ async def delete_dataset(
 
     files = [dataset.parquet_path, dataset.raw_path]
     removed_runs = await forecast_service.delete_runs_of_dataset(session, dataset.id)
+    await session.execute(delete(ForecastBatch).where(ForecastBatch.dataset_id == dataset.id))
     await session.execute(delete(Dataset).where(Dataset.id == dataset.id))
     await session.commit()
 

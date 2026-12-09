@@ -18,6 +18,7 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { BatchProgress } from "@/components/dashboard/batch-progress";
 import { DataQualityPanel } from "@/components/dashboard/data-quality-panel";
 import { useActiveForecastProgress } from "@/components/dashboard/forecast-run-watcher";
 import { Modal } from "@/components/ui/modal";
@@ -32,7 +33,10 @@ import {
   useDatasets,
   PICKER_LIMIT,
   useCancelForecastRun,
+  useForecastBatch,
+  useRetryForecastBatch,
   useStartForecast,
+  useStartForecastBatch,
 } from "@/hooks/use-dashboard";
 import {
   STAGE_LABELS,
@@ -40,6 +44,7 @@ import {
   useElapsed,
   type ForecastProgress,
 } from "@/hooks/use-forecast-progress";
+import type { ForecastBatchPayload } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { humanizeModel } from "@/lib/format";
 import { PROVIDERS, llmRunFields, loadLlmConfig } from "@/lib/llm-config";
@@ -168,6 +173,10 @@ export function ForecastModal() {
 
   const { data: datasets } = useDatasets({ limit: PICKER_LIMIT });
   const startMutation = useStartForecast();
+  const batchMutation = useStartForecastBatch();
+  const retryBatchMutation = useRetryForecastBatch();
+  const [batchId, setBatchId] = useState<string | null>(null);
+  const { data: batch } = useForecastBatch(batchId);
   const cancelMutation = useCancelForecastRun();
 
   const [datasetId, setDatasetId] = useState("");
@@ -176,6 +185,11 @@ export function ForecastModal() {
   const [horizon, setHorizon] = useState(6);
   const [confidence, setConfidence] = useState(80);
   const [targetColumn, setTargetColumn] = useState("");
+  const [extraMeasures, setExtraMeasures] = useState<string[]>([]);
+  const [measureAggregations, setMeasureAggregations] = useState<
+    Record<string, MeasureAggregation>
+  >({});
+  const [units, setUnits] = useState<Record<string, string>>({});
   const [levels, setLevels] = useState<string[]>([]);
 
   const [forecastEach, setForecastEach] = useState(false);
@@ -319,15 +333,32 @@ export function ForecastModal() {
     );
     setWeightColumn(weight?.name ?? NONE);
     setTargetColumn(dataset.target_column ?? "");
+    setExtraMeasures([]);
     setAggregation(savedAggregation(dataset, dataset.target_column));
   }, [dataset]);
 
   function chooseTarget(next: string) {
     setTargetColumn(next);
+    setExtraMeasures((current) => current.filter((name) => name !== next));
     setAggregation(savedAggregation(dataset, next));
     setLevels((current) => current.filter((name) => name !== next));
     setSelectedDrivers((drivers) => drivers.filter((name) => name !== next));
     setWeightColumn((weight) => (weight === next ? NONE : weight));
+  }
+
+  function toggleMeasure(name: string) {
+    if (extraMeasures.includes(name)) {
+      setExtraMeasures(extraMeasures.filter((item) => item !== name));
+      return;
+    }
+    setExtraMeasures([...extraMeasures, name]);
+    setMeasureAggregations((current) => ({
+      ...current,
+      [name]: current[name] ?? savedAggregation(dataset, name),
+    }));
+    setLevels((current) => current.filter((item) => item !== name));
+    setSelectedDrivers((drivers) => drivers.filter((item) => item !== name));
+    setWeightColumn((weight) => (weight === name ? NONE : weight));
   }
 
   function setLevel(index: number, next: string) {
@@ -393,43 +424,70 @@ export function ForecastModal() {
 
     const metricWeights = metricFocus === "balanced" ? undefined : METRIC_WEIGHTS[metricFocus];
 
-    startMutation.mutate(
-      {
-        dataset_id: datasetId,
-        name: name.trim() || undefined,
-        frequency,
-        horizon,
-        confidence_level: confidence / 100,
-        target_column: targetColumn || null,
-        region_column: levels[0] ?? null,
-        category_column: levels[1] ?? null,
-        group_by: grain,
-        weight_column: weightColumn === NONE ? null : weightColumn,
-        aggregation,
-        gap_fill: gapFill,
-        outlier_treatment: outlierTreatment,
-        max_folds: maxFolds,
-        max_series: grain.length > 0 ? seriesLimit : undefined,
-        metric_weights: metricWeights,
-        gbm_max_depth: autoTuneGbm ? undefined : gbmDepth,
-        gbm_learning_rate: autoTuneGbm ? undefined : gbmLearningRate,
-        candidate_models:
-          runnableSelection.length < availableModels.length ? runnableSelection : undefined,
-        driver_columns: selectedDrivers.length > 0 ? selectedDrivers : undefined,
-        prophet_changepoint_prior_scale: prophetCps !== 0.05 ? prophetCps : undefined,
-        prophet_interval_width: prophetIw !== 0.8 ? prophetIw : undefined,
-        outlier_mad_threshold: outlierMad !== 6.0 ? outlierMad : undefined,
-        complexity_penalty_scale: penaltyScale !== 1.0 ? penaltyScale : undefined,
+    const settings: Omit<ForecastBatchPayload, "measures"> = {
+      dataset_id: datasetId,
+      name: name.trim() || undefined,
+      frequency,
+      horizon,
+      confidence_level: confidence / 100,
+      region_column: levels[0] ?? null,
+      category_column: levels[1] ?? null,
+      group_by: grain,
+      weight_column: weightColumn === NONE ? null : weightColumn,
+      gap_fill: gapFill,
+      outlier_treatment: outlierTreatment,
+      max_folds: maxFolds,
+      max_series: grain.length > 0 ? seriesLimit : undefined,
+      metric_weights: metricWeights,
+      gbm_max_depth: autoTuneGbm ? undefined : gbmDepth,
+      gbm_learning_rate: autoTuneGbm ? undefined : gbmLearningRate,
+      candidate_models:
+        runnableSelection.length < availableModels.length ? runnableSelection : undefined,
+      driver_columns: selectedDrivers.length > 0 ? selectedDrivers : undefined,
+      prophet_changepoint_prior_scale: prophetCps !== 0.05 ? prophetCps : undefined,
+      prophet_interval_width: prophetIw !== 0.8 ? prophetIw : undefined,
+      outlier_mad_threshold: outlierMad !== 6.0 ? outlierMad : undefined,
+      complexity_penalty_scale: penaltyScale !== 1.0 ? penaltyScale : undefined,
 
-        ...(llmProvider === PLAIN
-          ? llmRunFields({ ...loadLlmConfig(), apiKey: "" })
-          : llmRunFields({ ...loadLlmConfig(), provider: llmProvider })),
-      },
+      ...(llmProvider === PLAIN
+        ? llmRunFields({ ...loadLlmConfig(), apiKey: "" })
+        : llmRunFields({ ...loadLlmConfig(), provider: llmProvider })),
+    };
+
+    if (batchMeasures.length > 1) {
+      batchMutation.mutate(
+        {
+          ...settings,
+          measures: batchMeasures.map((measure) => ({
+            target_column: measure,
+            aggregation: measure === targetColumn ? aggregation : measureAggregations[measure],
+            unit: units[measure]?.trim() || undefined,
+          })),
+        },
+        {
+          onSuccess: (started) => setBatchId(started.id),
+          onError: (mutationError) => setError(errorMessage(mutationError)),
+        },
+      );
+      return;
+    }
+
+    startMutation.mutate(
+      { ...settings, target_column: targetColumn || null, aggregation },
       {
         onSuccess: (run) => setActiveRun(run.id),
         onError: (mutationError) => setError(errorMessage(mutationError)),
       },
     );
+  }
+
+  function handleRetryBatch() {
+    if (batchId) retryBatchMutation.mutate(batchId);
+  }
+
+  function handleClearBatch() {
+    setBatchId(null);
+    setError(null);
   }
 
   function applyRunMode(mode: Exclude<RunMode, "custom">) {
@@ -442,6 +500,7 @@ export function ForecastModal() {
     if (progress.status === "completed" || progress.status === "failed") {
       setActiveRun(null);
     }
+    if (batch && batch.state !== "running") setBatchId(null);
     closeModal();
   }
 
@@ -475,8 +534,9 @@ export function ForecastModal() {
   const measures = numerics.filter((column) => column.name !== dataset?.time_column);
   const grouping = quality.data?.grouping ?? null;
   const refused = forecastEach && grouping?.admission === "refuse";
+  const batchMeasures = targetColumn ? [targetColumn, ...extraMeasures] : [];
   const nextLevel = dimensions.find(
-    (column) => column.name !== targetColumn && !levels.includes(column.name),
+    (column) => !batchMeasures.includes(column.name) && !levels.includes(column.name),
   );
 
   const grainSize =
@@ -495,10 +555,28 @@ export function ForecastModal() {
       title="Run Forecast"
       description="Fits every eligible candidate model, backtests them, and selects a winner."
       size="md"
-      busy={startMutation.isPending}
+      busy={startMutation.isPending || batchMutation.isPending}
       busyHint="The run is being started. This closes as soon as it has an id."
       footer={
-        activeRunId && progress.status === "completed" ? (
+        batchId ? (
+          <>
+            <Button variant="ghost" onClick={handleClearBatch}>
+              Run another
+            </Button>
+            {batch && batch.counts.failed > 0 && batch.counts.active === 0 ? (
+              <Button
+                variant="secondary"
+                onClick={handleRetryBatch}
+                loading={retryBatchMutation.isPending}
+              >
+                Retry failed
+              </Button>
+            ) : null}
+            <Button variant="primary" onClick={handleClose}>
+              {batch?.state === "running" ? "Run in background" : "Close"}
+            </Button>
+          </>
+        ) : activeRunId && progress.status === "completed" ? (
           <>
             <Button variant="ghost" onClick={handleClearPreviousRun}>
               Run another
@@ -549,7 +627,7 @@ export function ForecastModal() {
             <Button
               variant="primary"
               onClick={handleRun}
-              loading={startMutation.isPending}
+              loading={startMutation.isPending || batchMutation.isPending}
               disabled={blocked || refused}
               title={
                 blocked
@@ -559,13 +637,15 @@ export function ForecastModal() {
                     : undefined
               }
             >
-              Run Forecast
+              {batchMeasures.length > 1 ? `Run ${batchMeasures.length} forecasts` : "Run Forecast"}
             </Button>
           </>
         )
       }
     >
-      {activeRunId ? (
+      {batchId ? (
+        <BatchProgress batch={batch} />
+      ) : activeRunId ? (
         <div className="space-y-3">
           {confirmingCancel ? (
             <div
@@ -625,6 +705,84 @@ export function ForecastModal() {
                   }))}
                 />
               </Field>
+              {measures.length > 1 ? (
+                <div className="mt-2">
+                  <p className="mb-1.5 text-caption text-text-muted">
+                    Also forecast, with the same grouping and horizon — one run each, under one
+                    batch:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {measures
+                      .filter((column) => column.name !== targetColumn)
+                      .map((column) => {
+                        const chosen = extraMeasures.includes(column.name);
+                        return (
+                          <button
+                            key={column.name}
+                            type="button"
+                            aria-pressed={chosen}
+                            onClick={() => toggleMeasure(column.name)}
+                            className={cn(
+                              "rounded-chip border px-2 py-1 text-caption transition-colors",
+                              chosen
+                                ? "border-accent bg-accent-soft text-accent"
+                                : "border-border text-text-secondary hover:border-border-strong",
+                            )}
+                          >
+                            {column.name}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              ) : null}
+              {batchMeasures.length > 1 ? (
+                <table className="mt-3 w-full text-caption">
+                  <thead>
+                    <tr className="text-left text-text-muted">
+                      <th className="py-1 font-medium">Measure</th>
+                      <th className="py-1 font-medium">Repeated dates</th>
+                      <th className="py-1 font-medium">Unit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {batchMeasures.map((measure) => (
+                      <tr key={measure} className="border-t border-border">
+                        <td className="py-1.5 pr-2 text-meta text-text-primary">{measure}</td>
+                        <td className="py-1.5 pr-2">
+                          <Select
+                            value={
+                              measure === targetColumn
+                                ? aggregation
+                                : (measureAggregations[measure] ?? "sum")
+                            }
+                            onChange={(next) =>
+                              measure === targetColumn
+                                ? setAggregation(next)
+                                : setMeasureAggregations((current) => ({
+                                    ...current,
+                                    [measure]: next,
+                                  }))
+                            }
+                            options={AGGREGATIONS}
+                          />
+                        </td>
+                        <td className="py-1.5">
+                          <Input
+                            value={units[measure] ?? ""}
+                            onChange={(event) =>
+                              setUnits((current) => ({ ...current, [measure]: event.target.value }))
+                            }
+                            placeholder="USD, units…"
+                            maxLength={40}
+                            aria-label={`Unit for ${measure}`}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : null}
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Field label="Time step" hint="How often the data is recorded" required>
@@ -674,7 +832,8 @@ export function ForecastModal() {
                           .map((column) => column.name)
                           .filter(
                             (name) =>
-                              name === level || (name !== targetColumn && !levels.includes(name)),
+                              name === level ||
+                              (!batchMeasures.includes(name) && !levels.includes(name)),
                           )}
                       />
                     </Field>
@@ -718,7 +877,7 @@ export function ForecastModal() {
                   onChange={setWeightColumn}
                   options={numerics
                     .map((column) => column.name)
-                    .filter((name) => name !== targetColumn)}
+                    .filter((name) => !batchMeasures.includes(name))}
                 />
               </Field>
             </div>
@@ -880,7 +1039,7 @@ export function ForecastModal() {
               </p>
               <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
                 {numerics
-                  .filter((col) => col.name !== targetColumn)
+                  .filter((col) => !batchMeasures.includes(col.name))
                   .map((col) => (
                     <CheckRow
                       key={col.name}

@@ -2,9 +2,17 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 from typing_extensions import Self  # noqa: UP035
 
 from app.datasets.queries import DEFAULT_MAX_SERIES
@@ -46,6 +54,8 @@ TreeDepth = Annotated[int, Field(ge=1, le=10)]
 LearningRate = Annotated[float, Field(gt=0.0, le=1.0)]
 SeriesLimit = Annotated[int, Field(ge=1, le=DEFAULT_MAX_SERIES)]
 ArimaOrder = Annotated[list[Annotated[int, Field(ge=0, le=5)]], Field(min_length=3, max_length=3)]
+UnitLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+MAX_BATCH_MEASURES = 8
 
 
 class ForecastRunRequest(StrictModel):
@@ -61,6 +71,7 @@ class ForecastRunRequest(StrictModel):
     horizon: Horizon | None = None
     confidence_level: Probability = 0.8
     aggregation: MeasureAggregation | None = None
+    unit: UnitLabel | None = None
     gap_fill: GapFill = GapFill.AUTO
     outlier_treatment: OutlierTreatment = OutlierTreatment.NONE
     max_folds: Folds | None = None
@@ -81,6 +92,40 @@ class ForecastRunRequest(StrictModel):
     llm_base_url: str | None = Field(default=None, max_length=512)
     llm_input_cost_per_million: float | None = Field(default=None, ge=0.0, le=100_000.0)
     llm_output_cost_per_million: float | None = Field(default=None, ge=0.0, le=100_000.0)
+
+    def shared_settings(self) -> dict[str, Any]:
+        return {
+            "time_column": self.time_column,
+            "weight_column": self.weight_column,
+            "region_column": self.region_column,
+            "category_column": self.category_column,
+            "group_by": self.group_by,
+            "frequency": self.frequency,
+            "horizon": self.horizon,
+            "confidence_level": self.confidence_level,
+            "gap_fill": self.gap_fill,
+            "outlier_treatment": self.outlier_treatment,
+            "max_folds": self.max_folds,
+            "max_series": self.max_series,
+            "metric_weights": self.metric_weights,
+            "sarimax_order": self.sarimax_order,
+            "gbm_max_depth": self.gbm_max_depth,
+            "gbm_learning_rate": self.gbm_learning_rate,
+            "candidate_models": [model.value for model in self.candidate_models]
+            if self.candidate_models
+            else None,
+            "prophet_changepoint_prior_scale": self.prophet_changepoint_prior_scale,
+            "prophet_interval_width": self.prophet_interval_width,
+            "outlier_mad_threshold": self.outlier_mad_threshold,
+            "complexity_penalty_scale": self.complexity_penalty_scale,
+            "driver_columns": self.driver_columns,
+            "llm_provider": self.llm_provider,
+            "llm_api_key": self.llm_api_key,
+            "llm_model": self.llm_model,
+            "llm_base_url": self.llm_base_url,
+            "llm_input_cost_per_million": self.llm_input_cost_per_million,
+            "llm_output_cost_per_million": self.llm_output_cost_per_million,
+        }
 
     @field_validator("metric_weights")
     @classmethod
@@ -127,6 +172,40 @@ class ForecastRunRequest(StrictModel):
                     f"'{column}' cannot be both the {seen[column]} and the {role} column."
                 )
             seen[column] = role
+        return self
+
+
+class BatchMeasure(StrictModel):
+    target_column: Identifier
+    aggregation: MeasureAggregation | None = None
+    unit: UnitLabel | None = None
+
+
+class ForecastBatchRequest(ForecastRunRequest):
+    measures: Annotated[list[BatchMeasure], Field(min_length=2, max_length=MAX_BATCH_MEASURES)]
+
+    @model_validator(mode="after")
+    def _one_run_per_measure(self) -> Self:
+        if self.target_column or self.aggregation or self.unit:
+            raise ValueError(
+                "A batch sets the target, aggregation and unit for each measure, not for the batch."
+            )
+        targets = [measure.target_column for measure in self.measures]
+        if len(set(targets)) != len(targets):
+            raise ValueError("A batch lists the same measure twice.")
+        claimed = {
+            self.time_column,
+            self.weight_column,
+            self.region_column,
+            self.category_column,
+            *self.group_by,
+        }
+        clashing = sorted(column for column in claimed.intersection(targets) if column)
+        if clashing:
+            raise ValueError(
+                f"{', '.join(repr(c) for c in clashing)} cannot be both a measure and a "
+                "time, weight or grouping column."
+            )
         return self
 
 
@@ -412,6 +491,8 @@ class ForecastRunRead(ORMModel):
     created_at: datetime
     progress_updated_at: datetime | None = None
     retry_of_run_id: uuid.UUID | None = None
+    batch_id: uuid.UUID | None = None
+    unit: str | None = None
 
     scored_at: datetime | None = None
     scored_periods: NonNegativeInt = 0
@@ -448,6 +529,53 @@ class ForecastRunPage(BaseModel):
     sort: str
     counts: RunStateCounts
     rows: list[ForecastRunRead]
+
+
+class BatchMeasureRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_column: str
+    aggregation: MeasureAggregation | None
+    unit: str | None
+    attempts: NonNegativeInt
+    run: ForecastRunRead | None
+
+
+class ForecastBatchRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    dataset_id: uuid.UUID
+    name: str
+    created_at: datetime
+    measures: list[BatchMeasureRead]
+
+    @computed_field
+    @property
+    def counts(self) -> RunStateCounts:
+        statuses = [measure.run.status if measure.run else None for measure in self.measures]
+        return RunStateCounts(
+            all=len(statuses),
+            completed=statuses.count(RunStatus.COMPLETED),
+            failed=statuses.count(RunStatus.FAILED),
+            active=sum(status in (RunStatus.PENDING, RunStatus.RUNNING) for status in statuses),
+        )
+
+    @computed_field
+    @property
+    def state(self) -> Literal["running", "completed", "partial", "failed"]:
+        counts = self.counts
+        if counts.active:
+            return "running"
+        if counts.completed == counts.all:
+            return "completed"
+        return "partial" if counts.completed else "failed"
+
+
+class ForecastBatchPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rows: list[ForecastBatchRead]
 
 
 class ForecastRunDetail(ForecastRunRead):

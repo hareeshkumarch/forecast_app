@@ -2,6 +2,7 @@ import type {
   DiagnosticReport,
   AccuracyReport,
   ApiErrorBody,
+  BatchMeasure,
   BreakdownResponse,
   CapabilitiesResponse,
   Connector,
@@ -28,6 +29,7 @@ import type {
   DecisionResponse,
   DriverResponse,
   ExportFormat,
+  ForecastBatch,
   ForecastFrequency,
   ForecastMetricsResponse,
   ForecastMonitoring,
@@ -534,7 +536,7 @@ export const retryForecastRun = (id: string) =>
     headers: { "Idempotency-Key": mutationKey(`retry:${id}`) },
   });
 
-export const startForecast = (payload: {
+export type ForecastRunPayload = {
   dataset_id: string;
   name?: string;
   time_column?: string | null;
@@ -547,6 +549,7 @@ export const startForecast = (payload: {
   horizon?: number | null;
   confidence_level?: number;
   aggregation?: MeasureAggregation;
+  unit?: string | null;
   gap_fill?: GapFill;
   outlier_treatment?: OutlierTreatment;
   max_folds?: number | null;
@@ -561,12 +564,31 @@ export const startForecast = (payload: {
   outlier_mad_threshold?: number | null;
   complexity_penalty_scale?: number | null;
   driver_columns?: string[] | null;
-} & Partial<LlmRunFields>) =>
+} & Partial<LlmRunFields>;
+
+export const startForecast = (payload: ForecastRunPayload) =>
   request<ForecastRun>("/api/forecasts/run", {
     method: "POST",
     headers: { "Idempotency-Key": mutationKey("forecast") },
     body: JSON.stringify(payload),
   });
+
+export type ForecastBatchPayload = Omit<
+  ForecastRunPayload,
+  "target_column" | "aggregation" | "unit"
+> & { measures: BatchMeasure[] };
+
+export const startForecastBatch = (payload: ForecastBatchPayload) =>
+  request<ForecastBatch>("/api/forecast-batches", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const getForecastBatch = (id: string, signal?: AbortSignal) =>
+  request<ForecastBatch>(`/api/forecast-batches/${id}`, { signal });
+
+export const retryForecastBatch = (id: string) =>
+  request<ForecastBatch>(`/api/forecast-batches/${id}/retry`, { method: "POST" });
 
 export const getForecastMetrics = (id: string, signal?: AbortSignal) =>
   request<ForecastMetricsResponse>(`/api/forecasts/${id}/metrics`, { signal });

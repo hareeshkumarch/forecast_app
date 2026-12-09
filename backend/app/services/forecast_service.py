@@ -343,6 +343,8 @@ async def create_run(
     llm_output_cost_per_million: float | None = None,
     idempotency_key: str | None = None,
     retry_of_run_id: uuid.UUID | None = None,
+    unit: str | None = None,
+    batch_id: uuid.UUID | None = None,
 ) -> ForecastRun:
     dataset = await dataset_service.get_dataset(session, dataset_id)
 
@@ -447,6 +449,8 @@ async def create_run(
         outlier_treatment=outlier_treatment,
         idempotency_key=idempotency_key,
         retry_of_run_id=retry_of_run_id,
+        unit=unit,
+        batch_id=batch_id,
     )
     session.add(run)
     await session.flush()
@@ -517,6 +521,8 @@ async def retry_run(
         llm_output_cost_per_million=overrides.llm_output_cost_per_million,
         idempotency_key=idempotency_key,
         retry_of_run_id=original.id,
+        unit=original.unit,
+        batch_id=original.batch_id,
     )
 
 

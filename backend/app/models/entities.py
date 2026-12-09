@@ -224,6 +224,21 @@ class DatasetColumn(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
 
+class ForecastBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "forecast_batches"
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("app_users.id", ondelete="SET NULL")
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    measures: Mapped[list] = mapped_column(JSONType, default=list)
+
+    __table_args__ = (Index("ix_forecast_batches_dataset_created", "dataset_id", "created_at"),)
+
+
 class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "forecast_runs"
 
@@ -273,6 +288,10 @@ class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     retry_of_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("forecast_runs.id", ondelete="SET NULL")
     )
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("forecast_batches.id", ondelete="SET NULL")
+    )
+    unit: Mapped[str | None] = mapped_column(String(40))
 
     selected_model: Mapped[ModelKind | None] = mapped_column(_enum(ModelKind, "selected_model"))
     selection_rationale: Mapped[str | None] = mapped_column(Text)
@@ -349,6 +368,7 @@ class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         Index("ix_forecast_runs_scored_dataset", "scored_dataset_id"),
         Index("ix_forecast_runs_retry_of", "retry_of_run_id"),
+        Index("ix_forecast_runs_batch", "batch_id"),
     )
 
 

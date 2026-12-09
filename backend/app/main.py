@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.deps import current_user, permitted
 from app.api.routes import (
     auth,
+    batches,
     connectors,
     dashboard,
     datasets,
@@ -191,6 +192,7 @@ guarded = [Depends(permitted)]
 api.include_router(connectors.router, dependencies=guarded)
 api.include_router(datasets.router, dependencies=guarded)
 api.include_router(forecasts.router, dependencies=guarded)
+api.include_router(batches.router, dependencies=guarded)
 api.include_router(dashboard.router, dependencies=guarded)
 api.include_router(dashboard.insights_router, dependencies=guarded)
 api.include_router(exports.router, dependencies=guarded)

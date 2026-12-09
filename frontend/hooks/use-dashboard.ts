@@ -69,6 +69,7 @@ const queryKeys = {
   runs: (query: RunQuery = {}) => ["forecasts", "list", query] as const,
   allRuns: ["forecasts"] as const,
   run: (id: string) => ["forecasts", id] as const,
+  batch: (id: string) => ["forecast-batches", id] as const,
   runMetrics: (id: string) => ["forecasts", id, "metrics"] as const,
   runPoints: (id: string, start?: string | null, end?: string | null, seriesId?: string | null) =>
     ["forecasts", id, "points", start ?? null, end ?? null, seriesId ?? null] as const,
@@ -804,6 +805,42 @@ export function useDeleteForecastRun() {
       toast.success("Forecast run cleared", "Its stored results and generated exports were removed.");
     },
     onError: (error: unknown) => toast.error("Could not clear the run", errorMessage(error)),
+  });
+}
+
+export function useStartForecastBatch() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.startForecastBatch,
+    onSuccess: (batch) => {
+      toast.info(
+        "Forecasts started",
+        `${batch.measures.length} measures are fitting under ${batch.name}.`,
+      );
+      void client.invalidateQueries({ queryKey: queryKeys.allRuns });
+    },
+    onError: (error: unknown) => toast.error("Could not start the forecasts", errorMessage(error)),
+  });
+}
+
+export function useForecastBatch(id: string | null) {
+  return useQuery({
+    queryKey: queryKeys.batch(id ?? "none"),
+    queryFn: ({ signal }) => api.getForecastBatch(id as string, signal),
+    enabled: Boolean(id),
+    refetchInterval: (query) => (query.state.data?.state === "running" ? 2_000 : false),
+  });
+}
+
+export function useRetryForecastBatch() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.retryForecastBatch,
+    onSuccess: (batch) => {
+      client.setQueryData(queryKeys.batch(batch.id), batch);
+      void client.invalidateQueries({ queryKey: queryKeys.allRuns });
+    },
+    onError: (error: unknown) => toast.error("Could not retry the batch", errorMessage(error)),
   });
 }
 

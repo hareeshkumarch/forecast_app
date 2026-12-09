@@ -328,6 +328,30 @@ export type RunState = "completed" | "active" | "failed";
 
 export type RunSort = "newest" | "oldest" | "name" | "series";
 
+export interface BatchMeasure {
+  target_column: string;
+  aggregation?: MeasureAggregation;
+  unit?: string;
+}
+
+export interface BatchMeasureState {
+  target_column: string;
+  aggregation: MeasureAggregation | null;
+  unit: string | null;
+  attempts: number;
+  run: ForecastRun | null;
+}
+
+export interface ForecastBatch {
+  id: string;
+  dataset_id: string;
+  name: string;
+  created_at: string;
+  measures: BatchMeasureState[];
+  counts: RunStateCounts;
+  state: "running" | "completed" | "partial" | "failed";
+}
+
 export interface RunStateCounts {
   all: number;
   completed: number;
@@ -381,6 +405,8 @@ export interface ForecastRun {
 
   progress_updated_at?: string | null;
   retry_of_run_id?: string | null;
+  batch_id?: string | null;
+  unit?: string | null;
 
   scored_at: string | null;
   scored_periods: number;
