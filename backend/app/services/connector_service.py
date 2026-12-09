@@ -102,7 +102,15 @@ async def update_connector(
     if name:
         connector.name = name
     if config is not None:
-        connector.config = _strip_secrets(connector.type, config)
+        replacement = _strip_secrets(connector.type, config)
+        moved = _moved(connector.config or {}, replacement)
+        if moved and connector.credential is not None and not credentials:
+            raise ValidationError(
+                "Changing where a connector connects to "
+                f"({', '.join(moved)}) requires re-entering its credentials, so saved "
+                "credentials are never sent to a destination they were not entered for."
+            )
+        connector.config = replacement
     if credentials:
         await _store_credentials(session, connector, credentials)
         connector.status = ConnectorStatus.CONFIGURED
@@ -161,6 +169,7 @@ DESTINATION_KEYS = (
     "endpoint",
     "account",
     "project_id",
+    "project_ref",
     "sheet_id",
     "file_path",
     "database",
@@ -171,6 +180,10 @@ DESTINATION_KEYS = (
 
 def _redirected(stored: dict, supplied: dict) -> list[str]:
     return [key for key in DESTINATION_KEYS if key in supplied and supplied[key] != stored.get(key)]
+
+
+def _moved(stored: dict, replacement: dict) -> list[str]:
+    return [key for key in DESTINATION_KEYS if replacement.get(key) != stored.get(key)]
 
 
 async def test_connector(

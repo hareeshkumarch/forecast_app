@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.connectors.base import ConnectorAdapter, FormField, TestOutcome
+from app.connectors.network import assert_reachable
 from app.connectors.sql import PostgresAdapter
 from app.core.errors import ConnectorError
 from app.models.enums import ConnectorStatus, ConnectorType
@@ -191,10 +192,13 @@ class SupabaseAdapter(PostgresAdapter):
         return "postgres"
 
     def _connect(self) -> Any:
+        host = self._resolved_host()
+        address = assert_reachable(host)
         import psycopg2
 
         return psycopg2.connect(
-            host=self._resolved_host(),
+            host=host,
+            hostaddr=address,
             port=self._port(),
             dbname=self._value("database").strip() or "postgres",
             user=self._resolved_username(),

@@ -303,20 +303,38 @@ class TestAConnectorCannotBeAimedAtTheMetadataService:
         with pytest.raises(ConnectorError, match="loopback"):
             assert_public_url("http://127.0.0.1:8000/api/health")
 
-    def test_a_private_warehouse_is_reachable_by_default(self) -> None:
+    def test_a_private_warehouse_is_refused_unless_approved(self, monkeypatch) -> None:
         from app.connectors.network import assert_public_url
+        from app.core.config import Settings
+        from app.core.errors import ConnectorError
 
-        assert settings.connector_allow_private_hosts is True
-        assert_public_url("http://10.0.0.5:9200/_search")
+        assert Settings.model_fields["connector_allow_private_hosts"].default is False
+        monkeypatch.setattr(settings, "connector_allow_private_hosts", False)
+        monkeypatch.setattr(settings, "connector_private_hosts_raw", "")
 
-    def test_a_deployment_may_narrow_it_to_the_public_internet(self, monkeypatch) -> None:
+        with pytest.raises(ConnectorError, match="CONNECTOR_PRIVATE_HOSTS"):
+            assert_public_url("http://10.0.0.5:9200/_search")
+
+    def test_a_deployment_may_approve_a_specific_network(self, monkeypatch) -> None:
         from app.connectors.network import assert_public_url
         from app.core.errors import ConnectorError
 
         monkeypatch.setattr(settings, "connector_allow_private_hosts", False)
+        monkeypatch.setattr(settings, "connector_private_hosts_raw", "10.0.0.0/24")
 
+        assert_public_url("http://10.0.0.5:9200/_search")
         with pytest.raises(ConnectorError, match="private"):
-            assert_public_url("http://10.0.0.5:9200/_search")
+            assert_public_url("http://10.0.1.5:9200/_search")
+
+    def test_an_approved_network_never_opens_metadata_or_loopback(self, monkeypatch) -> None:
+        from app.connectors.network import assert_public_url
+        from app.core.errors import ConnectorError
+
+        monkeypatch.setattr(settings, "connector_private_hosts_raw", "0.0.0.0/0, ::/0")
+
+        for url in ("http://169.254.169.254/latest", "http://127.0.0.1:5432"):
+            with pytest.raises(ConnectorError):
+                assert_public_url(url)
 
     def test_a_non_http_scheme_is_refused(self) -> None:
         from app.connectors.network import assert_public_url

@@ -178,11 +178,12 @@ class PostgresAdapter(SqlAdapter):
     default_port = 5432
 
     def _connect(self) -> Any:
-        assert_reachable(str(self.config.get("host") or ""))
+        address = assert_reachable(str(self.config.get("host") or ""))
         import psycopg2
 
         return psycopg2.connect(
             host=str(self.config.get("host")),
+            hostaddr=address,
             port=self._port(),
             dbname=str(self.config.get("database") or "postgres"),
             user=self.credentials.get("username"),

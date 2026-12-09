@@ -13,23 +13,29 @@ METADATA = "Connectors cannot reach link-local addresses, which is where cloud i
 LOOPBACK = "Connectors cannot reach this machine's own loopback address."
 PRIVATE = (
     "Connectors cannot reach private addresses in this deployment. "
-    "Set CONNECTOR_ALLOW_PRIVATE_HOSTS=true to reach a warehouse on your own network."
+    "An administrator can approve a specific warehouse host or network in "
+    "CONNECTOR_PRIVATE_HOSTS."
 )
 
 
-def _refusal(ip: IpAddress) -> str | None:
+def _privately_approved(host: str, ip: IpAddress) -> bool:
+    if settings.connector_allow_private_hosts:
+        return True
+    names, networks = settings.connector_private_hosts
+    return host.lower().rstrip(".") in names or any(ip in network for network in networks)
+
+
+def _refusal(host: str, ip: IpAddress) -> str | None:
     if ip.is_link_local:
         return METADATA
     if ip.is_loopback or ip.is_unspecified:
         return LOOPBACK
-    if (ip.is_private or ip.is_reserved or ip.is_multicast) and not (
-        settings.connector_allow_private_hosts
-    ):
+    if (ip.is_private or ip.is_reserved or ip.is_multicast) and not _privately_approved(host, ip):
         return PRIVATE
     return None
 
 
-def assert_reachable(host: str) -> None:
+def assert_reachable(host: str) -> str:
     cleaned = (host or "").strip().strip("[]")
     if not cleaned:
         raise ConnectorError("No host is configured for this connector.")
@@ -39,15 +45,21 @@ def assert_reachable(host: str) -> None:
     except OSError as exc:
         raise ConnectorError(f"{cleaned} could not be resolved to an address.") from exc
 
+    vetted: list[str] = []
     for entry in resolved:
-        address = entry[4][0]
+        address = str(entry[4][0])
         try:
             parsed = ipaddress.ip_address(address)
         except ValueError:
             continue
-        refusal = _refusal(parsed)
+        refusal = _refusal(cleaned, parsed)
         if refusal is not None:
             raise ConnectorError(refusal)
+        vetted.append(address)
+
+    if not vetted:
+        raise ConnectorError(f"{cleaned} did not resolve to a usable address.")
+    return vetted[0]
 
 
 def assert_public_url(url: str) -> str:
@@ -60,6 +72,18 @@ def assert_public_url(url: str) -> str:
         raise ConnectorError("The endpoint must be an http:// or https:// URL.")
     if not parsed.hostname:
         raise ConnectorError("The endpoint URL names no host.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ConnectorError(
+            "Put credentials in the token field, not in the endpoint URL, so they are only "
+            "sent to the endpoint they belong to."
+        )
 
     assert_reachable(parsed.hostname)
     return cleaned
+
+
+def origin_of(url: str) -> tuple[str, str, int | None]:
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    port = parsed.port or {"http": 80, "https": 443}.get(scheme)
+    return scheme, (parsed.hostname or "").lower(), port

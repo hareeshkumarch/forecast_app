@@ -126,7 +126,10 @@ class Settings(BaseSettings):
 
     max_upload_bytes: int = 20 * 1024 * 1024
 
-    connector_allow_private_hosts: bool = Field(default=True, alias="CONNECTOR_ALLOW_PRIVATE_HOSTS")
+    connector_allow_private_hosts: bool = Field(
+        default=False, alias="CONNECTOR_ALLOW_PRIVATE_HOSTS"
+    )
+    connector_private_hosts_raw: str = Field(default="", alias="CONNECTOR_PRIVATE_HOSTS")
 
     currency_symbol: str = "$"
 
@@ -226,6 +229,11 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "AUTH_REQUIRE_APPROVAL must be true in production so a new sign-in waits "
                     "for an administrator before it can read or change anything."
+                )
+            if self.connector_allow_private_hosts:
+                raise ValueError(
+                    "CONNECTOR_ALLOW_PRIVATE_HOSTS cannot be true in production: name the "
+                    "warehouse hosts or networks connectors may reach in CONNECTOR_PRIVATE_HOSTS."
                 )
             insecure_llm = [
                 entry.strip()
@@ -367,6 +375,22 @@ class Settings(BaseSettings):
             except ValueError:
                 continue
         return tuple(networks)
+
+    @property
+    def connector_private_hosts(
+        self,
+    ) -> tuple[frozenset[str], tuple[IPv4Network | IPv6Network, ...]]:
+        names: set[str] = set()
+        networks: list[IPv4Network | IPv6Network] = []
+        for entry in self.connector_private_hosts_raw.split(","):
+            cleaned = entry.strip().strip("\"'").lower().rstrip(".")
+            if not cleaned:
+                continue
+            try:
+                networks.append(ip_network(cleaned, strict=False))
+            except ValueError:
+                names.add(cleaned)
+        return frozenset(names), tuple(networks)
 
     @property
     def uploads_dir(self) -> Path:

@@ -7,7 +7,7 @@ import httpx
 import polars as pl
 
 from app.connectors.base import ConnectorAdapter, FormField, TableInfo, TestOutcome
-from app.connectors.network import assert_public_url
+from app.connectors.network import assert_public_url, origin_of
 from app.core.errors import ConnectorError
 from app.models.enums import ConnectorStatus, ConnectorType
 
@@ -43,8 +43,9 @@ class RestApiAdapter(ConnectorAdapter):
         return assert_public_url(str(self.config.get("endpoint") or ""))
 
     def _get(self, client: httpx.Client, url: str) -> httpx.Response:
+        authorized = origin_of(url)
         for _ in range(MAX_REDIRECTS + 1):
-            response = client.get(url, headers=self._headers())
+            response = client.get(url, headers=self._headers(origin_of(url) == authorized))
             if not response.is_redirect:
                 return response
             target = response.headers.get("location", "")
@@ -53,10 +54,10 @@ class RestApiAdapter(ConnectorAdapter):
             url = assert_public_url(str(response.url.join(target)))
         raise ConnectorError(f"The endpoint redirected more than {MAX_REDIRECTS} times.")
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, authorized: bool) -> dict[str, str]:
         headers = {"Accept": "application/json"}
         token = self.credentials.get("token", "").strip()
-        if token:
+        if token and authorized:
             headers["Authorization"] = token if " " in token else f"Bearer {token}"
         return headers
 
