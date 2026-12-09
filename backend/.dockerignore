@@ -1,0 +1,22 @@
+# Allowlist: the image gets only what it runs. Anything else on a workstation
+# (.env files, credentials, virtualenvs, storage with uploaded data, caches,
+# tests) never reaches the build context.
+*
+!app/
+!migrations/
+!alembic.ini
+!entrypoint.sh
+!requirements.txt
+!requirements-optional.txt
+!pyproject.toml
+
+**/__pycache__
+**/*.py[cod]
+**/.env
+**/.env.*
+**/*.env
+**/storage
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.DS_Store

@@ -355,6 +355,9 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
+      - name: Keep local files out of the backend image
+        run: ./scripts/check_backend_image_context.sh
+
       - name: Build the backend image
         uses: docker/build-push-action@v6
         with:
