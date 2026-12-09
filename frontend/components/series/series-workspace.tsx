@@ -13,10 +13,7 @@ import { useMemo, useState } from "react";
 import { AccuracyScatter } from "@/components/charts/accuracy-scatter";
 import { DiagnosticsPanel } from "@/components/diagnostics/diagnostics-panel";
 import { ForecastVsActual } from "@/components/charts/forecast-vs-actual";
-import {
-  AccuracyCell,
-  describeShift,
-} from "@/components/dashboard/accuracy-cell";
+import { AccuracyCell, describeShift } from "@/components/dashboard/accuracy-cell";
 import {
   Badge,
   Button,
@@ -45,12 +42,7 @@ import {
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useDashboardFilters, useUiStore } from "@/stores/ui-store";
-import type {
-  SeriesRow,
-  SeriesSelection,
-  SeriesSort,
-  SeriesStatus,
-} from "@/types/api";
+import type { SeriesRow, SeriesSelection, SeriesSort, SeriesStatus } from "@/types/api";
 
 const PAGE_SIZE = 25;
 const CHART_LIMIT = 200;
@@ -61,16 +53,8 @@ const SORTS: { value: SeriesSort; label: string; hint: string }[] = [
     label: "Biggest risk",
     hint: "Where the most money could be wrong",
   },
-  {
-    value: "wmape",
-    label: "Least accurate",
-    hint: "The lines we trust least, first",
-  },
-  {
-    value: "forecast_total",
-    label: "Biggest",
-    hint: "The largest numbers first",
-  },
+  { value: "wmape", label: "Least accurate", hint: "The lines we trust least, first" },
+  { value: "forecast_total", label: "Biggest", hint: "The largest numbers first" },
   { value: "label", label: "Name", hint: "Alphabetical" },
 ];
 
@@ -126,13 +110,7 @@ const DEFAULTS: { scope: string; state: string; search: string } = {
 
 export function SeriesWorkspace() {
   const filters = useDashboardFilters();
-  const {
-    data: runs,
-    isPending,
-    isError,
-    error,
-    refetch,
-  } = useForecastRuns({ limit: PICKER_LIMIT });
+  const { data: runs, isPending, isError, error, refetch } = useForecastRuns({ limit: PICKER_LIMIT });
 
   const run = useMemo(() => {
     const rows = runs?.rows ?? [];
@@ -227,9 +205,7 @@ function SeriesTable({
   const [selected, setSelected] = useState<SeriesRow | null>(null);
 
   const filtered =
-    scope !== DEFAULTS.scope ||
-    state !== DEFAULTS.state ||
-    search.trim() !== DEFAULTS.search;
+    scope !== DEFAULTS.scope || state !== DEFAULTS.state || search.trim() !== DEFAULTS.search;
 
   const query: SeriesQuery = {
     sort,
@@ -284,6 +260,7 @@ function SeriesTable({
 
   return (
     <div className="space-y-3">
+
       {selected ? (
         <ForecastVsActual
           seriesId={selected.level > 0 ? selected.id : null}
@@ -291,8 +268,7 @@ function SeriesTable({
           subtitle={
             selected.accuracy_measured && selected.model
               ? `${humanizeModel(selected.model)} · ${formatPercent(selected.accuracy)} accurate over ${selected.folds} fold${selected.folds === 1 ? "" : "s"} before reconciling with the total${describeShift(selected.reconciliation_shift)}${describeRoster(selected.selection)}`
-              : (selected.blocked_reason ??
-                "Estimated from the group above it — not fitted on its own")
+              : (selected.blocked_reason ?? "Estimated from the group above it — not fitted on its own")
           }
           showActions={false}
         />
@@ -530,9 +506,12 @@ function SeriesRowCells({
         selected ? "bg-accent-soft" : "hover:bg-surface-muted/60",
       )}
     >
+
       <td className="max-w-[46vw] px-4 py-2 sm:max-w-none">
+
         <button
           type="button"
+
           onClick={(event) => {
             event.stopPropagation();
             onSelect();
@@ -540,6 +519,7 @@ function SeriesRowCells({
           aria-pressed={selected}
           className="flex min-w-0 items-center gap-1.5 rounded-chip text-left"
         >
+
           {row.level > 0 ? (
             <span
               aria-hidden
@@ -600,6 +580,7 @@ function SeriesRowCells({
             </span>
           ) : (
             <span
+
               className={
                 row.wmape !== null && row.realized_wmape > row.wmape
                   ? "text-negative"

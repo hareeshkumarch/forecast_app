@@ -12,11 +12,7 @@ export type ConnectorType =
   | "supabase"
   | "salesforce";
 
-export type ConnectorStatus =
-  | "not_configured"
-  | "configured"
-  | "connected"
-  | "error";
+export type ConnectorStatus = "not_configured" | "configured" | "connected" | "error";
 
 export type ForecastFrequency = "daily" | "weekly" | "monthly" | "quarterly";
 
@@ -54,13 +50,7 @@ export type ForecastView = "base" | "best" | "worst";
 
 export type ExportFormat = "csv" | "pdf";
 
-export type MeasureAggregation =
-  | "sum"
-  | "mean"
-  | "median"
-  | "last"
-  | "min"
-  | "max";
+export type MeasureAggregation = "sum" | "mean" | "median" | "last" | "min" | "max";
 
 export type GapFill = "auto" | "interpolate" | "zero" | "none";
 
