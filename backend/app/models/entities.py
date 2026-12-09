@@ -169,6 +169,7 @@ class Dataset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     error_message: Mapped[str | None] = mapped_column(Text)
     intake: Mapped[dict] = mapped_column(JSONType, default=dict)
+    run_defaults: Mapped[dict | None] = mapped_column(JSONType)
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("app_users.id", ondelete="SET NULL")
     )

@@ -171,7 +171,9 @@ async def create_from_upload(
 
     parquet_path = await asyncio.to_thread(write_parquet, readable, str(dataset_id))
 
-    time_column, target_column, frequency = await _mapped_columns(session, profile, readable)
+    time_column, target_column, frequency, run_defaults = await _mapped_columns(
+        session, profile, readable
+    )
 
     dataset = Dataset(
         id=dataset_id,
@@ -192,6 +194,7 @@ async def create_from_upload(
         frequency=frequency,
         horizon=_default_horizon(frequency),
         intake=intake_payload(verdict),
+        run_defaults=run_defaults,
         created_by_user_id=created_by_user_id,
     )
     session.add(dataset)
@@ -224,7 +227,9 @@ async def create_from_frame(
 
     parquet_path = await asyncio.to_thread(write_parquet, frame, str(dataset_id))
 
-    time_column, target_column, frequency = await _mapped_columns(session, profile, frame)
+    time_column, target_column, frequency, run_defaults = await _mapped_columns(
+        session, profile, frame
+    )
 
     dataset = Dataset(
         id=dataset_id,
@@ -245,6 +250,7 @@ async def create_from_frame(
         target_column=target_column,
         frequency=frequency,
         horizon=_default_horizon(frequency),
+        run_defaults=run_defaults,
     )
     session.add(dataset)
     await session.flush()
@@ -255,15 +261,30 @@ async def create_from_frame(
     return await get_dataset(session, dataset.id), profile
 
 
+def run_defaults_from(mapping: dict[str, object]) -> dict[str, object]:
+    aggregation = mapping.get("aggregation")
+    return {
+        "target": str(mapping["target_col"]),
+        "group_by": _names(mapping.get("series_keys")),
+        "drivers": _names(mapping.get("covariates")),
+        "aggregation": None if aggregation is None else MeasureAggregation(str(aggregation)).value,
+    }
+
+
+def _names(value: object) -> list[str]:
+    return [str(name) for name in value] if isinstance(value, list | tuple) else []
+
+
 async def _mapped_columns(
     session: AsyncSession, profile: DatasetProfileResult, frame: pl.DataFrame
-) -> tuple[str | None, str | None, ForecastFrequency | None]:
+) -> tuple[str | None, str | None, ForecastFrequency | None, dict[str, object] | None]:
     from app.services import mapping_service
 
     inferred = (
         next((c.name for c in profile.columns if c.role is ColumnRole.TIME), None),
         next((c.name for c in profile.columns if c.role is ColumnRole.TARGET), None),
         profile.detected_frequency,
+        None,
     )
 
     remembered = await mapping_service.remembered_for(session, frame)
@@ -275,6 +296,7 @@ async def _mapped_columns(
         str(fields["date_col"]),
         str(fields["target_col"]),
         fields.get("frequency") or profile.detected_frequency,  # type: ignore[return-value]
+        run_defaults_from(fields),
     )
 
 

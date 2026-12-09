@@ -103,6 +103,7 @@ async def accept(
     dataset.target_column = proposal.target_col
     if proposal.frequency is not None:
         dataset.frequency = proposal.frequency
+    dataset.run_defaults = dataset_service.run_defaults_from(proposal.as_dict())
     await session.flush()
 
     return proposal

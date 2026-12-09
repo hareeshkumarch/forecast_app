@@ -24,6 +24,7 @@ import type {
   ExportFormat,
   ForecastFrequency,
   GapFill,
+  MappingAccept,
   MeasureAggregation,
   SavedScenario,
   SeriesSort,
@@ -62,6 +63,7 @@ const queryKeys = {
   allDatasets: ["datasets"] as const,
   dataset: (id: string) => ["datasets", id] as const,
   datasetProfile: (id: string) => ["datasets", id, "profile"] as const,
+  datasetMapping: (id: string) => ["datasets", id, "mapping"] as const,
   datasetQuality: (id: string, key: string) => ["datasets", id, "quality", key] as const,
   datasetCoverage: (id: string) => ["datasets", id, "coverage"] as const,
   runs: (query: RunQuery = {}) => ["forecasts", "list", query] as const,
@@ -452,6 +454,15 @@ export function useDatasetProfile(id: string | null | undefined) {
   });
 }
 
+export function useDatasetMapping(id: string | null | undefined) {
+  return useQuery({
+    queryKey: queryKeys.datasetMapping(id ?? "none"),
+    queryFn: ({ signal }) => api.getDatasetMapping(id as string, signal),
+    enabled: Boolean(id),
+    retry: false,
+  });
+}
+
 export function useDataset(id: string | null | undefined) {
   return useQuery({
     queryKey: queryKeys.dataset(id ?? "none"),
@@ -734,6 +745,18 @@ export function useConfigureDataset() {
     onSuccess: (dataset) => {
       void client.invalidateQueries({ queryKey: queryKeys.allDatasets });
       void client.invalidateQueries({ queryKey: queryKeys.dataset(dataset.id) });
+    },
+  });
+}
+
+export function useAcceptMapping() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...payload }: MappingAccept & { id: string }) =>
+      api.acceptDatasetMapping(id, payload),
+    onSuccess: (proposal) => {
+      void client.invalidateQueries({ queryKey: queryKeys.dataset(proposal.dataset_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.datasetMapping(proposal.dataset_id) });
     },
   });
 }

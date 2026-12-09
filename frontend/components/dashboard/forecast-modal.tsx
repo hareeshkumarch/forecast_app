@@ -46,6 +46,7 @@ import { PROVIDERS, llmRunFields, loadLlmConfig } from "@/lib/llm-config";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 import type {
+  DatasetDetail,
   ForecastFrequency,
   GapFill,
   MeasureAggregation,
@@ -66,7 +67,7 @@ const FREQUENCIES: SelectOption<ForecastFrequency>[] = [
   { value: "quarterly", label: "Quarterly", hint: "One point per quarter" },
 ];
 
-const AGGREGATIONS: SelectOption<MeasureAggregation>[] = [
+export const AGGREGATIONS: SelectOption<MeasureAggregation>[] = [
   { value: "sum", label: "Sum", hint: "Totals, units sold, revenue", icon: Sigma },
   { value: "mean", label: "Average", hint: "Rates, prices, utilisation", icon: TrendingUp },
   { value: "median", label: "Median", hint: "Averages with outliers", icon: TrendingUp },
@@ -294,17 +295,36 @@ export function ForecastModal() {
     );
     const weight = dataset.columns.find((column) => column.role === "weight");
 
+    const names = new Set(dataset.columns.map((column) => column.name));
+    const numericNames = new Set(
+      dataset.columns.filter((column) => column.kind === "numeric").map((column) => column.name),
+    );
+    const saved = dataset.run_defaults;
+    const savedLevels = (saved?.group_by ?? [])
+      .filter((name) => names.has(name) && name !== dataset.target_column)
+      .slice(0, MAX_LEVELS);
+
     const first = region?.name ?? dimensions[0]?.name;
     const second = [category, ...dimensions].find((column) => column && column.name !== first)?.name;
-    setLevels([first, second].filter((name): name is string => Boolean(name)));
+    setLevels(
+      savedLevels.length > 0
+        ? savedLevels
+        : [first, second].filter((name): name is string => Boolean(name)),
+    );
+    setForecastEach(savedLevels.length > 0);
+    setSelectedDrivers(
+      (saved?.drivers ?? []).filter(
+        (name) => numericNames.has(name) && name !== dataset.target_column,
+      ),
+    );
     setWeightColumn(weight?.name ?? NONE);
     setTargetColumn(dataset.target_column ?? "");
-    setAggregation(suggestAggregation(dataset.target_column));
+    setAggregation(savedAggregation(dataset, dataset.target_column));
   }, [dataset]);
 
   function chooseTarget(next: string) {
     setTargetColumn(next);
-    setAggregation(suggestAggregation(next));
+    setAggregation(savedAggregation(dataset, next));
     setLevels((current) => current.filter((name) => name !== next));
     setSelectedDrivers((drivers) => drivers.filter((name) => name !== next));
     setWeightColumn((weight) => (weight === next ? NONE : weight));
@@ -442,7 +462,11 @@ export function ForecastModal() {
     setConfirmingCancel(false);
   }
 
-  const dimensions = dataset?.columns.filter((column) => column.role === "dimension") ?? [];
+  const savedKeys = dataset?.run_defaults?.group_by ?? [];
+  const dimensions =
+    dataset?.columns.filter(
+      (column) => column.role === "dimension" || savedKeys.includes(column.name),
+    ) ?? [];
   const numerics = dataset?.columns.filter((column) => column.kind === "numeric") ?? [];
   const blocked = quality.data?.blocked ?? false;
 
@@ -1130,6 +1154,16 @@ function Section({
       {children}
     </section>
   );
+}
+
+function savedAggregation(
+  dataset: DatasetDetail | undefined,
+  target: string | null,
+): MeasureAggregation {
+  const saved = dataset?.run_defaults;
+  return saved?.aggregation && saved.target === target
+    ? saved.aggregation
+    : suggestAggregation(target);
 }
 
 function suggestAggregation(target: string | null): MeasureAggregation {

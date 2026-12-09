@@ -163,8 +163,58 @@ export interface Dataset {
   frequency: ForecastFrequency | null;
   horizon: number | null;
   error_message: string | null;
+  run_defaults: RunDefaults | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface RunDefaults {
+  target: string;
+  group_by: string[];
+  drivers: string[];
+  aggregation: MeasureAggregation | null;
+}
+
+export interface MappingWarning {
+  code: string;
+  message: string;
+  columns: string[];
+}
+
+export interface RoleCandidate {
+  column: string;
+  role: string;
+  confidence: number;
+  evidence: string;
+}
+
+export interface MappingProposal {
+  dataset_id: string;
+  fingerprint: string;
+  source: "inferred" | "remembered" | "override";
+  layout: string;
+  date_col: string | null;
+  target_col: string | null;
+  series_keys: string[];
+  covariates: string[];
+  frequency: ForecastFrequency | null;
+  aggregation: MeasureAggregation | null;
+  hierarchy: string[];
+  confidence: number;
+  needs_confirmation: boolean;
+  requires_aggregation_choice: boolean;
+  series_count: number;
+  warnings: MappingWarning[];
+  candidates: Record<string, RoleCandidate[]>;
+}
+
+export interface MappingAccept {
+  date_col: string;
+  target_col: string;
+  series_keys: string[];
+  covariates: string[];
+  frequency?: ForecastFrequency;
+  aggregation?: MeasureAggregation;
 }
 
 export type DatasetSort =

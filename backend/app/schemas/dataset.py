@@ -40,6 +40,15 @@ class DatasetColumnRead(ORMModel):
     parsed_as: str | None = None
 
 
+class RunDefaultsRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target: str
+    group_by: list[str] = Field(default_factory=list)
+    drivers: list[str] = Field(default_factory=list)
+    aggregation: MeasureAggregation | None = None
+
+
 class DatasetRead(ORMModel):
     id: uuid.UUID
     name: str
@@ -58,6 +67,7 @@ class DatasetRead(ORMModel):
     frequency: ForecastFrequency | None
     horizon: Horizon | None
     error_message: str | None
+    run_defaults: RunDefaultsRead | None = None
     created_at: datetime
     updated_at: datetime
 

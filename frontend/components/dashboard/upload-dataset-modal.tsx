@@ -4,17 +4,28 @@
 import { FileSpreadsheet, UploadCloud } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { AGGREGATIONS } from "@/components/dashboard/forecast-modal";
 import { Modal } from "@/components/ui/modal";
 import { Button, Field, InlineError, Input } from "@/components/ui/primitives";
 import { Select } from "@/components/ui/select";
-import { useConfigureDataset, useUploadDataset } from "@/hooks/use-dashboard";
+import {
+  useAcceptMapping,
+  useConfigureDataset,
+  useDatasetMapping,
+  useUploadDataset,
+} from "@/hooks/use-dashboard";
 import type { DateOrder } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatInteger } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "@/stores/toast-store";
 import { useUiStore } from "@/stores/ui-store";
-import type { DatasetUploadResponse, ForecastFrequency } from "@/types/api";
+import type {
+  DatasetUploadResponse,
+  ForecastFrequency,
+  MappingProposal,
+  MeasureAggregation,
+} from "@/types/api";
 
 const DATE_ORDERS = [
   { value: "auto", label: "Detect from the data" },
@@ -39,6 +50,7 @@ export function UploadDatasetModal() {
 
   const uploadMutation = useUploadDataset();
   const configureMutation = useConfigureDataset();
+  const acceptMutation = useAcceptMapping();
   const fileInput = useRef<HTMLInputElement>(null);
 
   const [result, setResult] = useState<DatasetUploadResponse | null>(null);
@@ -50,6 +62,23 @@ export function UploadDatasetModal() {
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [dateOrder, setDateOrder] = useState<DateOrder>("auto");
   const [activeTab, setActiveTab] = useState<"mapping" | "profiling" | "preview">("mapping");
+  const [seriesKeys, setSeriesKeys] = useState<string[]>([]);
+  const [drivers, setDrivers] = useState<string[]>([]);
+  const [aggregation, setAggregation] = useState<MeasureAggregation | null>(null);
+
+  const mapping = useDatasetMapping(result?.dataset.id);
+  const proposal = mapping.data;
+
+  useEffect(() => {
+    if (!proposal || !result) return;
+    const names = new Set(result.profile.columns.map((column) => column.name));
+    if (proposal.date_col && names.has(proposal.date_col)) setTimeColumn(proposal.date_col);
+    if (proposal.target_col && names.has(proposal.target_col)) setTargetColumn(proposal.target_col);
+    if (proposal.frequency) setFrequency(proposal.frequency);
+    setSeriesKeys(proposal.series_keys.filter((name) => names.has(name)));
+    setDrivers(proposal.covariates.filter((name) => names.has(name)));
+    setAggregation(proposal.aggregation);
+  }, [proposal, result]);
 
   useEffect(() => {
     if (!open) {
@@ -57,6 +86,7 @@ export function UploadDatasetModal() {
       setLocalError(null);
       uploadMutation.reset();
       configureMutation.reset();
+      acceptMutation.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -104,6 +134,26 @@ export function UploadDatasetModal() {
       return;
     }
 
+    if (proposal) {
+      acceptMutation.mutate(
+        {
+          id: result.dataset.id,
+          date_col: timeColumn,
+          target_col: targetColumn,
+          series_keys: seriesKeys.filter((name) => keyChoices.includes(name)),
+          covariates: drivers.filter((name) => driverChoices.includes(name)),
+          frequency,
+          aggregation: aggregation ?? undefined,
+        },
+        { onSuccess: configure, onError: (error) => setLocalError(errorMessage(error)) },
+      );
+      return;
+    }
+    configure();
+  }
+
+  function configure() {
+    if (!result) return;
     configureMutation.mutate(
       {
         id: result.dataset.id,
@@ -127,6 +177,24 @@ export function UploadDatasetModal() {
   }
 
   const profile = result?.profile;
+  const keyChoices = (profile?.columns ?? [])
+    .filter(
+      (column) =>
+        column.name !== timeColumn &&
+        column.name !== targetColumn &&
+        !drivers.includes(column.name) &&
+        (column.role === "dimension" || column.kind === "categorical" || column.kind === "text"),
+    )
+    .map((column) => column.name);
+  const driverChoices = (profile?.columns ?? [])
+    .filter(
+      (column) =>
+        column.kind === "numeric" &&
+        column.name !== targetColumn &&
+        column.name !== timeColumn &&
+        !seriesKeys.includes(column.name),
+    )
+    .map((column) => column.name);
   const ambiguousDates = Boolean(
     profile?.warnings.some((warning) => warning.includes("day/month")),
   );
@@ -139,7 +207,7 @@ export function UploadDatasetModal() {
       title="Upload Dataset"
       description={`CSV or XLSX, up to ${MAX_MB} MB.`}
       size="lg"
-      busy={uploadMutation.isPending || configureMutation.isPending}
+      busy={uploadMutation.isPending || configureMutation.isPending || acceptMutation.isPending}
       busyHint="The file is still uploading. Closing now would lose it."
       footer={
         result ? (
@@ -147,7 +215,11 @@ export function UploadDatasetModal() {
             <Button variant="ghost" onClick={closeModal}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleConfirm} loading={configureMutation.isPending}>
+            <Button
+              variant="primary"
+              onClick={handleConfirm}
+              loading={configureMutation.isPending || acceptMutation.isPending}
+            >
               Continue
             </Button>
           </>
@@ -344,6 +416,56 @@ export function UploadDatasetModal() {
             </div>
           )}
 
+          {activeTab === "mapping" && (
+            <div className="space-y-3">
+              {proposal ? <ProposalNote proposal={proposal} /> : null}
+
+              <Field
+                label="Repeated dates"
+                hint={
+                  proposal?.requires_aggregation_choice && !aggregation
+                    ? "Several rows share a date for the same series — choose how to combine them."
+                    : "How to combine rows that share a date"
+                }
+              >
+                <Select
+                  value={aggregation ?? ""}
+                  onChange={(next) => setAggregation(next || null)}
+                  placeholder="Choose when you run a forecast"
+                  options={AGGREGATIONS}
+                />
+              </Field>
+
+              <ColumnToggles
+                label="One series per"
+                hint="The columns whose combination makes one row per period, outermost first"
+                options={keyChoices}
+                selected={seriesKeys}
+                onChange={setSeriesKeys}
+                ordered
+              />
+
+              <ColumnToggles
+                label="Drivers"
+                hint="Numeric columns to test as leading indicators"
+                options={driverChoices}
+                selected={drivers}
+                onChange={setDrivers}
+              />
+
+              {timeColumn && targetColumn ? (
+                <p className="rounded-card border border-border bg-surface-muted px-3 py-2 text-caption text-text-secondary">
+                  Next time a file with these same columns is uploaded, it is mapped this way
+                  without asking: dates from {timeColumn}, forecasting {targetColumn}
+                  {seriesKeys.length > 0 ? `, one series per ${seriesKeys.join(", then ")}` : ""}
+                  {drivers.length > 0 ? `, with ${drivers.join(", ")} as drivers` : ""}
+                  {aggregation ? `, repeated dates combined by ${aggregation}` : ""}. New
+                  forecasts start from these choices and any of them can be changed per run.
+                </p>
+              ) : null}
+            </div>
+          )}
+
           {activeTab === "profiling" && (
             <div>
               <p className="mb-1.5 text-caption font-medium text-text-secondary">
@@ -468,6 +590,90 @@ export function UploadDatasetModal() {
         </div>
       )}
     </Modal>
+  );
+}
+
+function ProposalNote({ proposal }: { proposal: MappingProposal }) {
+  const confidence = Math.round(proposal.confidence * 100);
+  const summary =
+    proposal.source === "remembered"
+      ? "Mapped like an earlier upload with the same columns."
+      : proposal.source === "override"
+        ? "Mapped as it was last confirmed."
+        : `Proposed from the data, ${confidence}% confident${
+            proposal.needs_confirmation ? " — check it before continuing" : ""
+          }.`;
+
+  return (
+    <div
+      className={cn(
+        "rounded-card border px-3 py-2",
+        proposal.needs_confirmation
+          ? "border-warning-border bg-warning-soft"
+          : "border-border bg-surface-muted",
+      )}
+    >
+      <p className="text-caption text-text-secondary">
+        {summary}
+        {proposal.series_count > 1
+          ? ` ${proposal.series_count.toLocaleString()} series in this file.`
+          : ""}
+      </p>
+      {proposal.warnings.map((warning) => (
+        <p key={warning.code} className="mt-1 text-caption text-warning">
+          {warning.message}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function ColumnToggles({
+  label,
+  hint,
+  options,
+  selected,
+  onChange,
+  ordered = false,
+}: {
+  label: string;
+  hint: string;
+  options: string[];
+  selected: string[];
+  onChange: (next: string[]) => void;
+  ordered?: boolean;
+}) {
+  return (
+    <Field label={label} hint={hint}>
+      {options.length === 0 ? (
+        <p className="text-caption text-text-muted">No columns fit this role.</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {options.map((name) => {
+            const position = selected.indexOf(name);
+            const chosen = position >= 0;
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={chosen}
+                onClick={() =>
+                  onChange(chosen ? selected.filter((item) => item !== name) : [...selected, name])
+                }
+                className={cn(
+                  "rounded-chip border px-2 py-1 text-caption transition-colors",
+                  chosen
+                    ? "border-accent bg-accent-soft text-accent"
+                    : "border-border text-text-secondary hover:border-border-strong",
+                )}
+              >
+                {ordered && chosen ? `${position + 1}. ${name}` : name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Field>
   );
 }
 

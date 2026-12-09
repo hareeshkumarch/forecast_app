@@ -383,7 +383,9 @@ async def create_run(
     _require_kind(kinds, weight_column, ColumnKind.NUMERIC, "weight")
 
     grain = _validated_grain(group_by, available, resolved_time, resolved_target)
-    resolved_aggregation = _validated_aggregation(aggregation, resolved_target)
+    resolved_aggregation = _validated_aggregation(
+        aggregation or _saved_aggregation(dataset, resolved_target), resolved_target
+    )
     _require_combinable(resolved_aggregation, grain, region_column, category_column)
     _validated_drivers(driver_columns, kinds)
     _validated_models(candidate_models)
@@ -548,6 +550,13 @@ def _require_kind(
             "candidates": sorted(name for name, kind in kinds.items() if kind is expected),
         },
     )
+
+
+def _saved_aggregation(dataset: Dataset, target: str) -> MeasureAggregation | None:
+    saved = dataset.run_defaults or {}
+    if saved.get("target") != target or not saved.get("aggregation"):
+        return None
+    return MeasureAggregation(saved["aggregation"])
 
 
 def _validated_aggregation(requested: MeasureAggregation | None, target: str) -> MeasureAggregation:

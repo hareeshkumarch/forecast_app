@@ -42,6 +42,8 @@ import type {
   LlmCheckResponse,
   LlmRunFields,
   LlmUsageResponse,
+  MappingAccept,
+  MappingProposal,
   MeasureAggregation,
   ModelKind,
   OutlierTreatment,
@@ -491,6 +493,15 @@ export const configureDataset = (
 ) =>
   request<DatasetDetail>(`/api/datasets/${id}`, {
     method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+
+export const getDatasetMapping = (id: string, signal?: AbortSignal) =>
+  request<MappingProposal>(`/api/datasets/${id}/mapping`, { signal });
+
+export const acceptDatasetMapping = (id: string, payload: MappingAccept) =>
+  request<MappingProposal>(`/api/datasets/${id}/mapping`, {
+    method: "POST",
     body: JSON.stringify(payload),
   });
 
