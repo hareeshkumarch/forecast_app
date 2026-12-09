@@ -424,6 +424,7 @@ class ForecastSeries(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     forecast_total: Mapped[float] = mapped_column(Float, default=0.0)
     model_forecast_total: Mapped[float | None] = mapped_column(Float)
+    selection: Mapped[dict | None] = mapped_column(JSONType, nullable=True)
     current_total: Mapped[float] = mapped_column(Float, default=0.0)
     prior_total: Mapped[float | None] = mapped_column(Float)
     share: Mapped[float | None] = mapped_column(Float)

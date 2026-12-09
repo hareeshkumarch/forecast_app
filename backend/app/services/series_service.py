@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from sqlalchemy import delete, func, select
@@ -18,7 +18,9 @@ from app.database.session import session_scope
 from app.datasets import queries
 from app.datasets.queries import DEFAULT_MAX_SERIES
 from app.forecasting.engine import (
+    LEAF_MODELS,
     LeafFit,
+    LeafSettings,
     SegmentInput,
     SeriesResult,
     assemble_grouped,
@@ -39,6 +41,9 @@ from app.models.enums import (
 from app.services import job_runner
 from app.services.job_runner import ProgressEvent, executors, publish_progress
 from app.services.progress_relay import count_series, forget_series_count
+
+if TYPE_CHECKING:
+    from app.services.forecast_service import RunOverrides
 
 logger = get_logger(__name__)
 
@@ -61,6 +66,30 @@ class GroupedPlan:
     gap_fill: GapFill = GapFill.NONE
     winsorise_sigmas: float | None = None
     aggregation: MeasureAggregation = MeasureAggregation.SUM
+    leaf_settings: LeafSettings = field(default_factory=LeafSettings)
+    total_only: list[str] = field(default_factory=list)
+
+
+TOTAL_ONLY_OPTIONS = (
+    "sarimax_order",
+    "gbm_max_depth",
+    "gbm_learning_rate",
+    "prophet_changepoint_prior_scale",
+    "prophet_interval_width",
+    "driver_columns",
+)
+
+
+def _total_only(overrides: RunOverrides) -> list[str]:
+    per_group = {kind.value for kind in LEAF_MODELS}
+    return [
+        *(name for name in TOTAL_ONLY_OPTIONS if getattr(overrides, name) is not None),
+        *(
+            f"candidate_models: {model}"
+            for model in overrides.candidate_models or []
+            if str(model).lower() not in per_group
+        ),
+    ]
 
 
 async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
@@ -90,6 +119,12 @@ async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
             else None
         )
         max_series = max(1, min(overrides.max_series or DEFAULT_MAX_SERIES, DEFAULT_MAX_SERIES))
+        leaf_settings = LeafSettings.chosen(
+            overrides.candidate_models,
+            overrides.metric_weights,
+            overrides.complexity_penalty_scale,
+        )
+        total_only = _total_only(overrides)
 
     leaves = await asyncio.to_thread(
         _aggregate_leaves,
@@ -114,6 +149,8 @@ async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
         gap_fill=gap_fill,
         winsorise_sigmas=winsorise_sigmas,
         aggregation=aggregation,
+        leaf_settings=leaf_settings,
+        total_only=total_only,
     )
 
 
@@ -211,6 +248,7 @@ async def _fit_here(run_id: uuid.UUID, plan: GroupedPlan) -> list[LeafFit]:
             plan.confidence_level,
             plan.gap_fill,
             plan.winsorise_sigmas,
+            plan.leaf_settings.to_dict(),
         )
         for chunk in chunks
     ]
@@ -232,8 +270,10 @@ def fit_chunk(
     confidence_level: float,
     gap_fill: GapFill = GapFill.NONE,
     winsorise_sigmas: float | None = None,
+    leaf_settings: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     preparation = Preparation(fill=GapFill(gap_fill), winsorise_sigmas=winsorise_sigmas)
+    chosen = LeafSettings.from_dict(leaf_settings)
     return [
         fit_leaf(
             str(payload["label"]),
@@ -244,6 +284,7 @@ def fit_chunk(
             max_folds,
             confidence_level,
             preparation,
+            chosen,
         ).to_dict()
         for payload in payloads
     ]
@@ -312,6 +353,9 @@ def _chunk_job(
         "horizon": plan.horizon,
         "max_folds": plan.max_folds,
         "confidence_level": plan.confidence_level,
+        "gap_fill": plan.gap_fill.value,
+        "winsorise_sigmas": plan.winsorise_sigmas,
+        "leaf_settings": plan.leaf_settings.to_dict(),
         "series_total": len(plan.leaves),
         "leaves": [_payload(leaf) for leaf in chunk],
     }
@@ -341,6 +385,9 @@ def run_chunk_job(job: dict[str, Any]) -> list[dict[str, Any]]:
         int(job["horizon"]),
         job.get("max_folds"),
         float(job["confidence_level"]),
+        GapFill(job.get("gap_fill") or GapFill.NONE),
+        job.get("winsorise_sigmas"),
+        job.get("leaf_settings"),
     )
 
     total = int(job.get("series_total") or 0)
@@ -404,6 +451,13 @@ async def finalise(
         run = await forecast_service.get_run_state(session, run_id)
         if not forecast_service.still_ours(run):
             return RunStatus.FAILED
+        run.options = {
+            **(run.options or {}),
+            "grouped_settings": {
+                "per_group": resolved.leaf_settings.to_dict(),
+                "total_only": resolved.total_only,
+            },
+        }
         await persist(session, run, results, resolved.forecast_periods, history_periods)
 
     blocked = sum(1 for row in results if row.blocked_reason)
@@ -449,6 +503,7 @@ async def persist(
                 folds=result.folds,
                 forecast_total=finite(result.forecast_total) or 0.0,
                 model_forecast_total=finite(result.model_forecast_total),
+                selection=result.selection,
                 current_total=finite(result.current_total),
                 prior_total=finite(result.prior_total),
                 share=finite(result.share) or 0.0,

@@ -35,6 +35,7 @@ FROZEN_COLUMNS: dict[str, frozenset[str]] = {
             "folds",
             "forecast_total",
             "model_forecast_total",
+            "selection",
         }
     ),
     "model_candidates": frozenset({"*"}),

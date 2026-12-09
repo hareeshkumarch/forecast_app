@@ -12,7 +12,11 @@ export type ConnectorType =
   | "supabase"
   | "salesforce";
 
-export type ConnectorStatus = "not_configured" | "configured" | "connected" | "error";
+export type ConnectorStatus =
+  | "not_configured"
+  | "configured"
+  | "connected"
+  | "error";
 
 export type ForecastFrequency = "daily" | "weekly" | "monthly" | "quarterly";
 
@@ -50,7 +54,13 @@ export type ForecastView = "base" | "best" | "worst";
 
 export type ExportFormat = "csv" | "pdf";
 
-export type MeasureAggregation = "sum" | "mean" | "median" | "last" | "min" | "max";
+export type MeasureAggregation =
+  | "sum"
+  | "mean"
+  | "median"
+  | "last"
+  | "min"
+  | "max";
 
 export type GapFill = "auto" | "interpolate" | "zero" | "none";
 
@@ -471,6 +481,7 @@ export interface SeriesRow {
   forecast_total: number;
   model_forecast_total: number | null;
   reconciliation_shift: number | null;
+  selection: SeriesSelection | null;
 
   current_total: number;
   prior_total: number | null;
@@ -484,6 +495,12 @@ export interface SeriesRow {
 
   realized_wmape: number | null;
   realized_actual_total: number | null;
+}
+
+export interface SeriesSelection {
+  candidates: ModelKind[];
+  metric_weights: Record<string, number> | null;
+  complexity_penalty_scale: number | null;
 }
 
 export interface SeriesResponse {

@@ -722,6 +722,12 @@ def run_forecast(
         quantity=np.asarray(payload.quantity, dtype=float) if payload.quantity else None,
     )
 
+    requested_models = model_options.get("candidate_models")
+    segment_settings = LeafSettings.chosen(
+        [str(model) for model in requested_models] if isinstance(requested_models, list) else None,
+        payload.metric_weights,
+        penalty_scale,
+    )
     regions = _forecast_segments(
         payload.regions,
         point_forecast,
@@ -732,6 +738,7 @@ def run_forecast(
         payload.confidence_level,
         payload.preparation,
         payload.aggregation,
+        segment_settings,
     )
     categories = _forecast_segments(
         payload.categories,
@@ -743,6 +750,7 @@ def run_forecast(
         payload.confidence_level,
         payload.preparation,
         payload.aggregation,
+        segment_settings,
     )
 
     if progress_callback is not None:
@@ -802,6 +810,7 @@ def run_forecast(
             "routing": route(profile).as_dict(),
             "timings": timings.as_dict(),
             "interval_check": interval_check,
+            "segment_settings": segment_settings.to_dict() if regions or categories else None,
         },
         regions=regions,
         categories=categories,
@@ -1077,6 +1086,50 @@ SEGMENT_CANDIDATES = (
     ModelKind.CROSTON,
 )
 
+LEAF_MODELS = (*SEGMENT_CANDIDATES, ModelKind.ETS)
+
+
+@dataclass(slots=True)
+class LeafSettings:
+    candidates: tuple[ModelKind, ...] = SEGMENT_CANDIDATES
+    metric_weights: dict[str, float] | None = None
+    complexity_penalty_scale: float | None = None
+
+    @classmethod
+    def chosen(
+        cls,
+        candidate_models: list[str] | None,
+        metric_weights: dict[str, float] | None,
+        complexity_penalty_scale: float | None,
+    ) -> LeafSettings:
+        requested = {str(model).lower() for model in candidate_models or []}
+        roster = tuple(kind for kind in LEAF_MODELS if kind.value in requested)
+        return cls(
+            candidates=roster or SEGMENT_CANDIDATES,
+            metric_weights=dict(metric_weights) if metric_weights else None,
+            complexity_penalty_scale=complexity_penalty_scale,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "candidates": [kind.value for kind in self.candidates],
+            "metric_weights": self.metric_weights,
+            "complexity_penalty_scale": self.complexity_penalty_scale,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any] | None) -> LeafSettings:
+        if not payload:
+            return cls()
+        weights = payload.get("metric_weights")
+        scale = payload.get("complexity_penalty_scale")
+        return cls(
+            candidates=tuple(ModelKind(kind) for kind in payload.get("candidates") or [])
+            or SEGMENT_CANDIDATES,
+            metric_weights={str(k): float(v) for k, v in weights.items()} if weights else None,
+            complexity_penalty_scale=float(scale) if scale is not None else None,
+        )
+
 
 TOO_LITTLE_HISTORY = "Too little history to validate a model."
 UNFILLED_GAPS = "This series has periods with no data, and the run was asked not to fill them."
@@ -1095,6 +1148,7 @@ class LeafFit:
     mase: float | None = None
     folds: int = 0
     blocked_reason: str | None = None
+    selection: dict[str, Any] | None = None
 
     @property
     def fitted(self) -> bool:
@@ -1122,6 +1176,7 @@ class LeafFit:
             "mase": self.mase,
             "folds": self.folds,
             "blocked_reason": self.blocked_reason,
+            "selection": self.selection,
         }
 
     @classmethod
@@ -1144,6 +1199,7 @@ class LeafFit:
             mase=float(mase_value) if mase_value is not None else None,
             folds=int(payload.get("folds") or 0),
             blocked_reason=payload.get("blocked_reason"),
+            selection=payload.get("selection"),
         )
 
 
@@ -1156,10 +1212,19 @@ def fit_leaf(
     max_folds: int | None,
     confidence_level: float,
     preparation: Preparation | None = None,
+    settings: LeafSettings | None = None,
 ) -> LeafFit:
     try:
         return _fit_leaf(
-            label, periods, values, frequency, horizon, max_folds, confidence_level, preparation
+            label,
+            periods,
+            values,
+            frequency,
+            horizon,
+            max_folds,
+            confidence_level,
+            preparation,
+            settings or LeafSettings(),
         )
     except Exception as exc:
         logger.warning("Series %s failed to fit: %s", label, exc)
@@ -1174,7 +1239,8 @@ def _fit_leaf(
     horizon: int,
     max_folds: int | None,
     confidence_level: float,
-    preparation: Preparation | None = None,
+    preparation: Preparation | None,
+    settings: LeafSettings,
 ) -> LeafFit:
     prepare = preparation or Preparation()
     observed = np.asarray(values, dtype=float)
@@ -1210,13 +1276,15 @@ def _fit_leaf(
             confidence_level,
             prepare=prepare,
         )
-        for kind in SEGMENT_CANDIDATES
+        for kind in settings.candidates
     ]
 
+    weights = settings.metric_weights or metric_weights_for(profile.intermittent)
     selection = select_model(
         results,
-        metric_weights=metric_weights_for(profile.intermittent),
+        metric_weights=weights,
         n_observations=int(history.size),
+        complexity_penalty_scale=settings.complexity_penalty_scale,
     )
     if selection.winner is None:
         return LeafFit(label=label, blocked_reason=NO_CANDIDATE_HELD_UP)
@@ -1257,6 +1325,7 @@ def _fit_leaf(
         wmape=float(winning.wmape) if np.isfinite(winning.wmape) else None,
         mase=float(winning.mase) if np.isfinite(winning.mase) else None,
         folds=winning.n_folds,
+        selection={**settings.to_dict(), "metric_weights": weights},
     )
 
 
@@ -1283,6 +1352,7 @@ class SeriesResult:
     status: SeriesStatus
     blocked_reason: str | None = None
     model_forecast_total: float | None = None
+    selection: dict[str, Any] | None = None
 
 
 def forecast_grouped(
@@ -1417,6 +1487,7 @@ def assemble_grouped(
                 ),
                 blocked_reason=blocked.get(node.label),
                 model_forecast_total=round(float(sum(fit.forecast or ())), 4) if fit else None,
+                selection=fit.selection if fit else None,
             )
         )
 
@@ -1580,6 +1651,7 @@ def _forecast_segments(
     confidence_level: float,
     preparation: Preparation | None = None,
     aggregation: MeasureAggregation = MeasureAggregation.SUM,
+    settings: LeafSettings | None = None,
 ) -> list[SegmentOutput]:
     if not segments:
         return []
@@ -1603,6 +1675,7 @@ def _forecast_segments(
             max_folds,
             confidence_level,
             preparation,
+            settings,
         )
         for s in segments
     ]

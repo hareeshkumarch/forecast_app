@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 from typing_extensions import Self  # noqa: UP035
@@ -199,6 +199,7 @@ class SeriesRow(ORMModel):
     folds: NonNegativeInt
     forecast_total: float
     model_forecast_total: float | None = None
+    selection: dict[str, Any] | None = None
     current_total: float
     prior_total: float | None
     share: float | None
