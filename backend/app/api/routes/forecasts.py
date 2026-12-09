@@ -535,6 +535,7 @@ def _scorecard(
         horizon=card.horizon,
         scored_periods=card.scored_periods,
         pending_periods=card.pending_periods,
+        unobserved_periods=card.unobserved_periods,
         covered_through=card.covered_through,
         forecast_total=card.forecast_total,
         actual_total=card.actual_total,

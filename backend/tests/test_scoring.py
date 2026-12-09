@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationError
 from app.database.sample_data import HEADERS, generate_rows
-from app.models.enums import MeasureAggregation, PointKind, RunStatus
+from app.models.enums import GapFill, MeasureAggregation, PointKind, RunStatus
 from app.services import actuals_service as actuals
 from app.services import dataset_service, forecast_service, scoring_service
 
@@ -41,6 +41,10 @@ def _rows_through(last: date) -> list[dict[str, object]]:
     return [row for row in generate_rows() if date.fromisoformat(str(row["order_date"])) <= last]
 
 
+def _without(month: date) -> list[dict[str, object]]:
+    return [row for row in generate_rows() if date.fromisoformat(str(row["order_date"])) != month]
+
+
 def _scaled(factor: float) -> list[dict[str, object]]:
     return [{**row, "revenue": float(row["revenue"]) * factor} for row in generate_rows()]  # type: ignore[arg-type]
 
@@ -59,6 +63,7 @@ async def _run_on(
     *,
     grain: list[str] | None = None,
     aggregation: MeasureAggregation = MeasureAggregation.SUM,
+    gap_fill: GapFill = GapFill.AUTO,
 ) -> uuid.UUID:
     run = await forecast_service.create_run(
         session,
@@ -68,6 +73,7 @@ async def _run_on(
         max_folds=1,
         group_by=grain,
         aggregation=aggregation,
+        gap_fill=gap_fill,
     )
     run_id = run.id
     await session.commit()
@@ -394,7 +400,7 @@ async def test_the_root_of_the_tree_is_scored_as_the_run_s_own_line(
     assert root.actual_total == pytest.approx(card.actual_total, rel=1e-6)
 
 
-async def test_a_series_the_source_never_recorded_is_scored_as_a_real_zero(
+async def test_a_series_the_source_stopped_recording_is_unknown_not_zero(
     session: AsyncSession,
 ) -> None:
     months = _months()
@@ -413,7 +419,31 @@ async def test_a_series_the_source_never_recorded_is_scored_as_a_real_zero(
     card = await scoring_service.score_run(session, run_id, dataset_id=source)
     gone = next(row for row in card.series if row.label == dropped)
 
-    assert gone.unscored_reason is None, "a sum can tell 'none' from 'unknown'"
+    assert gone.unscored_reason == scoring_service.NOT_RECORDED
+    assert gone.actual_total is None
+    assert gone.scored_periods == 0
+
+
+async def test_a_run_that_treats_gaps_as_zero_scores_a_silent_series_as_zero(
+    session: AsyncSession,
+) -> None:
+    months = _months()
+    cutoff = months[-(WITHHELD + 1)]
+    partial = await _dataset(session, _rows_through(cutoff), "Through the cutoff")
+    run_id = await _run_on(session, partial, grain=["region"], gap_fill=GapFill.ZERO)
+
+    dropped = "Middle East & Africa"
+    thinned = [
+        row
+        for row in generate_rows()
+        if row["region"] != dropped or date.fromisoformat(str(row["order_date"])) <= cutoff
+    ]
+    source = await _dataset(session, thinned, "A region that stopped")
+
+    card = await scoring_service.score_run(session, run_id, dataset_id=source)
+    gone = next(row for row in card.series if row.label == dropped)
+
+    assert gone.unscored_reason is None, "the run said a gap means nothing happened"
     assert gone.actual_total == pytest.approx(0.0)
     assert gone.wmape is None, "wMAPE has no denominator when the actual is zero"
 
@@ -633,6 +663,7 @@ async def test_the_endpoint_scores_and_then_reports_what_it_stored(
 
     assert body["scored"] is True
     assert body["scored_periods"] == HORIZON
+    assert body["unobserved_periods"] == 0
     assert body["source_dataset_name"] == "The whole panel"
     assert body["accuracy"] == pytest.approx(round(max(0.0, 100.0 - body["wmape"]), 2))
     assert body["currency"] is True, "revenue is money"
@@ -775,6 +806,159 @@ async def test_reading_a_scorecard_back_gives_what_computing_it_gave(
         assert row.wmape == pytest.approx(by_label[row.label].wmape)
         assert row.actual_total == pytest.approx(by_label[row.label].actual_total)
         assert row.scored_periods == by_label[row.label].scored_periods
+
+
+async def _graded_points(
+    session: AsyncSession, run_id: uuid.UUID
+) -> dict[uuid.UUID | None, dict[date, float | None]]:
+    graded: dict[uuid.UUID | None, dict[date, float | None]] = {}
+    for point in await forecast_service.points_for_run(session, run_id):
+        if point.kind is PointKind.FORECAST:
+            graded.setdefault(point.series_id, {})[point.period] = point.actual
+    return graded
+
+
+def _horizon() -> list[date]:
+    return _months()[-WITHHELD : -WITHHELD + HORIZON]
+
+
+async def test_a_finished_period_the_source_skipped_is_left_out_not_zeroed(
+    session: AsyncSession, truncated_and_full: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    partial, _full = truncated_and_full
+    run_id = await _run_on(session, partial)
+    skipped = _horizon()[1]
+    gappy = await _dataset(session, _without(skipped), "A month went missing")
+
+    card = await scoring_service.score_run(session, run_id, dataset_id=gappy)
+    await session.commit()
+
+    assert card.scored_periods == HORIZON - 1
+    assert card.unobserved_periods == 1
+    assert card.pending_periods == 0
+
+    top_line = (await _graded_points(session, run_id))[None]
+    assert top_line[skipped] is None, "an unknown month is not a month of zero"
+    assert all(top_line[period] is not None for period in _horizon() if period != skipped)
+    assert card.actual_total == pytest.approx(
+        sum(actual for actual in top_line.values() if actual is not None)
+    )
+
+    session.expire_all()
+    stored = await scoring_service.stored_scorecard(session, run_id)
+    assert stored.unobserved_periods == 1
+    assert stored.forecast_total == pytest.approx(card.forecast_total, rel=1e-6)
+    assert stored.actual_total == pytest.approx(card.actual_total, rel=1e-6)
+
+
+async def test_a_recorded_zero_is_scored_as_a_zero(
+    session: AsyncSession, truncated_and_full: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    partial, _full = truncated_and_full
+    run_id = await _run_on(session, partial)
+    quiet = _horizon()[1]
+    rows = [
+        {**row, "revenue": 0.0} if date.fromisoformat(str(row["order_date"])) == quiet else row
+        for row in generate_rows()
+    ]
+    source = await _dataset(session, rows, "A month that sold nothing")
+
+    card = await scoring_service.score_run(session, run_id, dataset_id=source)
+    await session.commit()
+
+    assert card.scored_periods == HORIZON
+    assert card.unobserved_periods == 0
+    assert (await _graded_points(session, run_id))[None][quiet] == pytest.approx(0.0)
+
+
+async def test_a_run_that_treats_gaps_as_zero_counts_a_skipped_period_as_zero(
+    session: AsyncSession, truncated_and_full: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    partial, _full = truncated_and_full
+    run_id = await _run_on(session, partial, gap_fill=GapFill.ZERO)
+    skipped = _horizon()[1]
+    gappy = await _dataset(session, _without(skipped), "A month went missing")
+
+    card = await scoring_service.score_run(session, run_id, dataset_id=gappy)
+    await session.commit()
+
+    assert card.scored_periods == HORIZON
+    assert card.unobserved_periods == 0
+    assert (await _graded_points(session, run_id))[None][skipped] == pytest.approx(0.0)
+
+
+async def test_rescoring_against_a_shorter_feed_forgets_what_it_no_longer_covers(
+    session: AsyncSession, truncated_and_full: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    partial, full = truncated_and_full
+    run_id = await _run_on(session, partial, grain=["region"])
+    await scoring_service.score_run(session, run_id, dataset_id=full)
+    await session.commit()
+
+    first = _horizon()[0]
+    shorter = await _dataset(session, _rows_through(_horizon()[1]), "Two months on")
+    rescored = await scoring_service.score_run(session, run_id, dataset_id=shorter)
+    await session.commit()
+    session.expire_all()
+
+    assert rescored.scored_periods == 1
+    assert rescored.pending_periods == HORIZON - 1
+
+    stored = await scoring_service.stored_scorecard(session, run_id)
+    assert stored.scored_periods == rescored.scored_periods
+    assert stored.pending_periods == rescored.pending_periods
+    assert stored.forecast_total == pytest.approx(rescored.forecast_total, rel=1e-6)
+    assert stored.actual_total == pytest.approx(rescored.actual_total, rel=1e-6)
+
+    for series_id, graded in (await _graded_points(session, run_id)).items():
+        later = [actual for period, actual in graded.items() if period != first]
+        assert all(actual is None for actual in later), f"{series_id} kept a stale actual"
+
+    by_label = {row.label: row for row in rescored.series}
+    for row in stored.series:
+        assert row.scored_periods == by_label[row.label].scored_periods <= 1
+        assert row.actual_total == pytest.approx(by_label[row.label].actual_total)
+
+
+async def test_rescoring_against_a_revised_feed_shows_the_revised_figures(
+    session: AsyncSession, truncated_and_full: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    partial, full = truncated_and_full
+    run_id = await _run_on(session, partial)
+    first = await scoring_service.score_run(session, run_id, dataset_id=full)
+    await session.commit()
+
+    revised = await _dataset(session, _scaled(RESTATEMENT_FACTOR), "Restated")
+    rescored = await scoring_service.score_run(session, run_id, dataset_id=revised)
+    await session.commit()
+    session.expire_all()
+
+    assert rescored.actual_total == pytest.approx(first.actual_total * RESTATEMENT_FACTOR)
+
+    stored = await scoring_service.stored_scorecard(session, run_id)
+    assert stored.actual_total == pytest.approx(rescored.actual_total, rel=1e-6)
+    assert stored.forecast_total == pytest.approx(rescored.forecast_total, rel=1e-6)
+
+
+async def test_rescoring_against_a_feed_that_settles_nothing_clears_the_old_score(
+    session: AsyncSession, truncated_and_full: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    partial, full = truncated_and_full
+    run_id = await _run_on(session, partial, grain=["region"])
+    await scoring_service.score_run(session, run_id, dataset_id=full)
+    await session.commit()
+
+    await scoring_service.score_run(session, run_id, dataset_id=partial)
+    await session.commit()
+    session.expire_all()
+
+    stored = await scoring_service.stored_scorecard(session, run_id)
+    assert stored.scored is False
+    assert stored.actual_total == 0.0
+    assert stored.forecast_total == 0.0
+    assert all(row.scored_periods == 0 and row.actual_total is None for row in stored.series)
+    for graded in (await _graded_points(session, run_id)).values():
+        assert all(actual is None for actual in graded.values())
 
 
 @pytest.mark.parametrize(

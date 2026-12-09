@@ -651,7 +651,9 @@ def _scorecard_section(
         "Measured against what happened, not against a backtest. "
         f"{'Every period' if run.scored_periods >= run.horizon else 'Only the periods'} "
         "that had finished when this was scored is included; a period still being "
-        "lived through is left out rather than compared against part of itself."
+        "lived through is left out rather than compared against part of itself, and "
+        "a finished period the source has no result for is left out rather than "
+        "counted as zero."
     )
     verdict = _verdict(run)
 

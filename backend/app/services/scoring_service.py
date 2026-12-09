@@ -14,7 +14,7 @@ from pathlib import Path
 
 import duckdb
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -25,7 +25,13 @@ from app.datasets import queries
 from app.forecasting.frequency import period_end, period_is_settled
 from app.forecasting.metrics import accuracy_from_wmape, mae, wmape
 from app.models.entities import Dataset, ForecastPoint, ForecastRun, ForecastSeries
-from app.models.enums import ForecastFrequency, MeasureAggregation, PointKind, RunStatus
+from app.models.enums import (
+    ForecastFrequency,
+    GapFill,
+    MeasureAggregation,
+    PointKind,
+    RunStatus,
+)
 from app.services import actuals_service
 
 logger = get_logger(__name__)
@@ -36,7 +42,10 @@ DISAGREES_ENTIRELY = 1.0
 
 NO_FORECAST = "This series stored no forecast for a period that has finished."
 POOLED = "A pooled tail stands for many combinations and matches none of them."
-NOT_RECORDED = "The source recorded nothing here, and this run does not sum."
+NOT_RECORDED = (
+    "The source recorded nothing here for the finished periods, "
+    "and this run does not treat gaps as zero."
+)
 
 
 @dataclass(slots=True)
@@ -61,6 +70,7 @@ class Scorecard:
     horizon: int = 0
     scored_periods: int = 0
     pending_periods: int = 0
+    unobserved_periods: int = 0
     covered_through: date | None = None
 
     forecast_total: float = 0.0
@@ -312,6 +322,7 @@ async def score_run(
     card.source_dataset_id = source.id
     card.source_dataset_name = source.name
     group_by = [str(column) for column in (run.group_by or [])]
+    await _forget_previous_score(session, run.id, points)
 
     observed = await asyncio.to_thread(
         queries.observed_window,
@@ -327,13 +338,8 @@ async def score_run(
     card.covered_through = observed.covered_through
 
     reach = observed.covered_through
-    settled = [
-        period
-        for period in horizon
-        if reach is not None and period_is_settled(period, reach, run.frequency)
-    ]
-    card.scored_periods = len(settled)
-    card.pending_periods = card.horizon - card.scored_periods
+    settled = _settled_periods(horizon, reach, run.frequency)
+    card.pending_periods = card.horizon - len(settled)
 
     if not settled:
         card.blocked_reason = (
@@ -343,9 +349,18 @@ async def score_run(
         await _store(session, run, card)
         return card
 
-    _score_top_line(card, top_line, observed.totals, set(settled))
+    absent_is_zero = _absent_is_zero(run)
+    _score_top_line(card, top_line, observed.totals, set(settled), absent_is_zero)
+    card.unobserved_periods = len(settled) - card.scored_periods
+    if not card.scored:
+        card.blocked_reason = (
+            f"'{source.name}' records nothing for the {len(settled)} finished period(s) "
+            "this run forecast, so there is nothing to compare them with."
+        )
     if group_by:
-        await _score_series(session, card, run, points, observed, set(settled), group_by)
+        await _score_series(
+            session, card, run, points, observed, set(settled), group_by, absent_is_zero
+        )
 
     card.readings_recorded = await _record_observations(
         session, run, observed, set(settled), group_by, source.id
@@ -363,13 +378,40 @@ async def score_run(
     return card
 
 
+def _settled_periods(
+    horizon: list[date], reach: date | None, frequency: ForecastFrequency
+) -> list[date]:
+    if reach is None:
+        return []
+    return [period for period in horizon if period_is_settled(period, reach, frequency)]
+
+
+def _absent_is_zero(run: ForecastRun) -> bool:
+    return run.aggregation in ZERO_IS_AN_OBSERVATION and run.gap_fill is GapFill.ZERO
+
+
+async def _forget_previous_score(
+    session: AsyncSession, run_id: uuid.UUID, points: list[ForecastPoint]
+) -> None:
+    for point in points:
+        point.actual = None
+    await session.execute(
+        update(ForecastSeries)
+        .where(ForecastSeries.run_id == run_id)
+        .values(scored_periods=0, realized_wmape=None, realized_actual_total=None)
+    )
+
+
 def _score_top_line(
     card: Scorecard,
     top_line: list[ForecastPoint],
     totals: dict[date, float],
     settled: set[date],
+    absent_is_zero: bool,
 ) -> None:
-    rows = [point for point in top_line if point.period in settled]
+    known = {period for period in settled if absent_is_zero or period in totals}
+    card.scored_periods = len(known)
+    rows = [point for point in top_line if point.period in known]
     if not rows:
         return
 
@@ -405,6 +447,7 @@ async def _score_series(
     observed: queries.ObservedWindow,
     settled: set[date],
     group_by: list[str],
+    absent_is_zero: bool,
 ) -> None:
     result = await session.execute(
         select(ForecastSeries)
@@ -432,8 +475,6 @@ async def _score_series(
         forecast_keys = {_key_of(row, group_by) for row in rows if row.level == len(group_by)}
         card.unforecast_keys = len(set(observed.by_key) - forecast_keys)
 
-    absent_is_zero = run.aggregation in ZERO_IS_AN_OBSERVATION
-
     for row in rows:
         score = SeriesScore(
             series_id=row.id,
@@ -450,24 +491,26 @@ async def _score_series(
             card.series.append(score)
             continue
 
+        key = _key_of(row, group_by)
         scoped = sorted(by_series.get(row.id, []), key=_by_period)
-        reason = _unscorable(row, group_by, scoped, prefixed, absent_is_zero)
+        actual_by_period = prefixed.get(key, {})
+        known = [p for p in scoped if absent_is_zero or p.period in actual_by_period]
+        reason = _unscorable(key, scoped, known)
         if reason is not None:
             score.unscored_reason = reason
             _remember(row, score)
             card.series.append(score)
             continue
 
-        actual_by_period = prefixed.get(_key_of(row, group_by), {})
-        actuals = np.array([actual_by_period.get(p.period, 0.0) for p in scoped], dtype=float)
-        predicted = np.array([point.forecast or 0.0 for point in scoped], dtype=float)
+        actuals = np.array([actual_by_period.get(p.period, 0.0) for p in known], dtype=float)
+        predicted = np.array([point.forecast or 0.0 for point in known], dtype=float)
 
-        for point, actual in zip(scoped, actuals, strict=True):
+        for point, actual in zip(known, actuals, strict=True):
             point.actual = float(actual)
 
         score.actual_total = float(np.sum(actuals))
         score.wmape = _finite(wmape(actuals, predicted))
-        score.scored_periods = len(scoped)
+        score.scored_periods = len(known)
         _remember(row, score)
         card.series.append(score)
 
@@ -510,20 +553,17 @@ def _remember(row: ForecastSeries, score: SeriesScore) -> None:
 
 
 def _unscorable(
-    row: ForecastSeries,
-    group_by: list[str],
+    key: tuple[str, ...],
     scoped: list[ForecastPoint],
-    prefixed: dict[tuple[str, ...], dict[date, float]],
-    absent_is_zero: bool,
+    known: list[ForecastPoint],
 ) -> str | None:
     if not scoped:
         return NO_FORECAST
 
-    key = _key_of(row, group_by)
     if queries.POOLED_KEY in key:
         return POOLED
 
-    if key not in prefixed and not absent_is_zero:
+    if not known:
         return NOT_RECORDED
 
     return None
@@ -579,10 +619,15 @@ async def stored_scorecard(session: AsyncSession, run_id: uuid.UUID) -> Scorecar
 
     points = await _forecast_points(session, run_id)
     top_line = [point for point in points if point.series_id is None]
-    card.horizon = len({point.period for point in top_line})
-    card.pending_periods = max(card.horizon - card.scored_periods, 0)
-    card.forecast_total = float(sum(point.forecast or 0.0 for point in top_line))
-    card.actual_total = float(sum(point.actual or 0.0 for point in top_line))
+    horizon = sorted({point.period for point in top_line})
+    card.horizon = len(horizon)
+    settled = len(_settled_periods(horizon, run.scored_through, run.frequency))
+    card.pending_periods = card.horizon - settled
+    card.unobserved_periods = max(settled - card.scored_periods, 0)
+
+    compared = [point for point in top_line if point.actual is not None]
+    card.forecast_total = float(sum(point.forecast or 0.0 for point in compared))
+    card.actual_total = float(sum(point.actual or 0.0 for point in compared))
 
     if run.scored_dataset_id is not None:
         source = await session.get(Dataset, run.scored_dataset_id)

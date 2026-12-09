@@ -520,6 +520,7 @@ export interface Scorecard {
   scored_periods: number;
 
   pending_periods: number;
+  unobserved_periods: number;
   covered_through: string | null;
   forecast_total: number;
   actual_total: number;

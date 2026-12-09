@@ -325,6 +325,7 @@ class ScorecardResponse(BaseModel):
     horizon: NonNegativeInt
     scored_periods: NonNegativeInt
     pending_periods: NonNegativeInt
+    unobserved_periods: NonNegativeInt = 0
     covered_through: date | None
 
     forecast_total: float

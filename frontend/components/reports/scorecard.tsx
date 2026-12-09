@@ -228,7 +228,8 @@ function Graded({ card, run }: { card: ScorecardData; run: ForecastRun }) {
       <p className="mt-3 flex items-start gap-1.5 text-caption text-text-muted">
         {card.drifted ||
         card.intervals_held === false ||
-        card.pending_periods > 0 ? (
+        card.pending_periods > 0 ||
+        card.unobserved_periods > 0 ? (
           <AlertTriangle
             aria-hidden
             className="mt-px size-3 shrink-0 text-warning"
@@ -288,6 +289,13 @@ function summary(card: ScorecardData): string {
     parts.push(
       `${card.pending_periods} more period${many ? " has" : "s have"} not finished yet, ` +
         `so ${many ? "it is" : "they are"} left out rather than half-counted.`,
+    );
+  }
+  if (card.unobserved_periods > 0) {
+    const one = card.unobserved_periods === 1;
+    parts.push(
+      `${card.unobserved_periods} finished period${one ? " has" : "s have"} no recorded ` +
+        `result, so ${one ? "it is" : "they are"} left out rather than counted as zero.`,
     );
   }
   if (card.intervals_held === false && card.confidence_level !== null) {
