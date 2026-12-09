@@ -17,6 +17,7 @@ from app.core.errors import NotFoundError
 from app.core.logging import get_logger
 from app.core.security import using_insecure_default_key
 from app.database.base import utcnow
+from app.database.exposure import reachable_tables
 from app.database.session import active_target
 from app.forecasting import availability
 from app.forecasting.models import label_for
@@ -105,6 +106,7 @@ class HealthResponse(BaseModel):
     caches: tuple[CacheRead, ...] = ()
     open_streams: Annotated[int, Field(ge=0)] = 0
     max_streams: Annotated[int, Field(ge=1)] = 1
+    data_api_exposed_tables: NonNegativeInt = 0
     timestamp: Annotated[str, Field(min_length=1)]
 
     @computed_field
@@ -113,6 +115,8 @@ class HealthResponse(BaseModel):
         if self.database != "ok" or not self.storage_writable:
             return "degraded"
         if self.supabase_configured and self.database_target != "supabase":
+            return "degraded"
+        if self.data_api_exposed_tables:
             return "degraded"
         return "ok"
 
@@ -263,6 +267,7 @@ async def ready(response: Response, session: SessionDep) -> ReadyRead:
 @router.get("/health", response_model=HealthResponse, summary="Service health")
 async def health(session: SessionDep) -> HealthResponse:
     run_counts: dict[RunStatus, int] = {}
+    exposed: list[str] = []
     try:
         await session.execute(text("SELECT 1"))
         database = "ok"
@@ -270,6 +275,9 @@ async def health(session: SessionDep) -> HealthResponse:
             select(ForecastRun.status, func.count()).group_by(ForecastRun.status)
         )
         run_counts = {status: int(count) for status, count in run_counts_result}
+        exposed = await session.run_sync(lambda sync: reachable_tables(sync.connection()))
+        if exposed:
+            logger.warning("Supabase API roles can reach these tables: %s", ", ".join(exposed))
     except Exception as exc:
         await session.rollback()
         database = f"error: {type(exc).__name__}"
@@ -317,6 +325,7 @@ async def health(session: SessionDep) -> HealthResponse:
         ),
         open_streams=streams.registry.total,
         max_streams=settings.sse_max_streams_total,
+        data_api_exposed_tables=len(exposed),
         timestamp=utcnow().isoformat(),
     )
 

@@ -852,6 +852,7 @@ export interface HealthResponse {
   unavailable_models: ModelKind[];
   open_streams: number;
   max_streams: number;
+  data_api_exposed_tables: number;
   timestamp: string;
 }
 

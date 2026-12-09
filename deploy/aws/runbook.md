@@ -192,13 +192,32 @@ directly over the DSN and never goes through PostgREST, so there is no anon
 key for it to use; `config.py` ignores unknown keys, so setting it is harmless
 but does nothing.
 
+The browser does use that anon key, for sign-in, and the same key also opens
+Supabase's Data API (PostgREST and GraphQL) on the `public` schema, which is
+where the app's tables live. Close it on both sides:
+
+- **Turn the Data API off.** Project Settings → Data API → disable it. Forecast
+  Hub only needs Supabase Auth and the direct database connection.
+- **The migrations close the tables anyway.** Every `alembic upgrade` revokes
+  what `anon` and `authenticated` hold on the tables the app owns (and the
+  default grants for tables it creates later) and turns row-level security on
+  with no policies. The app connects as the owner, so it is not affected.
+  `service_role` is left alone: it bypasses row security by design, and its key
+  belongs nowhere outside the server.
+
+`/api/health` reports `data_api_exposed_tables`. Anything above 0 means
+`anon` or `authenticated` was granted something again (often from the
+dashboard), and `status` goes to `degraded`. The server log names the tables,
+and the next migration takes the grants back.
+
 Confirm which store it actually chose. `/api/health` reports
 `database_target` as `supabase` or `local`, and returns `status: degraded`
 whenever Supabase is configured but something else is serving:
 
 ```bash
 curl -fsS http://<instance-public-dns>/api/health
-# want: "database_target":"supabase", "status":"ok", "unavailable_models":[]
+# want: "database_target":"supabase", "status":"ok", "unavailable_models":[],
+#       "data_api_exposed_tables":0
 ```
 
 With the fallback off, a wrong password does not degrade — it fails the boot,

@@ -7,6 +7,7 @@ from sqlalchemy import engine_from_config, pool
 
 import app.models  # noqa: F401
 from app.database.base import Base
+from app.database.exposure import lock_down
 from app.database.target import resolve_target
 
 target = resolve_target()
@@ -33,6 +34,12 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    upgraded: list[str] = []
+
+    def note_upgrade(*, step, **_: object) -> None:
+        if step.is_upgrade:
+            upgraded.append(step.up_revision_id)
+
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
@@ -43,9 +50,12 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            on_version_apply=note_upgrade,
         )
         with context.begin_transaction():
             context.run_migrations()
+            if upgraded:
+                lock_down(connection)
 
 
 if context.is_offline_mode():

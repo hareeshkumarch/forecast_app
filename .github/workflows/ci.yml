@@ -147,7 +147,8 @@ jobs:
       # The suite runs on SQLite, which stores anything. Postgres does not: a
       # NaN metric or an -Infinity in a JSON column fails the insert outright,
       # and an all-zero series produces both. These are the tests that write
-      # such a run, so they run once more here against the real engine.
+      # such a run, so they run once more here against the real engine, along
+      # with the Data API lock-down, which only exists on Postgres.
       - name: Store an unmeasurable run against Postgres
         working-directory: backend
         env:
@@ -159,7 +160,7 @@ jobs:
         # the others are mid-INSERT against: an INSERT INTO forecast_runs
         # deadlocks with another worker's DROP TABLE schema_mappings, and three
         # of these nine fail. Nine tests do not need the parallelism anyway.
-        run: pytest -q --no-header -n 0 -k "zeros or too_short or leading_column"
+        run: pytest -q --no-header -n 0 -k "zeros or too_short or leading_column or data_api"
 
   worker:
     name: Backend · Celery round trip
