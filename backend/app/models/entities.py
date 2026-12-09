@@ -423,6 +423,7 @@ class ForecastSeries(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     folds: Mapped[int] = mapped_column(Integer, default=0)
 
     forecast_total: Mapped[float] = mapped_column(Float, default=0.0)
+    model_forecast_total: Mapped[float | None] = mapped_column(Float)
     current_total: Mapped[float] = mapped_column(Float, default=0.0)
     prior_total: Mapped[float | None] = mapped_column(Float)
     share: Mapped[float | None] = mapped_column(Float)

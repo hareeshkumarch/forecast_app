@@ -118,6 +118,7 @@ const ACCURACY = {
   scored_at: "2026-02-01T00:00:00Z",
   measured_against_outcomes: true,
   backtest: { wape: 8.6, bias_pct: -1.2 },
+  grain: [],
   by_horizon: [
     { horizon: 1, wape: 7.4, bias_pct: -0.8, observations: 24 },
     { horizon: 2, wape: 9.1, bias_pct: -1.6, observations: 24 },

@@ -448,6 +448,7 @@ async def persist(
                 accuracy_measured=result.accuracy_measured,
                 folds=result.folds,
                 forecast_total=finite(result.forecast_total) or 0.0,
+                model_forecast_total=finite(result.model_forecast_total),
                 current_total=finite(result.current_total),
                 prior_total=finite(result.prior_total),
                 share=finite(result.share) or 0.0,

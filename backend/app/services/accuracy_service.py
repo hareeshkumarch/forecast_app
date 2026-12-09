@@ -92,6 +92,7 @@ class AccuracyReport:
     as_of: datetime | None
     provenance: Provenance
     backtest: dict[str, object]
+    grain: list[str] = field(default_factory=list)
     by_horizon: list[HorizonAccuracy] = field(default_factory=list)
     by_class: list[ClassAccuracy] = field(default_factory=list)
     coverage: list[dict[str, object]] = field(default_factory=list)
@@ -110,6 +111,7 @@ class AccuracyReport:
             "measured_against_outcomes": self.measured_against_outcomes,
             "provenance": self.provenance.as_dict(),
             "backtest": self.backtest,
+            "grain": list(self.grain),
             "by_horizon": [row.as_dict() for row in self.by_horizon],
             "by_class": [row.as_dict() for row in self.by_class],
             "coverage": self.coverage,
@@ -133,12 +135,16 @@ class ScoredPoint(Protocol):
     upper_bound: float | None
 
 
+def _lead_times(points: Sequence[ScoredPoint]) -> dict[date, int]:
+    return {period: step for step, period in enumerate(sorted({p.period for p in points}), 1)}
+
+
 def horizon_accuracy(points: Sequence[ScoredPoint]) -> list[HorizonAccuracy]:
     scored = [p for p in points if p.actual is not None and p.forecast is not None]
     if not scored:
         return []
 
-    step_of = {period: step for step, period in enumerate(sorted({p.period for p in scored}), 1)}
+    step_of = _lead_times(points)
     by_step: dict[int, list[ScoredPoint]] = {}
     for point in scored:
         by_step.setdefault(step_of[point.period], []).append(point)
@@ -228,7 +234,7 @@ def interval_coverage(points: Sequence[ScoredPoint], nominal: float | None) -> C
     if not banded:
         return CoverageReport()
 
-    step_of = {period: step for step, period in enumerate(sorted({b[0] for b in banded}), 1)}
+    step_of = _lead_times(points)
     return realised_coverage(
         (
             Interval(horizon=step_of[period], actual=actual, lower=lower, upper=upper)
@@ -315,6 +321,7 @@ async def build(session: AsyncSession, run_id: UUID) -> AccuracyReport | None:
         (
             await session.execute(
                 select(
+                    ForecastPoint.series_id,
                     ForecastPoint.period,
                     ForecastPoint.actual,
                     ForecastPoint.forecast,
@@ -338,6 +345,15 @@ async def build(session: AsyncSession, run_id: UUID) -> AccuracyReport | None:
         .all()
     )
 
+    grain = [str(column) for column in (run.group_by or [])]
+    delivered = [row for row in series if row.level == len(grain)]
+    issued = {row.id for row in delivered}
+    points = [
+        point
+        for point in points
+        if (point.series_id in issued if grain else point.series_id is None)
+    ]
+
     diagnostics = run.options if isinstance(run.options, dict) else {}
     measured = interval_coverage(points, run.confidence_level)
     report = AccuracyReport(
@@ -352,8 +368,9 @@ async def build(session: AsyncSession, run_id: UUID) -> AccuracyReport | None:
             "validated_horizon": diagnostics.get("validated_horizon"),
             "confidence_level": run.confidence_level,
         },
+        grain=grain,
         by_horizon=horizon_accuracy(points),
-        by_class=class_accuracy(series),
+        by_class=class_accuracy(delivered),
         coverage=coverage_rows(measured),
         value_add=value_add(candidates),
     )

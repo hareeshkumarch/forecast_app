@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
@@ -104,12 +105,14 @@ async def _grouped_run(
     outside: int = 0,
 ) -> ForecastRun:
     run = await _run(session)
+    run.group_by = ["line"]
     lower, upper = band
 
     start = date(2026, 1, 5)
     for index in range(combinations):
         series = ForecastSeries(
             run_id=run.id,
+            level=1,
             label=f"Line {index}",
             key={"demand_class": "smooth", "line": str(index)},
             status=SeriesStatus.FORECAST,
@@ -157,8 +160,8 @@ class TestTheRangeIsHeldToItsPromise:
 
         assert report is not None
         measured = [row for row in report.coverage if row["measurable"]]
-        assert measured, "eleven observations a horizon is enough to judge"
-        assert all(row["observed"] == pytest.approx(9 / 11, abs=1e-4) for row in measured)
+        assert measured, "ten observations a horizon is enough to judge"
+        assert all(row["observed"] == pytest.approx(8 / 10, abs=1e-4) for row in measured)
         assert not any("range" in caveat for caveat in report.caveats)
 
     async def test_a_range_narrower_than_it_claims_is_called_out(
@@ -193,7 +196,45 @@ class TestAccuracyByHorizon:
 
         assert report is not None
         assert [row.horizon for row in report.by_horizon] == [1, 2, 3, 4]
-        assert [row.observations for row in report.by_horizon] == [11, 11, 11, 11]
+        assert [row.observations for row in report.by_horizon] == [10, 10, 10, 10]
+
+    async def test_a_grouped_run_is_measured_at_its_grain_not_alongside_its_total(
+        self, session: AsyncSession
+    ) -> None:
+        run = await _grouped_run(session, combinations=10)
+
+        report = await accuracy_service.build(session, run.id)
+
+        assert report is not None
+        assert report.grain == ["line"]
+        assert report.as_dict()["grain"] == ["line"]
+        assert [row.wape for row in report.by_horizon] == [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ], "the drifting total is not one of the lines"
+        assert {row.demand_class for row in report.by_class} == {"smooth"}
+
+    async def test_a_period_with_no_actual_keeps_the_steps_after_it_in_place(
+        self, session: AsyncSession
+    ) -> None:
+        run = await _run(session)
+        points = (
+            (await session.execute(select(ForecastPoint).where(ForecastPoint.run_id == run.id)))
+            .scalars()
+            .all()
+        )
+        second = sorted(points, key=lambda point: point.period)[1]
+        second.actual = None
+        await session.commit()
+
+        report = await accuracy_service.build(session, run.id)
+
+        assert report is not None
+        assert [row.horizon for row in report.by_horizon] == [1, 3, 4]
+        assert report.by_horizon[1].wape == pytest.approx(20.0), "step three is still step three"
+        assert [row["horizon"] for row in report.coverage] == [1, 3, 4]
 
     async def test_error_is_reported_per_horizon_not_only_in_aggregate(
         self, session: AsyncSession

@@ -1160,6 +1160,7 @@ class SeriesResult:
     share: float | None
     status: SeriesStatus
     blocked_reason: str | None = None
+    model_forecast_total: float | None = None
 
 
 def forecast_grouped(
@@ -1293,6 +1294,7 @@ def assemble_grouped(
                     else SeriesStatus.FORECAST
                 ),
                 blocked_reason=blocked.get(node.label),
+                model_forecast_total=round(float(sum(fit.forecast or ())), 4) if fit else None,
             )
         )
 

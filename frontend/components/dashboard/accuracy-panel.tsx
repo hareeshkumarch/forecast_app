@@ -287,7 +287,9 @@ export function AccuracyPanel({ className }: { className?: string } = {}) {
         title={scored ? "How accuracy holds up" : "How far ahead this holds"}
         subtitle={
           scored
-            ? "Measured on periods that have since happened, by how far ahead they were"
+            ? `Measured on periods that have since happened, by how far ahead they were${
+                data.grain?.length ? `, across each ${data.grain.join(" × ")}` : ""
+              }`
             : `The range around each period, as a share of the number itself${
                 reliable ? ` — firm for ${reliable} ${word}` : ""
               }`

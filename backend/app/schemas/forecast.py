@@ -198,6 +198,7 @@ class SeriesRow(ORMModel):
     accuracy_measured: bool
     folds: NonNegativeInt
     forecast_total: float
+    model_forecast_total: float | None = None
     current_total: float
     prior_total: float | None
     share: float | None
@@ -219,6 +220,14 @@ class SeriesRow(ORMModel):
         if not self.prior_total:
             return None
         return round((self.current_total - self.prior_total) / abs(self.prior_total) * 100.0, 2)
+
+    @computed_field
+    @property
+    def reconciliation_shift(self) -> float | None:
+        if not self.model_forecast_total:
+            return None
+        moved = self.forecast_total - self.model_forecast_total
+        return round(moved / abs(self.model_forecast_total) * 100.0, 2)
 
 
 class SeriesResponse(BaseModel):

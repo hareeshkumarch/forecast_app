@@ -17,7 +17,8 @@ from app.core.errors import ValidationError
 from app.datasets.queries import POOLED_LABEL, aggregate_grouped, aggregate_segments
 from app.forecasting.engine import LeafFit, SegmentInput, assemble_grouped
 from app.models.entities import ForecastSeries, RegionalForecast
-from app.models.enums import ForecastFrequency, MeasureAggregation, RunStatus
+from app.models.enums import ForecastFrequency, MeasureAggregation, RunStatus, SeriesStatus
+from app.schemas.forecast import SeriesRow
 from app.services import breakdown_service, dataset_service, forecast_service
 
 MONTHS = 36
@@ -161,6 +162,50 @@ def test_sums_still_add_up_to_the_total() -> None:
     assert results["Small"].share + results["Large"].share == pytest.approx(100.0)
 
 
+def test_a_series_keeps_what_its_own_model_said_before_reconciliation() -> None:
+    leaves = [_leaf("Small", 10.0, 1), _leaf("Large", 30.0, 3)]
+
+    results = _by_label(
+        assemble_grouped(
+            leaves,
+            [_fit("Small", 12.0), _fit("Large", 33.0)],
+            ["region"],
+            np.full(HORIZON, 50.0),
+        )
+    )
+
+    assert results["Small"].model_forecast_total == pytest.approx(12.0 * HORIZON)
+    assert results["Large"].model_forecast_total == pytest.approx(33.0 * HORIZON)
+    assert results["Large"].forecast_total > results["Large"].model_forecast_total
+    assert results["Total"].model_forecast_total is None, "no model of its own to report"
+
+
+def test_a_series_row_says_how_far_reconciliation_moved_it() -> None:
+    common = {
+        "id": uuid.uuid4(),
+        "parent_id": None,
+        "level": 1,
+        "key": {"region": "North"},
+        "label": "North",
+        "status": SeriesStatus.FORECAST,
+        "blocked_reason": None,
+        "model": None,
+        "wmape": 10.0,
+        "accuracy": 90.0,
+        "accuracy_measured": True,
+        "folds": 3,
+        "current_total": 100.0,
+        "prior_total": None,
+        "share": 50.0,
+    }
+
+    moved = SeriesRow(**common, forecast_total=110.0, model_forecast_total=100.0)
+    inherited = SeriesRow(**common, forecast_total=110.0)
+
+    assert moved.reconciliation_shift == pytest.approx(10.0)
+    assert inherited.reconciliation_shift is None
+
+
 def _rates_parquet(tmp_path: Path, groups: dict[str, tuple[float, int]], months: int = 6) -> Path:
     periods, regions, rates = [], [], []
     for month in _months(months):
@@ -268,6 +313,8 @@ async def test_a_grouped_rate_keeps_each_group_at_its_own_level(session: AsyncSe
     assert rows["Small"].forecast_total / HORIZON == pytest.approx(10.0, rel=0.1)
     assert rows["Large"].forecast_total / HORIZON == pytest.approx(30.0, rel=0.1)
     assert rows["Total"].forecast_total / HORIZON == pytest.approx(25.0, rel=0.1)
+    assert rows["Small"].model_forecast_total is not None
+    assert rows["Total"].model_forecast_total is None
 
 
 async def test_a_rate_split_by_region_keeps_each_region_at_its_own_level(

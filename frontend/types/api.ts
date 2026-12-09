@@ -469,6 +469,8 @@ export interface SeriesRow {
   accuracy_measured: boolean;
   folds: number;
   forecast_total: number;
+  model_forecast_total: number | null;
+  reconciliation_shift: number | null;
 
   current_total: number;
   prior_total: number | null;
@@ -718,6 +720,7 @@ export interface AccuracyReport {
   scored_at: string | null;
   measured_against_outcomes: boolean;
   backtest: Record<string, number | null>;
+  grain: string[];
   by_horizon: HorizonAccuracy[];
   by_class: ClassAccuracy[];
   coverage: CoveragePoint[];

@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPercent, humanizeModel } from "@/lib/format";
+import { formatPercent, formatSignedPercent, humanizeModel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { ModelKind } from "@/types/api";
 
@@ -9,6 +9,7 @@ export function AccuracyCell({
   measured,
   model,
   mase,
+  shift,
   className,
 }: {
   value: number | null;
@@ -16,6 +17,7 @@ export function AccuracyCell({
   model: ModelKind | null;
 
   mase?: number | null;
+  shift?: number | null;
   className?: string;
 }) {
   if (value === null) {
@@ -47,7 +49,8 @@ export function AccuracyCell({
   }
 
   const title = measured
-    ? `Backtested on this segment${model ? ` with ${humanizeModel(model)}` : ""}`
+    ? `Backtested on this segment${model ? ` with ${humanizeModel(model)}` : ""}, ` +
+      `before it was reconciled with the total${describeShift(shift)}`
     : "Not enough history to backtest this segment — the overall accuracy is shown instead";
 
   return (
@@ -65,4 +68,9 @@ export function AccuracyCell({
       )}
     </span>
   );
+}
+
+export function describeShift(shift: number | null | undefined): string {
+  if (shift == null || Math.abs(shift) < 0.5) return "";
+  return `, which moved its forecast ${formatSignedPercent(shift)}`;
 }

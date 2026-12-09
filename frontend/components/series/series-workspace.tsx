@@ -13,7 +13,7 @@ import { useMemo, useState } from "react";
 import { AccuracyScatter } from "@/components/charts/accuracy-scatter";
 import { DiagnosticsPanel } from "@/components/diagnostics/diagnostics-panel";
 import { ForecastVsActual } from "@/components/charts/forecast-vs-actual";
-import { AccuracyCell } from "@/components/dashboard/accuracy-cell";
+import { AccuracyCell, describeShift } from "@/components/dashboard/accuracy-cell";
 import {
   Badge,
   Button,
@@ -260,7 +260,7 @@ function SeriesTable({
           title={selected.level > 0 ? selected.label : "Total"}
           subtitle={
             selected.accuracy_measured && selected.model
-              ? `${humanizeModel(selected.model)} · ${formatPercent(selected.accuracy)} accurate over ${selected.folds} fold${selected.folds === 1 ? "" : "s"}`
+              ? `${humanizeModel(selected.model)} · ${formatPercent(selected.accuracy)} accurate over ${selected.folds} fold${selected.folds === 1 ? "" : "s"} before reconciling with the total${describeShift(selected.reconciliation_shift)}`
               : (selected.blocked_reason ?? "Estimated from the group above it — not fitted on its own")
           }
           showActions={false}
@@ -558,6 +558,7 @@ function SeriesRowCells({
           measured={row.accuracy_measured}
           model={row.model}
           mase={row.mase}
+          shift={row.reconciliation_shift}
           className="justify-end"
         />
       </td>
@@ -578,7 +579,11 @@ function SeriesRowCells({
                   ? "text-negative"
                   : "text-positive"
               }
-              title={`Expected ${formatPercent(row.wmape ?? 0)} before the event`}
+              title={
+                row.accuracy_measured
+                  ? `Its own model's backtest expected ${formatPercent(row.accuracy)} before reconciling with the total`
+                  : "Graded against actuals"
+              }
             >
               {formatPercent(100 - row.realized_wmape)}
             </span>
