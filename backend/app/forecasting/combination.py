@@ -7,8 +7,8 @@ import numpy.typing as npt
 from scipy.optimize import minimize
 
 from app.core.config import settings
-from app.forecasting.backtest import BacktestResult, FoldResult, interval_cost
-from app.forecasting.metrics import evaluate, mase
+from app.forecasting.backtest import BacktestResult, FoldResult, score_folds
+from app.forecasting.metrics import mase_scale
 from app.models.enums import ModelKind
 
 FloatArray = npt.NDArray[np.float64]
@@ -187,9 +187,6 @@ def blend(
     share = stacking_weights(aligned)
 
     folds: list[FoldResult] = []
-    all_true: list[float] = []
-    all_pred: list[float] = []
-    all_weights: list[float] = []
 
     for index, fold_id in enumerate(aligned.fold_ids):
         truth = aligned.truth[index]
@@ -211,23 +208,17 @@ def blend(
                 y_step=list(aligned.steps[index]),
             )
         )
-        all_true.extend(truth)
-        all_pred.extend(float(value) for value in combined)
-        if fold_weights is not None:
-            all_weights.extend(fold_weights)
 
-    if not all_true:
+    if not any(fold.y_true for fold in folds):
         return None
 
-    result = BacktestResult(model=ModelKind.ENSEMBLE, folds=folds)
-    fold_weight_array = np.array(all_weights) if len(all_weights) == len(all_true) else None
-    scores = evaluate(np.array(all_true), np.array(all_pred), fold_weight_array)
-    result.mae = scores["mae"]
-    result.rmse = scores["rmse"]
-    result.smape = scores["smape"]
-    result.wmape = scores["wmape"]
-    result.mase = mase(np.array(all_true), np.array(all_pred), insample, seasonal_lag)
-    result.winkler = interval_cost(result, confidence_level)
+    result = BacktestResult(
+        model=ModelKind.ENSEMBLE,
+        folds=folds,
+        mase_scale=mase_scale(insample, seasonal_lag),
+        confidence_level=confidence_level,
+    )
+    score_folds(result)
     result.fit_seconds = sum(member.fit_seconds for member in chosen)
 
     best = min(_member_errors(aligned))

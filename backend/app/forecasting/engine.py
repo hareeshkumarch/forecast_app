@@ -63,7 +63,12 @@ from app.forecasting.models import (
 from app.forecasting.preparation import Preparation
 from app.forecasting.routing import BASELINE_MODELS, route
 from app.forecasting.scenarios import IntervalBands, build_intervals
-from app.forecasting.selection import ScoredCandidate, metric_weights_for, select_model
+from app.forecasting.selection import (
+    ScoredCandidate,
+    compare_on_common_windows,
+    metric_weights_for,
+    select_model,
+)
 from app.forecasting.transforms import TransformedForecaster, build_transform
 from app.models.enums import ForecastFrequency, MeasureAggregation, ModelKind, SeriesStatus
 
@@ -512,6 +517,7 @@ def run_forecast(
                     f"Backtested {candidate_index} of {candidate_total} candidate models.",
                 )
 
+    windows = compare_on_common_windows(results)
     combined = combination.blend(
         results,
         insample=mase_baseline(observed, plan, payload.preparation),
@@ -534,6 +540,7 @@ def run_forecast(
         metric_weights=scoring_weights,
         n_observations=int(values.size),
         complexity_penalty_scale=penalty_scale,
+        windows=windows,
     )
     if selection.winner is None:
         raise InsufficientDataError(
@@ -736,6 +743,7 @@ def run_forecast(
             **profile.as_dict(),
             "backtest_scheme": plan.scheme,
             "folds": plan.n_folds,
+            "compared_windows": selection.windows.compared,
             "requested_horizon": horizon,
             "validated_horizon": plan.horizon,
             "changepoints": [periods[index].isoformat() for index in changepoints],

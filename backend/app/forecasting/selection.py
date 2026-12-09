@@ -5,7 +5,7 @@ import statistics
 from dataclasses import dataclass, field
 
 from app.core.config import settings
-from app.forecasting.backtest import BacktestResult
+from app.forecasting.backtest import MIN_FOLD_SHARE, BacktestResult, restrict_to
 from app.models.enums import ModelKind
 
 INTERMITTENT_METRIC_WEIGHTS: dict[str, float] = {
@@ -96,11 +96,53 @@ class ScoredCandidate:
 
 
 @dataclass(slots=True)
+class Windows:
+    evaluable: int = 0
+    compared: int = 0
+
+    @property
+    def narrowed(self) -> bool:
+        return self.compared < self.evaluable
+
+
+@dataclass(slots=True)
 class Selection:
     candidates: list[ScoredCandidate]
     winner: ScoredCandidate | None
     rationale: str
     scoring_rule: str = field(default_factory=scoring_rule)
+    windows: Windows = field(default_factory=Windows)
+
+
+def compare_on_common_windows(results: list[BacktestResult]) -> Windows:
+    ran = [result for result in results if not result.failed and result.folds]
+    evaluable: set[int] = set().union(*(result.windows for result in ran))
+    if not evaluable:
+        return Windows()
+
+    floor = MIN_FOLD_SHARE * len(evaluable)
+    common: set[int] | None = None
+    for result in sorted(ran, key=lambda result: len(result.folds), reverse=True):
+        shared = result.windows if common is None else common & result.windows
+        if common is not None and len(shared) < floor:
+            _set_aside(result, len(evaluable))
+            continue
+        common = shared
+
+    compared = common or set()
+    for result in ran:
+        if not result.failed and result.windows != compared:
+            restrict_to(result, compared)
+    return Windows(evaluable=len(evaluable), compared=len(compared))
+
+
+def _set_aside(result: BacktestResult, evaluable: int) -> None:
+    own = f" ({result.failure_reason})" if result.failure_reason else ""
+    result.failed = True
+    result.failure_reason = (
+        f"Forecast only {result.n_folds} of the {evaluable} validation windows the other "
+        f"models forecast{own}, so it could not be compared with them on equal terms."
+    )
 
 
 OUTLIER_MAD_MULTIPLIER = 6.0
@@ -147,6 +189,7 @@ def select_model(
     complexity_penalties: dict[ModelKind, float] | None = None,
     n_observations: int | None = None,
     complexity_penalty_scale: float | None = None,
+    windows: Windows | None = None,
 ) -> Selection:
     weights = metric_weights or settings.metric_weights
     penalties = complexity_penalties or COMPLEXITY_PENALTY
@@ -154,6 +197,11 @@ def select_model(
     interval_weight = settings.interval_weight
 
     rule_str = scoring_rule(weights, interval_weight)
+    aligned = compare_on_common_windows(results)
+    windows = Windows(
+        evaluable=windows.evaluable if windows else aligned.evaluable,
+        compared=aligned.compared,
+    )
 
     usable = [r for r in results if not r.failed and _scoreable(r, weights)]
 
@@ -173,6 +221,7 @@ def select_model(
                 f"{fallback.model.value if fallback else 'none'}."
             ),
             scoring_rule=rule_str,
+            windows=windows,
         )
 
     normalised = {metric: _normalise([getattr(r, metric) for r in usable]) for metric in weights}
@@ -207,8 +256,9 @@ def select_model(
     return Selection(
         candidates=scored,
         winner=winner,
-        rationale=_rationale(winner, scored),
+        rationale=_rationale(winner, scored, windows),
         scoring_rule=rule_str,
+        windows=windows,
     )
 
 
@@ -220,7 +270,7 @@ def _headline(result: BacktestResult) -> str:
     return "the only candidate that could be scored"
 
 
-def _rationale(winner: ScoredCandidate, scored: list[ScoredCandidate]) -> str:
+def _rationale(winner: ScoredCandidate, scored: list[ScoredCandidate], windows: Windows) -> str:
     name = winner.result.model.value.replace("_", " ").capitalize()
     folds = winner.result.n_folds
     parts = [
@@ -244,12 +294,18 @@ def _rationale(winner: ScoredCandidate, scored: list[ScoredCandidate]) -> str:
         else:
             parts.append(f"Next best was {runner_name}, off by {runner_up.result.wmape:.1f}%.")
 
+    if windows.narrowed:
+        parts.append(
+            f"Every model was compared on the same {windows.compared} of {windows.evaluable} "
+            "stretches, the ones they all managed to forecast."
+        )
+
     skipped = [c for c in scored if c.result.failed]
     if skipped:
         names = ", ".join(c.result.model.value.replace("_", " ") for c in skipped)
         parts.append(
-            f"There was not enough history to test {names}, so {'it was' if len(skipped) == 1 else 'they were'} "
-            "left out."
+            f"{names[:1].upper()}{names[1:]} could not be tested on enough of the history, "
+            f"so {'it was' if len(skipped) == 1 else 'they were'} left out."
         )
 
     return " ".join(parts)

@@ -150,6 +150,14 @@ def mase(
     if t.size == 0:
         return float("nan")
 
+    scale = mase_scale(insample, seasonal_period)
+    if not np.isfinite(scale):
+        return float("nan")
+
+    return float(np.mean(np.abs(t - p)) / scale)
+
+
+def mase_scale(insample: FloatArray, seasonal_period: int = 1) -> float:
     history = np.asarray(insample, dtype=float).ravel()
     lag = max(1, int(seasonal_period))
     if history.size <= lag:
@@ -162,8 +170,7 @@ def mase(
         scale = _seasonal_step(history, 1)
     if not np.isfinite(scale) or scale == 0.0:
         return float("nan")
-
-    return float(np.mean(np.abs(t - p)) / scale)
+    return scale
 
 
 def _seasonal_step(history: FloatArray, lag: int) -> float:

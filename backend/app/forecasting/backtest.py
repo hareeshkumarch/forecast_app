@@ -12,7 +12,7 @@ import numpy.typing as npt
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.forecasting.frequency import future_periods as make_future_periods
-from app.forecasting.metrics import evaluate, mase, winkler
+from app.forecasting.metrics import evaluate, mase_scale, winkler
 from app.forecasting.models import Forecaster
 from app.forecasting.preparation import Preparation
 from app.models.enums import ForecastFrequency, ModelKind
@@ -67,10 +67,16 @@ class BacktestResult:
     failed: bool = False
     failure_reason: str | None = None
     folds_failed: int = 0
+    mase_scale: float = float("nan")
+    confidence_level: float = 0.8
 
     @property
     def n_folds(self) -> int:
         return len(self.folds)
+
+    @property
+    def windows(self) -> set[int]:
+        return {fold.fold for fold in self.folds}
 
 
 @dataclass(slots=True)
@@ -216,7 +222,7 @@ def run_backtest(
     confidence_level: float = 0.8,
     prepare: Preparation | None = None,
 ) -> BacktestResult:
-    result = BacktestResult(model=model_kind)
+    result = BacktestResult(model=model_kind, confidence_level=confidence_level)
 
     if plan.n_folds == 0:
         result.failed = True
@@ -224,9 +230,6 @@ def run_backtest(
         return result
 
     preparation = prepare or Preparation()
-    all_true: list[float] = []
-    all_pred: list[float] = []
-    all_weights: list[float] = []
     started = time.perf_counter()
     last_params: dict[str, object] = {}
 
@@ -321,10 +324,6 @@ def run_backtest(
                 y_step=[int(step) + 1 for step in np.flatnonzero(observed)],
             )
         )
-        all_true.extend(float(v) for v in scored_true)
-        all_pred.extend(float(v) for v in scored_pred)
-        if fold_weights is not None:
-            all_weights.extend(fold_weights)
 
     result.fit_seconds = time.perf_counter() - started
     result.params = last_params
@@ -343,23 +342,37 @@ def run_backtest(
         )
         return result
 
-    scores = evaluate(
-        np.array(all_true),
-        np.array(all_pred),
-        np.array(all_weights) if all_weights else None,
+    result.mase_scale = mase_scale(mase_baseline(y, plan, preparation), plan.mase_lag)
+    score_folds(result)
+    return result
+
+
+def score_folds(result: BacktestResult) -> None:
+    truth = np.array([value for fold in result.folds for value in fold.y_true], dtype=float)
+    predicted = np.array([value for fold in result.folds for value in fold.y_pred], dtype=float)
+    weighted = bool(result.folds) and all(fold.y_weight is not None for fold in result.folds)
+    weights = (
+        np.array([value for fold in result.folds for value in fold.y_weight or []], dtype=float)
+        if weighted
+        else None
     )
+
+    scores = evaluate(truth, predicted, weights)
     result.mae = scores["mae"]
     result.rmse = scores["rmse"]
     result.smape = scores["smape"]
     result.wmape = scores["wmape"]
-    result.mase = mase(
-        np.array(all_true),
-        np.array(all_pred),
-        mase_baseline(y, plan, preparation),
-        plan.mase_lag,
+    result.mase = (
+        result.mae / result.mase_scale
+        if np.isfinite(result.mase_scale) and np.isfinite(result.mae)
+        else float("nan")
     )
-    result.winkler = interval_cost(result, confidence_level)
-    return result
+    result.winkler = interval_cost(result, result.confidence_level)
+
+
+def restrict_to(result: BacktestResult, windows: set[int]) -> None:
+    result.folds = [fold for fold in result.folds if fold.fold in windows]
+    score_folds(result)
 
 
 def interval_cost(result: BacktestResult, confidence_level: float) -> float:
