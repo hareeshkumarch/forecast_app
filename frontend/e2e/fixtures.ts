@@ -303,6 +303,8 @@ export async function stubApi(page: Page): Promise<void> {
     if (pathname.endsWith("/api/connectors/types")) return json([]);
     if (pathname.endsWith("/api/connectors")) return json([]);
     if (pathname.endsWith("/api/connector-syncs")) return json([]);
+    if (pathname.endsWith("/api/forecast-plans")) return json([]);
+    if (pathname.endsWith("/api/alerts")) return json([]);
     if (pathname.endsWith("/api/datasets")) {
       return json({
         total: 0,

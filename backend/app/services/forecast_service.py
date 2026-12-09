@@ -70,6 +70,7 @@ from app.models.enums import (
     MeasureAggregation,
     ModelKind,
     OutlierTreatment,
+    PlanTrigger,
     PointKind,
     RunStatus,
 )
@@ -351,6 +352,8 @@ async def create_run(
     retry_of_run_id: uuid.UUID | None = None,
     unit: str | None = None,
     batch_id: uuid.UUID | None = None,
+    plan_id: uuid.UUID | None = None,
+    plan_trigger: PlanTrigger | None = None,
 ) -> ForecastRun:
     dataset = await dataset_service.get_dataset(session, dataset_id)
 
@@ -458,6 +461,8 @@ async def create_run(
         retry_of_run_id=retry_of_run_id,
         unit=unit,
         batch_id=batch_id,
+        plan_id=plan_id,
+        plan_trigger=plan_trigger,
         dataset_version_id=None if version is None else version.id,
     )
     session.add(run)
@@ -531,6 +536,8 @@ async def retry_run(
         retry_of_run_id=original.id,
         unit=original.unit,
         batch_id=original.batch_id,
+        plan_id=original.plan_id,
+        plan_trigger=original.plan_trigger,
     )
 
 

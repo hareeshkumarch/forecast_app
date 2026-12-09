@@ -362,6 +362,24 @@ the interval), a backfill reloads everything after a point so corrections at
 the source come through, and every attempt is recorded
 (`GET /api/connector-syncs`, `GET /api/connector-syncs/{id}/attempts`).
 
+A forecast can be saved as a plan that repeats it. Choose a schedule under
+*Repeat* when running a forecast, tick *When this dataset gets new data*, or
+both: the first run starts straight away and also checks the settings, so a
+plan whose run would be refused is never saved. A scheduled run waits while the
+plan's previous run is still going, and a new-data run starts once per change
+of the stored file, so a sync that publishes a new version is followed by one
+forecast on it (`/api/forecast-plans`). Completed runs are scored on their own
+as soon as the dataset they are graded against reaches periods not yet scored,
+using the same scorer as the button. Failed runs, plans that could not start,
+syncs that wait for review or keep failing, automated plans whose data has
+fallen behind, and runs that drift past the limits over at least
+`DRIFT_ALERT_PERIODS` scored periods each raise one alert per subject
+(`GET /api/alerts`): repeats add to its count instead of a new alert, an
+acknowledged alert comes back if the cause happens again, and it closes itself
+once the cause clears. Set `ALERT_EMAILS` to mail new alerts through the
+configured SMTP server. Plans and alerts are on the Monitoring tab under
+Scenarios.
+
 `POST /api/forecasts/{id}/simulate` re-prices a finished run under a different
 assumption. It re-prices — it does not refit, because the history under the new
 assumption does not exist — and it says so, in a `method` field beside the

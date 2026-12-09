@@ -69,7 +69,7 @@ def permission_for(method: str, path: str) -> Permission:
 
     if path.startswith("/api/forecasts"):
         return Permission.FORECAST_DELETE if method == "DELETE" else Permission.FORECAST_RUN
-    if path.startswith("/api/forecast-batches"):
+    if path.startswith(("/api/forecast-batches", "/api/forecast-plans", "/api/alerts")):
         return Permission.FORECAST_RUN
     if path.startswith("/api/datasets"):
         return Permission.DATASET_DELETE if method == "DELETE" else Permission.DATASET_WRITE

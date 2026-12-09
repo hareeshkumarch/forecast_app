@@ -400,6 +400,42 @@ export interface ForecastBatch {
   state: "running" | "completed" | "partial" | "failed";
 }
 
+export type PlanTrigger = "manual" | "schedule" | "new_data";
+
+export interface ForecastPlan {
+  id: string;
+  dataset_id: string;
+  name: string;
+  settings: Record<string, unknown>;
+  interval_minutes: number | null;
+  on_new_data: boolean;
+  enabled: boolean;
+  next_run_at: string | null;
+  last_error: string | null;
+  last_error_at: string | null;
+  created_at: string;
+  runs: ForecastRun[];
+}
+
+export type AlertKind = "run_failed" | "stale_input" | "drift";
+export type AlertSeverity = "critical" | "warning";
+
+export interface Alert {
+  id: string;
+  kind: AlertKind;
+  severity: AlertSeverity;
+  subject_type: "plan" | "run" | "connector_sync";
+  subject_id: string;
+  title: string;
+  message: string;
+  run_id: string | null;
+  occurrences: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+}
+
 export type AuditOutcome = "succeeded" | "refused" | "failed";
 
 export interface DataAuditEntry {
@@ -511,6 +547,8 @@ export interface ForecastRun {
   progress_updated_at?: string | null;
   retry_of_run_id?: string | null;
   batch_id?: string | null;
+  plan_id?: string | null;
+  plan_trigger?: PlanTrigger | null;
   unit?: string | null;
 
   scored_at: string | null;

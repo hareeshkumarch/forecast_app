@@ -33,6 +33,7 @@ import {
   useDatasets,
   PICKER_LIMIT,
   useCancelForecastRun,
+  useCreateForecastPlan,
   useForecastBatch,
   useRetryForecastBatch,
   useStartForecast,
@@ -62,6 +63,15 @@ import type {
 
 const NONE = "__none__";
 const MAX_LEVELS = 4;
+export const NO_REPEAT = "never";
+export const REPEAT_OPTIONS = [
+  { value: NO_REPEAT, label: "Not on a schedule" },
+  { value: "60", label: "Hourly" },
+  { value: "360", label: "Every 6 hours" },
+  { value: "1440", label: "Daily" },
+  { value: "10080", label: "Weekly" },
+  { value: "43200", label: "Every 30 days" },
+];
 
 const PLAIN = "__plain__";
 
@@ -174,6 +184,7 @@ export function ForecastModal() {
   const { data: datasets } = useDatasets({ limit: PICKER_LIMIT });
   const startMutation = useStartForecast();
   const batchMutation = useStartForecastBatch();
+  const planMutation = useCreateForecastPlan();
   const retryBatchMutation = useRetryForecastBatch();
   const [batchId, setBatchId] = useState<string | null>(null);
   const { data: batch } = useForecastBatch(batchId);
@@ -198,6 +209,8 @@ export function ForecastModal() {
   const [gapFill, setGapFill] = useState<GapFill>("auto");
   const [outlierTreatment, setOutlierTreatment] = useState<OutlierTreatment>("none");
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [repeatEvery, setRepeatEvery] = useState(NO_REPEAT);
+  const [repeatOnNewData, setRepeatOnNewData] = useState(false);
 
   const [llmProvider, setLlmProvider] = useState<string>(PLAIN);
   const [hasKey, setHasKey] = useState(false);
@@ -472,13 +485,27 @@ export function ForecastModal() {
       return;
     }
 
-    startMutation.mutate(
-      { ...settings, target_column: targetColumn || null, aggregation },
-      {
-        onSuccess: (run) => setActiveRun(run.id),
-        onError: (mutationError) => setError(errorMessage(mutationError)),
-      },
-    );
+    const run = { ...settings, target_column: targetColumn || null, aggregation };
+    if (repeating) {
+      planMutation.mutate(
+        {
+          name: name.trim() || `${dataset?.name ?? "Forecast"} · ${targetColumn || "target"}`,
+          run,
+          interval_minutes: repeatEvery === NO_REPEAT ? null : Number(repeatEvery),
+          on_new_data: repeatOnNewData,
+        },
+        {
+          onSuccess: (plan) => setActiveRun(plan.runs[0]?.id ?? null),
+          onError: (mutationError) => setError(errorMessage(mutationError)),
+        },
+      );
+      return;
+    }
+
+    startMutation.mutate(run, {
+      onSuccess: (started) => setActiveRun(started.id),
+      onError: (mutationError) => setError(errorMessage(mutationError)),
+    });
   }
 
   function handleRetryBatch() {
@@ -535,6 +562,8 @@ export function ForecastModal() {
   const grouping = quality.data?.grouping ?? null;
   const refused = forecastEach && grouping?.admission === "refuse";
   const batchMeasures = targetColumn ? [targetColumn, ...extraMeasures] : [];
+  const repeating =
+    batchMeasures.length <= 1 && (repeatEvery !== NO_REPEAT || repeatOnNewData);
   const nextLevel = dimensions.find(
     (column) => !batchMeasures.includes(column.name) && !levels.includes(column.name),
   );
@@ -555,7 +584,7 @@ export function ForecastModal() {
       title="Run Forecast"
       description="Fits every eligible candidate model, backtests them, and selects a winner."
       size="md"
-      busy={startMutation.isPending || batchMutation.isPending}
+      busy={startMutation.isPending || batchMutation.isPending || planMutation.isPending}
       busyHint="The run is being started. This closes as soon as it has an id."
       footer={
         batchId ? (
@@ -627,7 +656,9 @@ export function ForecastModal() {
             <Button
               variant="primary"
               onClick={handleRun}
-              loading={startMutation.isPending || batchMutation.isPending}
+              loading={
+                startMutation.isPending || batchMutation.isPending || planMutation.isPending
+              }
               disabled={blocked || refused}
               title={
                 blocked
@@ -637,7 +668,11 @@ export function ForecastModal() {
                     : undefined
               }
             >
-              {batchMeasures.length > 1 ? `Run ${batchMeasures.length} forecasts` : "Run Forecast"}
+              {batchMeasures.length > 1
+                ? `Run ${batchMeasures.length} forecasts`
+                : repeating
+                  ? "Run and repeat"
+                  : "Run Forecast"}
             </Button>
           </>
         )
@@ -1057,6 +1092,36 @@ export function ForecastModal() {
               </div>
             </Section>
           )}
+
+          <Section title="Repeat" note={repeating ? "Saved as a plan" : "Optional"}>
+            {batchMeasures.length > 1 ? (
+              <p className="text-caption text-text-muted">
+                A plan repeats one measure. Forecast a single measure to save one.
+              </p>
+            ) : (
+              <>
+                <p className="mb-2 text-caption text-text-muted">
+                  Keep these settings and forecast again on a schedule, whenever the dataset gets
+                  new data, or both. Each forecast is scored once actuals cover its periods, and
+                  failures or drift raise an alert under Monitoring.
+                </p>
+                <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
+                  <Field label="On a schedule">
+                    <Select value={repeatEvery} onChange={setRepeatEvery} options={REPEAT_OPTIONS} />
+                  </Field>
+                  <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-meta text-text-primary">
+                    <input
+                      type="checkbox"
+                      checked={repeatOnNewData}
+                      onChange={(event) => setRepeatOnNewData(event.target.checked)}
+                      className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                    />
+                    When this dataset gets new data
+                  </label>
+                </div>
+              </>
+            )}
+          </Section>
 
           <div className="border-t border-border pt-3">
             <button

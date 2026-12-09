@@ -43,6 +43,23 @@ class SyncOutcome(StrEnum):
     FAILED = "failed"
 
 
+class PlanTrigger(StrEnum):
+    MANUAL = "manual"
+    SCHEDULE = "schedule"
+    NEW_DATA = "new_data"
+
+
+class AlertKind(StrEnum):
+    RUN_FAILED = "run_failed"
+    STALE_INPUT = "stale_input"
+    DRIFT = "drift"
+
+
+class AlertSeverity(StrEnum):
+    CRITICAL = "critical"
+    WARNING = "warning"
+
+
 class DatasetStatus(StrEnum):
     UPLOADED = "uploaded"
     PROFILING = "profiling"

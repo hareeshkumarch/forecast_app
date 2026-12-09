@@ -13,6 +13,8 @@ REQUIRED_CALLERS: dict[str, tuple[str, ...]] = {
     "app/services/actuals_service.py": ("record", "restated_since", "series_key"),
     "app/services/lineage_service.py": ("current_version", "verify_input", "feed_for"),
     "app/services/sync_service.py": ("follow", "run_now"),
+    "app/services/plan_service.py": ("create_plan", "run_plan", "run_due"),
+    "app/services/alert_service.py": ("evaluate", "acknowledge"),
     "app/services/dataset_service.py": ("publish_frame",),
     "app/services/accuracy_service.py": ("build", "headline"),
     "app/forecasting/routing.py": ("route",),

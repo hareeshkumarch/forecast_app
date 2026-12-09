@@ -32,6 +32,8 @@ from app.models.enums import (
     AccessRole,
     AccessStatus,
     ActualsCheck,
+    AlertKind,
+    AlertSeverity,
     ColumnKind,
     ColumnRole,
     ConnectorStatus,
@@ -46,6 +48,7 @@ from app.models.enums import (
     MeasureAggregation,
     ModelKind,
     OutlierTreatment,
+    PlanTrigger,
     PointKind,
     RunStatus,
     SeriesStatus,
@@ -335,6 +338,32 @@ class ForecastBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (Index("ix_forecast_batches_dataset_created", "dataset_id", "created_at"),)
 
 
+class ForecastPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "forecast_plans"
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("app_users.id", ondelete="SET NULL")
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    settings: Mapped[dict] = mapped_column(JSONType, default=dict, nullable=False)
+    interval_minutes: Mapped[int | None] = mapped_column(Integer)
+    on_new_data: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_content_sha256: Mapped[str | None] = mapped_column(String(64))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index("ix_forecast_plans_dataset", "dataset_id"),
+        Index("ix_forecast_plans_due", "next_run_at"),
+        Index("ix_forecast_plans_created_by", "created_by_user_id"),
+    )
+
+
 class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "forecast_runs"
 
@@ -391,6 +420,10 @@ class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     dataset_version_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("dataset_versions.id", ondelete="SET NULL")
     )
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("forecast_plans.id", ondelete="SET NULL")
+    )
+    plan_trigger: Mapped[PlanTrigger | None] = mapped_column(_enum(PlanTrigger, "plan_trigger"))
 
     selected_model: Mapped[ModelKind | None] = mapped_column(_enum(ModelKind, "selected_model"))
     selection_rationale: Mapped[str | None] = mapped_column(Text)
@@ -478,6 +511,7 @@ class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_forecast_runs_dataset_version", "dataset_version_id"),
         Index("ix_forecast_runs_scored_version", "scored_version_id"),
         Index("ix_forecast_runs_actuals_feed", "actuals_feed_id"),
+        Index("ix_forecast_runs_plan_created", "plan_id", "created_at"),
     )
 
 
@@ -963,6 +997,41 @@ class AccessAudit(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (
         Index("ix_access_audit_at", "at"),
         Index("ix_access_audit_subject", "subject_email"),
+    )
+
+
+class Alert(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "alerts"
+
+    kind: Mapped[AlertKind] = mapped_column(_enum(AlertKind, "alert_kind"), nullable=False)
+    severity: Mapped[AlertSeverity] = mapped_column(
+        _enum(AlertSeverity, "alert_severity"), nullable=False
+    )
+    subject_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    subject_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(120), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("forecast_runs.id", ondelete="SET NULL")
+    )
+    last_event: Mapped[str | None] = mapped_column(String(120))
+    occurrences: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index(
+            "uq_alerts_open_fingerprint",
+            "fingerprint",
+            unique=True,
+            postgresql_where=text("resolved_at IS NULL"),
+            sqlite_where=text("resolved_at IS NULL"),
+        ),
+        Index("ix_alerts_resolved_seen", "resolved_at", "last_seen_at"),
+        Index("ix_alerts_run", "run_id"),
     )
 
 

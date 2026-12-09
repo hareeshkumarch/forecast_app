@@ -151,6 +151,13 @@ class Settings(BaseSettings):
     connector_sync_enabled: bool = Field(default=True, alias="CONNECTOR_SYNC_ENABLED")
     connector_sync_seconds: float = Field(default=60.0, gt=0.0, alias="CONNECTOR_SYNC_SECONDS")
     connector_sync_batch: int = Field(default=10, ge=1, le=500, alias="CONNECTOR_SYNC_BATCH")
+    automation_enabled: bool = Field(default=True, alias="AUTOMATION_ENABLED")
+    automation_seconds: float = Field(default=60.0, gt=0.0, alias="AUTOMATION_SECONDS")
+    automation_batch: int = Field(default=20, ge=1, le=500, alias="AUTOMATION_BATCH")
+    alert_emails_raw: str = Field(default="", alias="ALERT_EMAILS")
+    alert_lookback_hours: int = Field(default=72, ge=1, le=24 * 90, alias="ALERT_LOOKBACK_HOURS")
+    alert_sync_failures: int = Field(default=3, ge=1, le=100, alias="ALERT_SYNC_FAILURES")
+    alert_stale_periods: int = Field(default=2, ge=1, le=24, alias="ALERT_STALE_PERIODS")
     forecast_dispatch_deadline_seconds: int = Field(default=900, ge=60)
 
     forecast_max_folds: int = Field(default=5, ge=1, le=20)
@@ -201,6 +208,7 @@ class Settings(BaseSettings):
 
     drift_tracking_signal_limit: float = Field(default=4.0, gt=0.0)
     drift_wmape_limit: float = Field(default=50.0, gt=0.0, le=100.0)
+    drift_alert_periods: int = Field(default=2, ge=1, le=60, alias="DRIFT_ALERT_PERIODS")
 
     series_fan_out_chunk: int = Field(default=10, ge=1, le=1000)
     usage_events_limit: int = Field(default=5000, ge=1)
@@ -338,6 +346,10 @@ class Settings(BaseSettings):
         return tuple(
             part.strip().lower() for part in self.auth_admin_emails_raw.split(",") if part.strip()
         )
+
+    @property
+    def alert_emails(self) -> tuple[str, ...]:
+        return tuple(part.strip() for part in self.alert_emails_raw.split(",") if part.strip())
 
     @property
     def smtp_configured(self) -> bool:

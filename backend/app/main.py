@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.deps import current_user, permitted
 from app.api.routes import (
+    alerts,
     audit,
     auth,
     batches,
@@ -16,6 +17,7 @@ from app.api.routes import (
     dashboard,
     datasets,
     exports,
+    forecast_plans,
     forecasts,
     health,
     reports,
@@ -36,6 +38,7 @@ from app.database.session import active_target, engine
 from app.insights.llm import llm_enabled
 from app.schemas.common import ErrorResponse
 from app.services.audit_service import DataAuditMiddleware
+from app.services.automation_service import automation_loop
 from app.services.forecast_service import release_held_attempts
 from app.services.job_runner import executors
 from app.services.mail_sender import sender as mail_sender
@@ -60,6 +63,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     mail_sender.start()
     run_reconciler.start()
     sync_scheduler.start()
+    automation_loop.start()
     logger.info(
         "%s ready — storing to %s (%s), forecasts run %s.",
         settings.app_name,
@@ -113,6 +117,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
     lifecycle.begin_shutdown()
+    await automation_loop.stop()
     await sync_scheduler.stop()
     await run_reconciler.stop()
     stranded = await executors.drain(settings.shutdown_drain_seconds)
@@ -202,6 +207,8 @@ api.include_router(connector_syncs.router, dependencies=guarded)
 api.include_router(datasets.router, dependencies=guarded)
 api.include_router(forecasts.router, dependencies=guarded)
 api.include_router(batches.router, dependencies=guarded)
+api.include_router(forecast_plans.router, dependencies=guarded)
+api.include_router(alerts.router, dependencies=guarded)
 api.include_router(dashboard.router, dependencies=guarded)
 api.include_router(dashboard.insights_router, dependencies=guarded)
 api.include_router(exports.router, dependencies=guarded)

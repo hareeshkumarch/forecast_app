@@ -16,6 +16,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { EChart, type ChartOption } from "@/components/charts/echart";
+import { AlertsPanel, PlansPanel } from "@/components/scenarios/automation-panels";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import {
   Badge,
@@ -598,7 +599,9 @@ function MonitoringPanel() {
         {stats.map((stat) => <Card key={stat.label} className="p-3.5"><div className="flex items-center justify-between"><p className="text-caption text-text-muted">{stat.label}</p><stat.icon className={cn("h-4 w-4", stat.tone)} /></div><p className="mt-2 text-kpi font-semibold text-text-primary num">{stat.value}</p></Card>)}
       </div>
 
+      <AlertsPanel />
       <QueuePanel queue={data.queue} />
+      <PlansPanel />
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3.5">
           <div><h2 className="panel-title">Forecast health</h2><p className="mt-0.5 text-caption text-text-muted">Failed jobs, elapsed unscored forecasts, and realized wMAPE above {formatPercent(data.drift_wmape_limit)}.</p></div>

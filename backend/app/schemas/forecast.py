@@ -22,6 +22,7 @@ from app.models.enums import (
     MeasureAggregation,
     ModelKind,
     OutlierTreatment,
+    PlanTrigger,
     PointKind,
     RunStatus,
     SeriesStatus,
@@ -494,6 +495,8 @@ class ForecastRunRead(ORMModel):
     progress_updated_at: datetime | None = None
     retry_of_run_id: uuid.UUID | None = None
     batch_id: uuid.UUID | None = None
+    plan_id: uuid.UUID | None = None
+    plan_trigger: PlanTrigger | None = None
     unit: str | None = None
 
     scored_at: datetime | None = None

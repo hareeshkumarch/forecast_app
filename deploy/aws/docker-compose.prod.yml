@@ -123,6 +123,10 @@ services:
       CONNECTOR_SYNC_ENABLED: ${CONNECTOR_SYNC_ENABLED:-true}
       CONNECTOR_SYNC_SECONDS: ${CONNECTOR_SYNC_SECONDS:-60}
       CONNECTOR_SYNC_BATCH: ${CONNECTOR_SYNC_BATCH:-10}
+      AUTOMATION_ENABLED: ${AUTOMATION_ENABLED:-true}
+      AUTOMATION_SECONDS: ${AUTOMATION_SECONDS:-60}
+      AUTOMATION_BATCH: ${AUTOMATION_BATCH:-20}
+      ALERT_EMAILS: ${ALERT_EMAILS:-}
       # These multiply, so on a two-core box their product should be two. One
       # run at a time using both cores beats two runs each on one core: the
       # person waiting sees their own run finish sooner, and a second run is

@@ -1,6 +1,7 @@
 import type {
   DiagnosticReport,
   AccuracyReport,
+  Alert,
   ApiErrorBody,
   AuditOutcome,
   BatchMeasure,
@@ -39,6 +40,7 @@ import type {
   ForecastFrequency,
   ForecastMetricsResponse,
   ForecastMonitoring,
+  ForecastPlan,
   ForecastPointsResponse,
   ForecastProgressEvent,
   ForecastRun,
@@ -631,6 +633,44 @@ export const getForecastBatch = (id: string, signal?: AbortSignal) =>
 
 export const retryForecastBatch = (id: string) =>
   request<ForecastBatch>(`/api/forecast-batches/${id}/retry`, { method: "POST" });
+
+export type ForecastPlanPayload = {
+  name: string;
+  run: ForecastRunPayload;
+  interval_minutes: number | null;
+  on_new_data: boolean;
+};
+
+export type ForecastPlanChange = Partial<
+  Pick<ForecastPlan, "name" | "interval_minutes" | "on_new_data" | "enabled">
+>;
+
+export const listForecastPlans = (signal?: AbortSignal) =>
+  request<ForecastPlan[]>("/api/forecast-plans", { signal });
+
+export const createForecastPlan = (payload: ForecastPlanPayload) =>
+  request<ForecastPlan>("/api/forecast-plans", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const updateForecastPlan = (id: string, payload: ForecastPlanChange) =>
+  request<ForecastPlan>(`/api/forecast-plans/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+
+export const runForecastPlan = (id: string) =>
+  request<ForecastRun>(`/api/forecast-plans/${id}/run`, { method: "POST" });
+
+export const deleteForecastPlan = (id: string) =>
+  request<void>(`/api/forecast-plans/${id}`, { method: "DELETE" });
+
+export const listAlerts = (signal?: AbortSignal) =>
+  request<Alert[]>("/api/alerts", { signal });
+
+export const acknowledgeAlert = (id: string) =>
+  request<Alert>(`/api/alerts/${id}/acknowledge`, { method: "POST" });
 
 export type AuditQuery = {
   resource_type?: string;
