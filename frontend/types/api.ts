@@ -352,6 +352,37 @@ export interface ForecastBatch {
   state: "running" | "completed" | "partial" | "failed";
 }
 
+export type CombinedInclusion = "included" | "incomplete" | "incompatible";
+
+export interface CombinedValidation {
+  grade: "plannable" | "directional" | "indicative";
+  basis: "actuals" | "backtest" | "unmeasured";
+  accuracy: number | null;
+  scored_through: string | null;
+  summary: string;
+}
+
+export interface CombinedMeasure {
+  measure: string;
+  unit: string | null;
+  label: string;
+  inclusion: CombinedInclusion;
+  reason: string | null;
+  run_id: string | null;
+  run_name: string | null;
+  status: RunStatus | null;
+  validation: CombinedValidation | null;
+}
+
+export interface CombinedReport {
+  title: string;
+  batch_id: string | null;
+  frequency: ForecastFrequency | null;
+  group_by: string[];
+  measures: CombinedMeasure[];
+  exportable: boolean;
+}
+
 export interface RunStateCounts {
   all: number;
   completed: number;

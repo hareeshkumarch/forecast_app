@@ -1,9 +1,20 @@
 "use client";
 
-import { Activity, Download, Eye, FileBarChart2, FileText, Plus, Search, Trash2 } from "lucide-react";
+import {
+  Activity,
+  Download,
+  Eye,
+  FileBarChart2,
+  FileText,
+  Layers,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { COMBINE_LIMIT, CombinedReportPanel } from "@/components/reports/combined-report";
 import { Scorecard } from "@/components/reports/scorecard";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import {
@@ -19,6 +30,7 @@ import { Select } from "@/components/ui/select";
 import { downloadExport, useDeleteForecastRun, useForecastRuns } from "@/hooks/use-dashboard";
 import { useDebounced } from "@/hooks/use-debounced";
 import { pageRange, usePageInRange } from "@/hooks/use-paged";
+import type { CombinedSelection } from "@/lib/api";
 import { formatDateRange, formatRelativeTime, humanizeKey, humanizeModel } from "@/lib/format";
 import { labelGranularity, periodWord } from "@/lib/periods";
 import { cn } from "@/lib/utils";
@@ -71,14 +83,22 @@ function RunCard({
   run,
   clearing,
   clearDisabled,
+  combined,
+  combineFull,
   onOpen,
   onClear,
+  onCombine,
+  onCombineBatch,
 }: {
   run: ForecastRun;
   clearing: boolean;
   clearDisabled: boolean;
+  combined: boolean;
+  combineFull: boolean;
   onOpen: (run: ForecastRun) => void;
   onClear: (run: ForecastRun) => void;
+  onCombine: (run: ForecastRun) => void;
+  onCombineBatch: (batchId: string) => void;
 }) {
   const ready = run.status === "completed";
   const working = run.status === "pending" || run.status === "running";
@@ -170,6 +190,33 @@ function RunCard({
           >
             PDF report
           </Button>
+          <label
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-input px-2 text-caption",
+              !combined && combineFull
+                ? "cursor-not-allowed text-text-muted/60"
+                : "cursor-pointer text-text-secondary hover:bg-surface-muted",
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={combined}
+              disabled={!combined && combineFull}
+              onChange={() => onCombine(run)}
+              className="h-3.5 w-3.5 accent-[var(--accent)] disabled:cursor-not-allowed"
+            />
+            Combine
+          </label>
+          {run.batch_id ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={Layers}
+              onClick={() => run.batch_id && onCombineBatch(run.batch_id)}
+            >
+              Batch report
+            </Button>
+          ) : null}
         </div>
         <Button
           size="sm"
@@ -199,6 +246,7 @@ export function ReportsWorkspace() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<RunSort>("newest");
   const [page, setPage] = useState(0);
+  const [combination, setCombination] = useState<CombinedSelection | null>(null);
 
   const search = useDebounced(query, 250);
 
@@ -252,6 +300,16 @@ export function ReportsWorkspace() {
         if (activeRunId === run.id) setActiveRun(null);
       },
     });
+  }
+
+  const combinedRuns = combination?.run_ids ?? [];
+
+  function handleCombine(run: ForecastRun) {
+    const current = combination?.batch_id ? [] : combinedRuns;
+    const next = current.includes(run.id)
+      ? current.filter((id) => id !== run.id)
+      : [...current, run.id].slice(0, COMBINE_LIMIT);
+    setCombination(next.length > 0 ? { run_ids: next } : null);
   }
 
   function handleOpen(run: ForecastRun) {
@@ -329,6 +387,10 @@ export function ReportsWorkspace() {
         />
       </div>
 
+      {combination ? (
+        <CombinedReportPanel selection={combination} onClear={() => setCombination(null)} />
+      ) : null}
+
       {isLoading ? (
         <div className="mt-4 space-y-3" aria-hidden>
           {Array.from({ length: 4 }).map((_, index) => <Skeleton key={index} className="h-48 w-full" />)}
@@ -379,8 +441,12 @@ export function ReportsWorkspace() {
                 run={run}
                 clearing={clearRun.isPending && clearRun.variables === run.id}
                 clearDisabled={clearRun.isPending}
+                combined={combinedRuns.includes(run.id)}
+                combineFull={combinedRuns.length >= COMBINE_LIMIT}
                 onOpen={handleOpen}
                 onClear={handleClear}
+                onCombine={handleCombine}
+                onCombineBatch={(batchId) => setCombination({ batch_id: batchId })}
               />
             ))}
           </section>

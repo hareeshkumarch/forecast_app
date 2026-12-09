@@ -1,6 +1,9 @@
 "use client";
 
-import { Badge, Skeleton } from "@/components/ui/primitives";
+import { Download, FileText } from "lucide-react";
+
+import { Badge, Button, Skeleton } from "@/components/ui/primitives";
+import { downloadCombinedExport } from "@/hooks/use-dashboard";
 import { humanizeModel } from "@/lib/format";
 import type { BatchMeasureState, ForecastBatch } from "@/types/api";
 
@@ -38,6 +41,27 @@ export function BatchProgress({ batch }: { batch: ForecastBatch | undefined }) {
           <MeasureRow key={measure.target_column} measure={measure} />
         ))}
       </ul>
+      {counts.completed > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-caption text-text-muted">
+            Combined report of the finished measures:
+          </span>
+          <Button
+            size="sm"
+            icon={Download}
+            onClick={() => downloadCombinedExport({ batch_id: batch.id }, "csv")}
+          >
+            CSV
+          </Button>
+          <Button
+            size="sm"
+            icon={FileText}
+            onClick={() => downloadCombinedExport({ batch_id: batch.id }, "pdf")}
+          >
+            PDF
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

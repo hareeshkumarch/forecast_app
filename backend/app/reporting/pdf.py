@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import uuid
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT, TA_RIGHT
@@ -26,6 +28,7 @@ from app.forecasting.drivers import PERIOD_WORDS
 from app.forecasting.frequency import comparison_window
 from app.forecasting.metrics import accuracy_from_wmape, intervals_held
 from app.models.entities import ForecastRun
+from app.models.enums import MeasureAggregation
 from app.reporting.charts import ForecastChart, PlanBand, RiskChart, ScoreChart
 from app.reporting.palette import (
     ACCENT,
@@ -39,6 +42,9 @@ from app.reporting.palette import (
     RULE,
 )
 
+if TYPE_CHECKING:
+    from app.reporting.combined import CombinedMeasure, CombinedReport
+
 TOP_LINE = "Total"
 
 RISK_BARS = 12
@@ -49,6 +55,9 @@ MAX_ACTIONS = 4
 DIRECTIONAL_SHARE = 0.5
 
 MARGIN = 16 * mm
+
+SIDE_BY_SIDE = 3
+HEADER_CHARS = 18
 
 
 def _styles() -> dict[str, ParagraphStyle]:
@@ -396,6 +405,186 @@ def build(
         _chrome(canvas, doc, run.name, footnote)
 
     document.build(story, onFirstPage=decorate, onLaterPages=decorate)
+
+
+def build_combined(
+    path: Path,
+    report: CombinedReport,
+    rows: dict[uuid.UUID, list[dict[str, Any]]],
+    *,
+    max_rows: int,
+) -> None:
+    style = _styles()
+    width = A4[0] - 2 * MARGIN
+    included = report.included
+    reference = included[0][1]
+    grain = " and ".join(reference.group_by) if reference.group_by else "one overall total"
+
+    story: list[Any] = [
+        Paragraph(escape(report.title), style["title"]),
+        Paragraph(
+            f"{len(included)} of {len(report.measures)} measures · "
+            f"{reference.frequency.value.title()} · broken down by {escape(grain)} · "
+            f"generated {utcnow():%d %b %Y %H:%M} UTC",
+            style["subtitle"],
+        ),
+        Paragraph("WHAT IS IN THIS REPORT", style["section"]),
+        Paragraph(
+            "Each measure keeps its own unit and its own validation. Only finished runs that "
+            "share this report's time step and breakdown are combined; any other run is listed "
+            "with the reason it was left out.",
+            style["body"],
+        ),
+        Spacer(1, 5),
+        _table(
+            ["Measure", "In this report"],
+            [
+                [
+                    f"<b>{escape(measure.label)}</b><br/>"
+                    f"{escape(measure.run.name if measure.run is not None else 'No run')} · "
+                    + escape(
+                        measure.validation.summary
+                        if measure.validation is not None
+                        else measure.reason or "—"
+                    ),
+                    measure.inclusion.value.title(),
+                ]
+                for measure in report.measures
+            ],
+            [width - 34 * mm, 34 * mm],
+            style,
+        ),
+    ]
+
+    aligned = [
+        table
+        for start in range(0, len(included), SIDE_BY_SIDE)
+        if (table := _side_by_side(included[start : start + SIDE_BY_SIDE], rows, width, max_rows))
+        is not None
+    ]
+    if aligned:
+        story.append(Paragraph("SIDE BY SIDE", style["section"]))
+        story.append(
+            Paragraph(
+                "The overall total of each measure for every period ahead, aligned on the same "
+                "dates. Every series and every period of history is in the CSV export.",
+                style["body"],
+            )
+        )
+        for table in aligned:
+            story.extend([Spacer(1, 5), table])
+
+    for measure, run in included:
+        measure_rows = rows.get(run.id, [])
+        top_line = [row for row in measure_rows if row.get("series", TOP_LINE) == TOP_LINE]
+        actuals = [row for row in top_line if row.get("actual") is not None]
+        ahead = [
+            row
+            for row in top_line
+            if row.get("kind") == "forecast" and row.get("forecast") is not None
+        ]
+
+        forecasts = [float(row["forecast"]) for row in ahead]
+        summed = run.aggregation is MeasureAggregation.SUM
+        section: list[Any] = [
+            Paragraph(escape(measure.label).upper(), style["section"]),
+            Paragraph(
+                f"{escape(run.name)}. History to {_when(run.history_end)}, then {run.horizon} "
+                f"{'period' if run.horizon == 1 else 'periods'} ahead with a "
+                f"{run.confidence_level * 100:.0f}% interval.",
+                style["body"],
+            ),
+        ]
+        chart = _forecast_chart(measure_rows, run, width, is_currency_like(run.target_column))
+        if chart is not None:
+            section.extend([Spacer(1, 5), chart])
+        section.append(Spacer(1, 6))
+        section.append(
+            _table(
+                ["", ""],
+                [
+                    ["Latest actual", _magnitude(actuals[-1]["actual"]) if actuals else "—"],
+                    [
+                        "Forecast over the horizon" if summed else "Average forecast ahead",
+                        _magnitude(sum(forecasts) if summed else sum(forecasts) / len(forecasts))
+                        if forecasts
+                        else "—",
+                    ],
+                    [
+                        "Validation",
+                        measure.validation.summary if measure.validation is not None else "—",
+                    ],
+                ],
+                [56 * mm, width - 56 * mm],
+                style,
+            )
+        )
+        story.append(KeepTogether(section))
+
+    document = SimpleDocTemplate(
+        str(path),
+        pagesize=A4,
+        leftMargin=MARGIN,
+        rightMargin=MARGIN,
+        topMargin=MARGIN,
+        bottomMargin=20 * mm,
+        title=report.title,
+        author="Forecast Hub",
+        subject="Combined forecast report",
+    )
+
+    def decorate(canvas: Any, doc: Any) -> None:
+        _chrome(canvas, doc, report.title, "")
+
+    document.build(story, onFirstPage=decorate, onLaterPages=decorate)
+
+
+def _side_by_side(
+    chunk: list[tuple[CombinedMeasure, ForecastRun]],
+    rows: dict[uuid.UUID, list[dict[str, Any]]],
+    width: float,
+    max_rows: int,
+) -> Table | None:
+    ahead: dict[uuid.UUID, dict[str, dict[str, Any]]] = {
+        run.id: {
+            str(row["period"]): row
+            for row in rows.get(run.id, [])
+            if row.get("series", TOP_LINE) == TOP_LINE and row.get("kind") == "forecast"
+        }
+        for _, run in chunk
+    }
+    periods = sorted({period for by_period in ahead.values() for period in by_period})
+    if not periods:
+        return None
+
+    def clipped(text: str) -> str:
+        return text if len(text) <= HEADER_CHARS else f"{text[: HEADER_CHARS - 1]}…"
+
+    header = ["Period"]
+    for measure, run in chunk:
+        header.extend([clipped(measure.label), f"{run.confidence_level * 100:.0f}% range"])
+
+    body: list[list[str]] = []
+    for period in periods[:max_rows]:
+        line = [period]
+        for _, run in chunk:
+            row = ahead[run.id].get(period)
+            if row is None:
+                line.extend(["—", "—"])
+                continue
+            bounded = row.get("lower_bound") is not None and row.get("upper_bound") is not None
+            line.extend(
+                [
+                    _magnitude(row.get("forecast")),
+                    f"{_magnitude(row['lower_bound'])} to {_magnitude(row['upper_bound'])}"
+                    if bounded
+                    else "—",
+                ]
+            )
+        body.append(line)
+
+    column = (width - 24 * mm) / (2 * len(chunk))
+    return _table(header, body, [24 * mm, *([column] * (2 * len(chunk)))], _styles())
 
 
 GRADE_WORD: dict[Grade, str] = {

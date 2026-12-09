@@ -16,6 +16,7 @@ from app.api.routes import (
     exports,
     forecasts,
     health,
+    reports,
     usage,
 )
 from app.core import broadcast, lifecycle
@@ -196,6 +197,7 @@ api.include_router(batches.router, dependencies=guarded)
 api.include_router(dashboard.router, dependencies=guarded)
 api.include_router(dashboard.insights_router, dependencies=guarded)
 api.include_router(exports.router, dependencies=guarded)
+api.include_router(reports.router, dependencies=guarded)
 api.include_router(usage.router, dependencies=guarded)
 
 app.include_router(api)

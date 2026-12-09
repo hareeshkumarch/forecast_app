@@ -15,7 +15,7 @@ import { setCurrencySymbol } from "@/lib/format";
 import { llmRunFields, loadLlmConfig, type LlmConfig } from "@/lib/llm-config";
 import { toast } from "@/stores/toast-store";
 import { useDashboardFilters, useUiStore } from "@/stores/ui-store";
-import type { DatasetQuery, RunQuery } from "@/lib/api";
+import type { CombinedSelection, DatasetQuery, RunQuery } from "@/lib/api";
 import type {
   AccessRole,
   AccessStatus,
@@ -70,6 +70,7 @@ const queryKeys = {
   allRuns: ["forecasts"] as const,
   run: (id: string) => ["forecasts", id] as const,
   batch: (id: string) => ["forecast-batches", id] as const,
+  combinedReport: (selection: CombinedSelection) => ["combined-report", selection] as const,
   runMetrics: (id: string) => ["forecasts", id, "metrics"] as const,
   runPoints: (id: string, start?: string | null, end?: string | null, seriesId?: string | null) =>
     ["forecasts", id, "points", start ?? null, end ?? null, seriesId ?? null] as const,
@@ -844,6 +845,14 @@ export function useRetryForecastBatch() {
   });
 }
 
+export function useCombinedReport(selection: CombinedSelection | null) {
+  return useQuery({
+    queryKey: queryKeys.combinedReport(selection ?? {}),
+    queryFn: ({ signal }) => api.getCombinedReport(selection as CombinedSelection, signal),
+    enabled: selection !== null,
+  });
+}
+
 export function useCancelForecastRun() {
   const client = useQueryClient();
 
@@ -868,6 +877,10 @@ export function useRefreshDashboard() {
 
 export function downloadExport(runId: string, format: ExportFormat): void {
   window.location.href = api.exportUrl(runId, format);
+}
+
+export function downloadCombinedExport(selection: CombinedSelection, format: ExportFormat): void {
+  window.location.href = api.combinedExportUrl(selection, format);
 }
 
 export { ApiError };

@@ -5,6 +5,7 @@ import type {
   BatchMeasure,
   BreakdownResponse,
   CapabilitiesResponse,
+  CombinedReport,
   Connector,
   ConnectorSchemaList,
   ConnectorTestResult,
@@ -590,6 +591,11 @@ export const getForecastBatch = (id: string, signal?: AbortSignal) =>
 export const retryForecastBatch = (id: string) =>
   request<ForecastBatch>(`/api/forecast-batches/${id}/retry`, { method: "POST" });
 
+export type CombinedSelection = { batch_id?: string; run_ids?: string[] };
+
+export const getCombinedReport = (selection: CombinedSelection, signal?: AbortSignal) =>
+  request<CombinedReport>(`/api/reports/combined${buildQuery(selection)}`, { signal });
+
 export const getForecastMetrics = (id: string, signal?: AbortSignal) =>
   request<ForecastMetricsResponse>(`/api/forecasts/${id}/metrics`, { signal });
 
@@ -731,3 +737,6 @@ export const getLlmUsage = (days = 30, signal?: AbortSignal) =>
 
 export const exportUrl = (runId: string, format: ExportFormat) =>
   `${API_BASE_URL}/api/exports/${runId}${buildQuery({ format })}`;
+
+export const combinedExportUrl = (selection: CombinedSelection, format: ExportFormat) =>
+  `${API_BASE_URL}/api/reports/combined/export${buildQuery({ ...selection, format })}`;

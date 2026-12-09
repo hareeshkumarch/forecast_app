@@ -145,6 +145,7 @@ PROTECTED = [
     ("POST", "/api/connectors"),
     ("POST", "/api/connectors/test"),
     ("GET", f"/api/exports/{_SOMEONE}"),
+    ("GET", f"/api/reports/combined?batch_id={_SOMEONE}"),
 ]
 
 

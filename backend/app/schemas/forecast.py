@@ -578,6 +578,45 @@ class ForecastBatchPage(BaseModel):
     rows: list[ForecastBatchRead]
 
 
+class CombinedValidationRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    grade: Literal["plannable", "directional", "indicative"]
+    basis: Literal["actuals", "backtest", "unmeasured"]
+    accuracy: float | None
+    scored_through: date | None
+    summary: str
+
+
+class CombinedMeasureRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    measure: str
+    unit: str | None
+    label: str
+    inclusion: Literal["included", "incomplete", "incompatible"]
+    reason: str | None
+    run_id: uuid.UUID | None
+    run_name: str | None
+    status: RunStatus | None
+    validation: CombinedValidationRead | None
+
+
+class CombinedReportRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    batch_id: uuid.UUID | None
+    frequency: ForecastFrequency | None
+    group_by: list[str]
+    measures: list[CombinedMeasureRead]
+
+    @computed_field
+    @property
+    def exportable(self) -> bool:
+        return any(measure.inclusion == "included" for measure in self.measures)
+
+
 class ForecastRunDetail(ForecastRunRead):
     candidates: list[ModelCandidateRead] = Field(default_factory=list)
     metrics: list[ForecastMetricRead] = Field(default_factory=list)
