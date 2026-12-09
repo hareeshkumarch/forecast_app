@@ -21,15 +21,17 @@ echo "date,value" > "$work/storage/uploads/customer.csv"
 touch "$work/.venv/bin/python" "$work/app/__pycache__/main.cpython-312.pyc" \
   "$work/storage/dev.db" "$work/dump.rdb" "$work/notes.txt"
 
+out="$(mktemp -d)"
+trap 'rm -rf "$work" "$out"' EXIT
 if ! build="$(
-  printf 'FROM busybox\nCOPY . /ctx\nRUN cd /ctx && find . -mindepth 1 | sort\n' \
-    | DOCKER_BUILDKIT=1 docker build --no-cache --progress=plain -f - "$work" 2>&1
+  printf 'FROM scratch\nCOPY . /\n' \
+    | DOCKER_BUILDKIT=1 docker build --no-cache -o "type=local,dest=$out" -f - "$work" 2>&1
 )"; then
   echo "!! the context build failed:" >&2
   echo "$build" | tail -20 >&2
   exit 1
 fi
-listing="$(sed -n 's/^#[0-9]* [0-9.]* \(\.\/.*\)$/\1/p' <<<"$build")"
+listing="$(cd "$out" && find . -mindepth 1 | sort)"
 
 status=0
 for forbidden in ./.env ./.env.production ./secrets.env ./app/.env ./.venv ./venv ./storage \
@@ -41,7 +43,7 @@ for forbidden in ./.env ./.env.production ./secrets.env ./app/.env ./.venv ./ven
   fi
 done
 for required in ./app/main.py ./app/database/seed.py ./migrations/env.py ./alembic.ini \
-  ./entrypoint.sh ./requirements.txt ./requirements-optional.txt; do
+  ./entrypoint.sh ./requirements.lock ./requirements-optional.txt; do
   if ! grep -qx -- "$required" <<<"$listing"; then
     echo "!! $required is missing from the build context" >&2
     status=1

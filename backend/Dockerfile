@@ -31,8 +31,10 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN pip install --upgrade pip && pip install -r requirements.txt
+# The hashed lock, not requirements.txt: the API and the Celery worker are built
+# from this one image, so both run exactly the versions CI tested and audited.
+COPY requirements.lock ./
+RUN pip install --upgrade pip && pip install --require-hashes -r requirements.lock
 
 # Prophet. Left out of requirements.txt because a plain `pip install -r
 # requirements.txt` checkout should stay light, but a deployed image should

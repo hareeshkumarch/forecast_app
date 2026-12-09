@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 import jwt
+from jwt.types import Options
 
 from app.core.config import settings
 from app.core.errors import AppError
@@ -195,7 +196,7 @@ async def verify_token(token: str) -> AuthenticatedUser:
         raise AuthError("This session token could not be read.") from exc
 
     algorithm = str(header.get("alg", ""))
-    options = {"require": ["exp", "sub"]}
+    options: Options = {"require": ["exp", "sub"]}
 
     try:
         if algorithm == "HS256":

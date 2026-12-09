@@ -102,9 +102,9 @@ docker compose up --build
    python -m venv .venv
    source .venv/bin/activate  # On Windows: .venv\Scripts\activate
    ```
-3. Install dependencies:
+3. Install dependencies (the hashed lock is what CI and the images use):
    ```bash
-   pip install -r requirements.txt
+   pip install --require-hashes -r requirements.lock
    ```
 4. Run migrations & start server:
    ```bash

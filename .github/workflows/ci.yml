@@ -34,13 +34,13 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: backend/requirements.lock
 
       - name: Install dependencies
         working-directory: backend
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install --require-hashes -r requirements.lock
 
       - name: ruff check
         working-directory: backend
@@ -54,6 +54,22 @@ jobs:
         working-directory: backend
         run: mypy
 
+  backend-dependencies:
+    name: Backend · dependency lock & audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Lock matches requirements.txt, and no locked package has an advisory
+        run: |
+          pip install uv==0.11.32 pip-audit==2.10.1
+          ./scripts/audit_backend_dependencies.sh
+
   backend-tests:
     name: Backend · pytest
     runs-on: ubuntu-latest
@@ -65,13 +81,13 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: backend/requirements.lock
 
       - name: Install dependencies
         working-directory: backend
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install --require-hashes -r requirements.lock
 
       - name: pytest
         working-directory: backend
@@ -106,13 +122,13 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: backend/requirements.lock
 
       - name: Install dependencies
         working-directory: backend
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install --require-hashes -r requirements.lock
 
       - name: Apply every migration to an empty database
         working-directory: backend
@@ -172,13 +188,13 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: backend/requirements.lock
 
       - name: Install dependencies
         working-directory: backend
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install --require-hashes -r requirements.lock
 
       - name: Dispatch a forecast to a real worker
         working-directory: backend
@@ -269,7 +285,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: backend/requirements.lock
 
       - name: Install dependencies
         working-directory: frontend
@@ -277,7 +293,7 @@ jobs:
 
       - name: Install the backend
         working-directory: backend
-        run: pip install -r requirements.txt
+        run: pip install --require-hashes -r requirements.lock
 
       # These are dashboard tests, and a dashboard with nothing on it has no
       # layout to measure. Seeding runs a real forecast, so the panels, the
@@ -363,9 +379,19 @@ jobs:
         with:
           context: ./backend
           push: false
-          load: false
+          load: true
+          tags: forecast-backend:ci
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Audit the Python packages in the backend image
+        run: |
+          pip install pip-audit==2.10.1
+          ./scripts/audit_backend_dependencies.sh forecast-backend:ci
 
       - name: Build the frontend image
         uses: docker/build-push-action@v6
@@ -381,11 +407,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [backend-lint, backend-tests, migrations, worker, frontend-checks, e2e, docker]
+    needs: [backend-lint, backend-dependencies, backend-tests, migrations, worker, frontend-checks, e2e, docker]
     steps:
       - name: Fail if any job did not succeed
         run: |
           echo "backend-lint      ${{ needs.backend-lint.result }}"
+          echo "backend-deps      ${{ needs.backend-dependencies.result }}"
           echo "backend-tests     ${{ needs.backend-tests.result }}"
           echo "migrations        ${{ needs.migrations.result }}"
           echo "worker            ${{ needs.worker.result }}"
