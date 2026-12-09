@@ -82,6 +82,54 @@ export interface Connector {
   supports_import: boolean;
 }
 
+export type SyncState = "healthy" | "failing" | "needs_review";
+export type SyncMode = "initial" | "scheduled" | "manual" | "backfill";
+export type SyncOutcome = "published" | "unchanged" | "needs_review" | "failed";
+
+export interface SyncSettings {
+  interval_minutes: number | null;
+  cursor_column: string | null;
+}
+
+export interface ConnectorSync {
+  id: string;
+  connector_id: string;
+  connector_name: string;
+  dataset_id: string;
+  dataset_name: string;
+  schema_name: string | null;
+  table_name: string | null;
+  query: string | null;
+  row_limit: number;
+  cursor_column: string | null;
+  cursor_value: string | null;
+  interval_minutes: number | null;
+  next_run_at: string | null;
+  state: SyncState;
+  running: boolean;
+  consecutive_failures: number;
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  last_error: string | null;
+  review_reason: string | null;
+  created_at: string;
+}
+
+export interface SyncAttempt {
+  id: string;
+  sync_id: string;
+  started_at: string;
+  finished_at: string;
+  mode: SyncMode;
+  outcome: SyncOutcome;
+  rows_fetched: number;
+  rows_total: number | null;
+  cursor_from: string | null;
+  cursor_to: string | null;
+  version_id: string | null;
+  message: string | null;
+}
+
 export interface ConnectorFormField {
   key: string;
   label: string;

@@ -3,6 +3,7 @@
 import { Download, Pencil, Plug, Plus, Trash2 } from "lucide-react";
 
 import { CONNECTOR_LOGOS, type ConnectorLogoKey } from "@/components/connectors/connector-logos";
+import { ConnectorSyncs } from "@/components/connectors/connector-syncs";
 import { Badge, Button, Card, ErrorState, InlineError, Skeleton } from "@/components/ui/primitives";
 import { useConnectors, useDeleteConnector, useTestConnector } from "@/hooks/use-dashboard";
 import { formatRelativeTime } from "@/lib/format";
@@ -122,6 +123,8 @@ export function ConnectorsWorkspace() {
           })}
         </section>
       )}
+
+      <ConnectorSyncs />
     </main>
   );
 }

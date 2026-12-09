@@ -29,6 +29,8 @@ import type {
   SavedScenario,
   SeriesSort,
   SeriesStatus,
+  SyncAttempt,
+  SyncOutcome,
 } from "@/types/api";
 
 export interface SeriesQuery {
@@ -59,6 +61,8 @@ const queryKeys = {
   connectors: ["connectors"] as const,
   connectorTypes: ["connectors", "types"] as const,
   connectorSchemas: (id: string) => ["connectors", id, "schemas"] as const,
+  connectorSyncs: ["connectors", "syncs"] as const,
+  syncAttempts: (id: string) => ["connectors", "syncs", id, "attempts"] as const,
   datasets: (query: DatasetQuery = {}) => ["datasets", "list", query] as const,
   allDatasets: ["datasets"] as const,
   dataset: (id: string) => ["datasets", id] as const,
@@ -708,6 +712,71 @@ export function useDeleteConnector() {
       void client.invalidateQueries({ queryKey: queryKeys.connectors });
     },
     onError: (error: unknown) => toast.error("Could not remove the connector", errorMessage(error)),
+  });
+}
+
+export function useConnectorSyncs() {
+  return useQuery({
+    queryKey: queryKeys.connectorSyncs,
+    queryFn: ({ signal }) => api.listConnectorSyncs(signal),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useSyncAttempts(id: string | null) {
+  return useQuery({
+    queryKey: queryKeys.syncAttempts(id ?? "none"),
+    queryFn: ({ signal }) => api.listSyncAttempts(id as string, signal),
+    enabled: Boolean(id),
+  });
+}
+
+const SYNC_OUTCOME_TOASTS: Record<SyncOutcome, (attempt: SyncAttempt) => void> = {
+  published: (attempt) =>
+    toast.success(
+      "New version published",
+      `${attempt.rows_fetched.toLocaleString()} rows fetched; ${(attempt.rows_total ?? 0).toLocaleString()} in the dataset.`,
+    ),
+  unchanged: () => toast.info("Already up to date", "The source had nothing new."),
+  needs_review: (attempt) => toast.error("The source changed shape", attempt.message ?? undefined),
+  failed: (attempt) => toast.error("Sync failed", attempt.message ?? undefined),
+};
+
+export function useRunConnectorSync() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...payload }: { id: string } & Parameters<typeof api.runConnectorSync>[1]) =>
+      api.runConnectorSync(id, payload),
+    onSuccess: (attempt) => {
+      SYNC_OUTCOME_TOASTS[attempt.outcome](attempt);
+      void client.invalidateQueries({ queryKey: queryKeys.connectorSyncs });
+      if (attempt.outcome === "published") {
+        void client.invalidateQueries({ queryKey: queryKeys.allDatasets });
+      }
+    },
+    onError: (error: unknown) => toast.error("Could not start the sync", errorMessage(error)),
+  });
+}
+
+export function useUpdateConnectorSync() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...payload }: { id: string } & Parameters<typeof api.updateConnectorSync>[1]) =>
+      api.updateConnectorSync(id, payload),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.connectorSyncs }),
+    onError: (error: unknown) => toast.error("Could not change the sync", errorMessage(error)),
+  });
+}
+
+export function useStopConnectorSync() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.stopConnectorSync,
+    onSuccess: () => {
+      toast.success("Sync stopped", "The dataset and its versions are kept.");
+      void client.invalidateQueries({ queryKey: queryKeys.connectorSyncs });
+    },
+    onError: (error: unknown) => toast.error("Could not stop the sync", errorMessage(error)),
   });
 }
 

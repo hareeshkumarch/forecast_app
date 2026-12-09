@@ -11,6 +11,7 @@ from app.api.routes import (
     audit,
     auth,
     batches,
+    connector_syncs,
     connectors,
     dashboard,
     datasets,
@@ -41,6 +42,7 @@ from app.services.mail_sender import sender as mail_sender
 from app.services.progress_relay import relay
 from app.services.retention_service import sweeper as retention_sweeper
 from app.services.run_reconciler import reconciler as run_reconciler
+from app.services.sync_service import sync_scheduler
 
 logger = get_logger(__name__)
 
@@ -57,6 +59,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     retention_sweeper.start()
     mail_sender.start()
     run_reconciler.start()
+    sync_scheduler.start()
     logger.info(
         "%s ready — storing to %s (%s), forecasts run %s.",
         settings.app_name,
@@ -110,6 +113,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
     lifecycle.begin_shutdown()
+    await sync_scheduler.stop()
     await run_reconciler.stop()
     stranded = await executors.drain(settings.shutdown_drain_seconds)
     if stranded:
@@ -194,6 +198,7 @@ api.include_router(auth.router, dependencies=[Depends(current_user)])
 
 guarded = [Depends(permitted)]
 api.include_router(connectors.router, dependencies=guarded)
+api.include_router(connector_syncs.router, dependencies=guarded)
 api.include_router(datasets.router, dependencies=guarded)
 api.include_router(forecasts.router, dependencies=guarded)
 api.include_router(batches.router, dependencies=guarded)

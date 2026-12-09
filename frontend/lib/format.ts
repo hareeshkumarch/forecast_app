@@ -89,6 +89,19 @@ export function formatRelativeTime(iso: string | null): string {
   return `${Math.floor(seconds / 86_400)}d ago`;
 }
 
+export function formatTimeUntil(iso: string | null): string {
+  if (!iso) return "—";
+
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return "—";
+
+  const seconds = Math.round((then - Date.now()) / 1000);
+  if (seconds < 60) return "due now";
+  if (seconds < 3600) return `in ${Math.ceil(seconds / 60)}m`;
+  if (seconds < 86_400) return `in ${Math.round(seconds / 3600)}h`;
+  return `in ${Math.round(seconds / 86_400)}d`;
+}
+
 export function shortDigest(sha256: string): string {
   return sha256.slice(0, 12);
 }

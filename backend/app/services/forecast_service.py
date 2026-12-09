@@ -1277,9 +1277,9 @@ async def _execute(run_id: uuid.UUID) -> RunStatus:
             return RunStatus.FAILED
         dataset = await dataset_service.get_dataset(session, run.dataset_id)
         grouped = bool(run.group_by)
-        parquet_path = Path(dataset.parquet_path or "")
         driver_candidates = _driver_candidates(run, dataset)
         pinned = await lineage_service.pinned_input(session, run)
+        parquet_path = lineage_service.input_path(dataset, pinned)
 
     await lineage_service.verify_input(parquet_path, pinned)
     payload = await asyncio.to_thread(_build_payload, run, parquet_path, driver_candidates)

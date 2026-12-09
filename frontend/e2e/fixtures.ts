@@ -302,6 +302,7 @@ export async function stubApi(page: Page): Promise<void> {
     if (pathname.endsWith("/series")) return json(SERIES);
     if (pathname.endsWith("/api/connectors/types")) return json([]);
     if (pathname.endsWith("/api/connectors")) return json([]);
+    if (pathname.endsWith("/api/connector-syncs")) return json([]);
     if (pathname.endsWith("/api/datasets")) {
       return json({
         total: 0,

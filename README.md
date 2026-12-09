@@ -347,6 +347,21 @@ restated figure sits beside the one it replaced, and records whether the source
 agreed with the history the run was built on. The scorecard, the CSV and the
 PDF all name the version trained on, the feed and the version graded against.
 
+An import from a connector can be kept in sync. Tick *Keep in sync* when
+importing, choose how often, and name the column that marks new rows (an
+`updated_at` or the date itself); each sync then fetches only rows past the
+last value it saw — in the database's own `WHERE`, for SQL sources — and
+appends them. Without such a column every sync reloads the whole source. A
+sync publishes a new version only when the data changed and it passes the
+same checks as an upload; a run keeps reading the version it was pinned to,
+because every version keeps its own file. If the date column, the target, a
+series key or a driver goes missing or changes kind, nothing is published and
+the sync waits for review: fix the source and sync again, or publish the new
+schema and remap. Failures retry with backoff (5, 10, 20 minutes, capped at
+the interval), a backfill reloads everything after a point so corrections at
+the source come through, and every attempt is recorded
+(`GET /api/connector-syncs`, `GET /api/connector-syncs/{id}/attempts`).
+
 `POST /api/forecasts/{id}/simulate` re-prices a finished run under a different
 assumption. It re-prices — it does not refit, because the history under the new
 assumption does not exist — and it says so, in a `method` field beside the

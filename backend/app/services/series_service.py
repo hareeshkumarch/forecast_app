@@ -38,7 +38,7 @@ from app.models.enums import (
     RunStatus,
     SeriesStatus,
 )
-from app.services import job_runner
+from app.services import job_runner, lineage_service
 from app.services.job_runner import ProgressEvent, executors, publish_progress
 from app.services.progress_relay import count_series, forget_series_count
 
@@ -104,7 +104,8 @@ async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
             return None
 
         dataset = await dataset_service.get_dataset(session, run.dataset_id)
-        parquet_path = Path(dataset.parquet_path or "")
+        pinned = await lineage_service.pinned_input(session, run)
+        parquet_path = lineage_service.input_path(dataset, pinned)
         overrides = forecast_service.RunOverrides.from_stored(run.options)
 
         periods, total_path = await _stored_total(session, run_id)

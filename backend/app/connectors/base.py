@@ -64,6 +64,18 @@ class ConnectorAdapter(ABC):
             f"{self.display_name} does not support importing data in this POC."
         )
 
+    def fetch_after(
+        self,
+        *,
+        schema: str | None,
+        table: str | None,
+        query: str | None,
+        limit: int,
+        cursor_column: str,
+        after: str | None,
+    ) -> pl.DataFrame:
+        return self.fetch(schema=schema, table=table, query=query, limit=limit)
+
     def _value(self, key: str) -> str:
         if key in self.credentials:
             return str(self.credentials.get(key) or "")

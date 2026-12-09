@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import APIRouter, Request, Response, status
 
-from app.api.deps import SessionDep
+from app.api.deps import CurrentUser, SessionDep
 from app.connectors.registry import describe_all, split_submission
 from app.schemas.connector import (
     ConnectorCreate,
@@ -16,7 +16,8 @@ from app.schemas.connector import (
     ConnectorUpdate,
 )
 from app.schemas.dataset import DatasetRead
-from app.services import audit_service, connector_service
+from app.services import audit_service, connector_service, user_service
+from app.services.sync_service import SyncPlan
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
 
@@ -158,13 +159,18 @@ async def list_schemas(connector_id: uuid.UUID, session: SessionDep) -> Connecto
 )
 @audit_service.audited("connector", "import", key="connector_id")
 async def import_table(
-    connector_id: uuid.UUID, payload: ConnectorImportRequest, session: SessionDep, request: Request
+    connector_id: uuid.UUID,
+    payload: ConnectorImportRequest,
+    session: SessionDep,
+    user: CurrentUser,
+    request: Request,
 ) -> DatasetRead:
     audit_service.note(
         request,
         table=payload.table_name,
         schema=payload.schema_name,
         custom_query=payload.query is not None,
+        sync=None if payload.sync is None else payload.sync.model_dump(),
     )
     dataset = await connector_service.import_dataset(
         session,
@@ -174,6 +180,10 @@ async def import_table(
         query=payload.query,
         dataset_name=payload.dataset_name,
         row_limit=payload.row_limit,
+        sync=None
+        if payload.sync is None
+        else SyncPlan(payload.sync.interval_minutes, payload.sync.cursor_column),
+        created_by_user_id=await user_service.owner_id(session, user),
     )
     audit_service.note(request, dataset_id=dataset.id, dataset=dataset.name)
     return DatasetRead.model_validate(dataset)

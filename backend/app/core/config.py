@@ -148,6 +148,9 @@ class Settings(BaseSettings):
     forecast_heartbeat_seconds: float = Field(default=15.0, gt=0.0)
     forecast_stale_after_seconds: int = Field(default=0, ge=0)
     forecast_reconcile_seconds: float = Field(default=30.0, gt=0.0)
+    connector_sync_enabled: bool = Field(default=True, alias="CONNECTOR_SYNC_ENABLED")
+    connector_sync_seconds: float = Field(default=60.0, gt=0.0, alias="CONNECTOR_SYNC_SECONDS")
+    connector_sync_batch: int = Field(default=10, ge=1, le=500, alias="CONNECTOR_SYNC_BATCH")
     forecast_dispatch_deadline_seconds: int = Field(default=900, ge=60)
 
     forecast_max_folds: int = Field(default=5, ge=1, le=20)

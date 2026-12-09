@@ -49,6 +49,9 @@ from app.models.enums import (
     PointKind,
     RunStatus,
     SeriesStatus,
+    SyncMode,
+    SyncOutcome,
+    SyncState,
 )
 
 JSONType = JSON().with_variant(JSONB(), "postgresql")
@@ -120,6 +123,71 @@ class Connector(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("name", name="uq_connectors_name"),
         Index("ix_connectors_created_by", "created_by_user_id"),
+    )
+
+
+class ConnectorSync(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "connector_syncs"
+
+    connector_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("connectors.id", ondelete="CASCADE"), nullable=False
+    )
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("app_users.id", ondelete="SET NULL")
+    )
+    schema_name: Mapped[str | None] = mapped_column(String(200))
+    table_name: Mapped[str | None] = mapped_column(String(200))
+    query: Mapped[str | None] = mapped_column(Text)
+    row_limit: Mapped[int] = mapped_column(Integer, nullable=False)
+    cursor_column: Mapped[str | None] = mapped_column(String(200))
+    cursor_value: Mapped[str | None] = mapped_column(String(200))
+    interval_minutes: Mapped[int | None] = mapped_column(Integer)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    state: Mapped[SyncState] = mapped_column(
+        _enum(SyncState, "sync_state"), nullable=False, default=SyncState.HEALTHY
+    )
+    running_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consecutive_failures: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    review_reason: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        UniqueConstraint("dataset_id", name="uq_connector_syncs_dataset"),
+        Index("ix_connector_syncs_connector", "connector_id"),
+        Index("ix_connector_syncs_due", "next_run_at"),
+        Index("ix_connector_syncs_created_by", "created_by_user_id"),
+    )
+
+
+class SyncAttempt(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "connector_sync_attempts"
+
+    sync_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("connector_syncs.id", ondelete="CASCADE"), nullable=False
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    mode: Mapped[SyncMode] = mapped_column(_enum(SyncMode, "sync_mode"), nullable=False)
+    outcome: Mapped[SyncOutcome] = mapped_column(_enum(SyncOutcome, "sync_outcome"), nullable=False)
+    rows_fetched: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rows_total: Mapped[int | None] = mapped_column(Integer)
+    cursor_from: Mapped[str | None] = mapped_column(String(200))
+    cursor_to: Mapped[str | None] = mapped_column(String(200))
+    version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("dataset_versions.id", ondelete="SET NULL")
+    )
+    message: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        Index("ix_connector_sync_attempts_sync_started", "sync_id", "started_at"),
+        Index("ix_connector_sync_attempts_version", "version_id"),
     )
 
 
@@ -203,6 +271,7 @@ class DatasetVersion(UUIDPrimaryKeyMixin, Base):
     content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     config_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     config: Mapped[dict] = mapped_column(JSONType, nullable=False)
+    parquet_path: Mapped[str] = mapped_column(String(600), nullable=False)
     row_count: Mapped[int] = mapped_column(Integer, nullable=False)
     date_range_start: Mapped[date | None] = mapped_column(Date)
     date_range_end: Mapped[date | None] = mapped_column(Date)

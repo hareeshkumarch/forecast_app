@@ -128,24 +128,49 @@ class SqlAdapter(ConnectorAdapter):
     def fetch(
         self, *, schema: str | None, table: str | None, query: str | None, limit: int
     ) -> pl.DataFrame:
+        sql = f"SELECT * FROM {self._source(schema, table, query)} {self._limit_clause(limit)}"
+        return self._select(sql, ())
+
+    def fetch_after(
+        self,
+        *,
+        schema: str | None,
+        table: str | None,
+        query: str | None,
+        limit: int,
+        cursor_column: str,
+        after: str | None,
+    ) -> pl.DataFrame:
+        source = self._source(schema, table, query)
+        column = self._quote(cursor_column)
+        if after is None:
+            sql = f"SELECT * FROM {source} {self._ordered_limit_clause(column, limit)}"
+            return self._select(sql, (), allow_empty=True)
+
+        escaped = f"SELECT * FROM {source} WHERE {column} > ".replace("%", "%%")
+        sql = f"{escaped}%s {self._ordered_limit_clause(column, limit).replace('%', '%%')}"
+        return self._select(sql, (after,), allow_empty=True)
+
+    def _source(self, schema: str | None, table: str | None, query: str | None) -> str:
         if not query and not table:
             raise ConnectorError("Provide either a table name or a SQL query to import.")
-
         if query:
             _reject_non_select(query)
-            sql = f"SELECT * FROM ({query.rstrip(';')}) AS import_subquery {self._limit_clause(limit)}"
-        else:
-            qualified = (
-                f"{self._quote(schema)}.{self._quote(table)}"  # type: ignore[arg-type]
-                if schema
-                else self._quote(table)  # type: ignore[arg-type]
-            )
-            sql = f"SELECT * FROM {qualified} {self._limit_clause(limit)}"
+            return f"({query.rstrip(';')}) AS import_subquery"
+        if schema:
+            return f"{self._quote(schema)}.{self._quote(table)}"  # type: ignore[arg-type]
+        return self._quote(table)  # type: ignore[arg-type]
 
+    def _select(
+        self, sql: str, params: tuple[object, ...], *, allow_empty: bool = False
+    ) -> pl.DataFrame:
         connection = self._open_or_raise()
         try:
             cursor = connection.cursor()
-            cursor.execute(sql)
+            if params:
+                cursor.execute(sql, params)
+            else:
+                cursor.execute(sql)
             columns = [description[0] for description in cursor.description]
             rows = cursor.fetchall()
             cursor.close()
@@ -155,6 +180,8 @@ class SqlAdapter(ConnectorAdapter):
             _close_quietly(connection)
 
         if not rows:
+            if allow_empty:
+                return pl.DataFrame({column: [] for column in columns})
             raise ConnectorError("The import query returned no rows.")
 
         return pl.DataFrame(
@@ -164,6 +191,9 @@ class SqlAdapter(ConnectorAdapter):
 
     def _limit_clause(self, limit: int) -> str:
         return f"LIMIT {int(limit)}"
+
+    def _ordered_limit_clause(self, column: str, limit: int) -> str:
+        return f"ORDER BY {column} {self._limit_clause(limit)}"
 
     def _open_or_raise(self) -> Any:
         try:
@@ -238,6 +268,9 @@ class SqlServerAdapter(SqlAdapter):
 
     def _limit_clause(self, limit: int) -> str:
         return f"ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT {int(limit)} ROWS ONLY"
+
+    def _ordered_limit_clause(self, column: str, limit: int) -> str:
+        return f"ORDER BY {column} OFFSET 0 ROWS FETCH NEXT {int(limit)} ROWS ONLY"
 
 
 _DOLLAR_QUOTED = re.compile(r"\$(\w*)\$.*?\$\1\$", re.DOTALL)

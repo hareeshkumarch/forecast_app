@@ -8,6 +8,7 @@ import {
   formatMonth,
   formatPercent,
   formatSignedPercent,
+  formatTimeUntil,
   humanizeModel,
 } from "@/lib/format";
 
@@ -82,6 +83,15 @@ describe("dates", () => {
   it("formats a range, falling back when either end is missing", () => {
     expect(formatDateRange("2026-01-01", "2026-06-01")).toBe("Jan 2026 – Jun 2026");
     expect(formatDateRange(null, "2026-06-01")).toBe("All dates");
+  });
+
+  it("says how long until a scheduled time, and when it is already due", () => {
+    const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+    expect(formatTimeUntil(inMinutes(-5))).toBe("due now");
+    expect(formatTimeUntil(inMinutes(30))).toBe("in 30m");
+    expect(formatTimeUntil(inMinutes(6 * 60))).toBe("in 6h");
+    expect(formatTimeUntil(inMinutes(3 * 24 * 60))).toBe("in 3d");
+    expect(formatTimeUntil(null)).toBe("—");
   });
 });
 

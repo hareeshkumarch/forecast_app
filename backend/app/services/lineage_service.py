@@ -100,6 +100,7 @@ async def current_version(session: AsyncSession, dataset: Dataset) -> DatasetVer
             content_sha256=content,
             config_sha256=config,
             config=snapshot,
+            parquet_path=dataset.parquet_path or "",
             row_count=dataset.row_count,
             date_range_start=dataset.date_range_start,
             date_range_end=dataset.date_range_end,
@@ -121,18 +122,30 @@ async def versions_of(session: AsyncSession, dataset_id: uuid.UUID) -> list[Data
 class PinnedInput:
     number: int
     content_sha256: str
+    parquet_path: str
 
 
 async def pinned_input(session: AsyncSession, run: ForecastRun) -> PinnedInput | None:
     if run.dataset_version_id is None:
         return None
     version = await session.get(DatasetVersion, run.dataset_version_id)
-    return None if version is None else PinnedInput(version.number, version.content_sha256)
+    if version is None:
+        return None
+    return PinnedInput(version.number, version.content_sha256, version.parquet_path)
+
+
+def input_path(dataset: Dataset, pinned: PinnedInput | None) -> Path:
+    return Path(pinned.parquet_path if pinned is not None else dataset.parquet_path or "")
 
 
 async def verify_input(path: Path, pinned: PinnedInput | None) -> None:
     if pinned is None:
         return
+    if not await file_exists(path):
+        raise ForecastError(
+            f"The stored file for version {pinned.number} this run was pinned to is gone. "
+            "Re-upload the dataset and start a new run."
+        )
     found = await asyncio.to_thread(content_digest, path)
     if found != pinned.content_sha256:
         raise ForecastError(

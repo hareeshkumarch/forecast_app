@@ -3,6 +3,7 @@
 import { AlertTriangle, Database, Table2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { REFRESH_OPTIONS } from "@/components/connectors/connector-syncs";
 import { Modal } from "@/components/ui/modal";
 import { Button, Field, InlineError, Input, Skeleton } from "@/components/ui/primitives";
 import { Select } from "@/components/ui/select";
@@ -27,9 +28,15 @@ const SQL_TYPES: ConnectorType[] = [
 ];
 
 const DEFAULT_ROW_LIMIT = 500_000;
+const DEFAULT_REFRESH = "1440";
+const RELOAD_EVERYTHING = "__reload_everything__";
 
 function tableKey(table: SchemaTable): string {
   return table.schema_name ? `${table.schema_name}.${table.table_name}` : table.table_name;
+}
+
+function dateLike(table: SchemaTable | null): string {
+  return table?.columns.find((column) => /date|time/i.test(column.data_type))?.name ?? "";
 }
 
 export function ConnectorImportModal() {
@@ -50,6 +57,9 @@ export function ConnectorImportModal() {
   const [query, setQuery] = useState("");
   const [datasetName, setDatasetName] = useState("");
   const [rowLimit, setRowLimit] = useState(DEFAULT_ROW_LIMIT);
+  const [keepInSync, setKeepInSync] = useState(false);
+  const [refresh, setRefresh] = useState(DEFAULT_REFRESH);
+  const [cursorColumn, setCursorColumn] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const tables = useMemo(() => schemasQuery.data?.tables ?? [], [schemasQuery.data]);
@@ -63,6 +73,9 @@ export function ConnectorImportModal() {
       setQuery("");
       setDatasetName("");
       setRowLimit(DEFAULT_ROW_LIMIT);
+      setKeepInSync(false);
+      setRefresh(DEFAULT_REFRESH);
+      setCursorColumn("");
       setError(null);
       importMutation.reset();
     }
@@ -93,6 +106,12 @@ export function ConnectorImportModal() {
         id: connectorId,
         row_limit: rowLimit,
         dataset_name: datasetName.trim() || null,
+        sync: keepInSync
+          ? {
+              interval_minutes: refresh === "manual" ? null : Number(refresh),
+              cursor_column: cursorColumn.trim() || null,
+            }
+          : null,
         ...(mode === "query"
           ? { query: query.trim(), schema_name: null, table_name: null }
           : {
@@ -261,6 +280,60 @@ export function ConnectorImportModal() {
                 onChange={(event) => setRowLimit(Number(event.target.value) || DEFAULT_ROW_LIMIT)}
               />
             </Field>
+          </div>
+
+          <div className="rounded-card border border-border bg-surface-muted/60 px-3 py-2.5">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={keepInSync}
+                onChange={(event) => {
+                  setKeepInSync(event.target.checked);
+                  if (event.target.checked && !cursorColumn && mode === "table") {
+                    setCursorColumn(dateLike(activeTable));
+                  }
+                }}
+                className="h-3.5 w-3.5 border-border accent-[color:var(--accent)]"
+              />
+              <span className="text-meta font-medium text-text-primary">Keep in sync</span>
+            </label>
+            <p className="mt-1 text-caption text-text-muted">
+              Fetches again on a schedule. Each change publishes a new version of the dataset,
+              and forecasts keep the version they were trained on.
+            </p>
+
+            {keepInSync ? (
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Refresh">
+                  <Select value={refresh} onChange={setRefresh} options={REFRESH_OPTIONS} />
+                </Field>
+                <Field
+                  label="New rows are marked by"
+                  hint="Only rows past the last value are fetched. Without one, every sync reloads the whole source."
+                >
+                  {mode === "table" && activeTable ? (
+                    <Select
+                      value={cursorColumn || RELOAD_EVERYTHING}
+                      onChange={(value) => setCursorColumn(value === RELOAD_EVERYTHING ? "" : value)}
+                      options={[
+                        { value: RELOAD_EVERYTHING, label: "Nothing — reload everything" },
+                        ...activeTable.columns.map((column) => ({
+                          value: column.name,
+                          label: column.name,
+                          hint: column.data_type,
+                        })),
+                      ]}
+                    />
+                  ) : (
+                    <Input
+                      value={cursorColumn}
+                      onChange={(event) => setCursorColumn(event.target.value)}
+                      placeholder="updated_at"
+                    />
+                  )}
+                </Field>
+              </div>
+            ) : null}
           </div>
 
           <InlineError message={error ?? undefined} />

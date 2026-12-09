@@ -10,6 +10,7 @@ import type {
   DataAuditPage,
   Connector,
   ConnectorSchemaList,
+  ConnectorSync,
   ConnectorTestResult,
   ConnectorType,
   ConnectorTypeInfo,
@@ -63,6 +64,8 @@ import type {
   SeriesResponse,
   SeriesSort,
   SeriesStatus,
+  SyncAttempt,
+  SyncSettings,
 } from "@/types/api";
 
 import { accessToken, refreshedAccessToken } from "@/lib/supabase";
@@ -343,12 +346,40 @@ export const importFromConnector = (
     query?: string | null;
     dataset_name?: string | null;
     row_limit?: number;
+    sync?: SyncSettings | null;
   },
 ) =>
   request<Dataset>(`/api/connectors/${id}/import`, {
     method: "POST",
     body: JSON.stringify(payload),
   }, LONG_REQUEST_TIMEOUT_MS);
+
+export const listConnectorSyncs = (signal?: AbortSignal) =>
+  request<ConnectorSync[]>("/api/connector-syncs", { signal });
+
+export const listSyncAttempts = (id: string, signal?: AbortSignal) =>
+  request<SyncAttempt[]>(`/api/connector-syncs/${id}/attempts`, { signal });
+
+export const updateConnectorSync = (
+  id: string,
+  payload: { interval_minutes?: number | null; cursor_column?: string | null; row_limit?: number },
+) =>
+  request<ConnectorSync>(`/api/connector-syncs/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+
+export const runConnectorSync = (
+  id: string,
+  payload: { since?: string | null; full?: boolean; accept_schema?: boolean } = {},
+) =>
+  request<SyncAttempt>(`/api/connector-syncs/${id}/run`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }, LONG_REQUEST_TIMEOUT_MS);
+
+export const stopConnectorSync = (id: string) =>
+  request<void>(`/api/connector-syncs/${id}`, { method: "DELETE" });
 
 export interface DatasetQuery {
   search?: string;

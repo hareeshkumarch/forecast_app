@@ -24,8 +24,15 @@ from app.datasets.profiler import (
     profile_frame,
     suggestions,
 )
-from app.models.entities import Dataset, DatasetColumn, ForecastBatch, ForecastRun
+from app.models.entities import (
+    Dataset,
+    DatasetColumn,
+    DatasetVersion,
+    ForecastBatch,
+    ForecastRun,
+)
 from app.models.enums import (
+    ColumnKind,
     ColumnRole,
     DatasetStatus,
     ForecastFrequency,
@@ -268,13 +275,13 @@ def run_defaults_from(mapping: dict[str, object]) -> dict[str, object]:
     aggregation = mapping.get("aggregation")
     return {
         "target": str(mapping["target_col"]),
-        "group_by": _names(mapping.get("series_keys")),
-        "drivers": _names(mapping.get("covariates")),
+        "group_by": names_in(mapping.get("series_keys")),
+        "drivers": names_in(mapping.get("covariates")),
         "aggregation": None if aggregation is None else MeasureAggregation(str(aggregation)).value,
     }
 
 
-def _names(value: object) -> list[str]:
+def names_in(value: object) -> list[str]:
     return [str(name) for name in value] if isinstance(value, list | tuple) else []
 
 
@@ -314,25 +321,126 @@ def _default_horizon(frequency: ForecastFrequency | None) -> int:
 
 def _attach_columns(session: AsyncSession, dataset: Dataset, profile: DatasetProfileResult) -> None:
     for column in profile.columns:
-        session.add(
-            DatasetColumn(
-                dataset_id=dataset.id,
-                name=column.name,
-                position=column.position,
-                kind=column.kind,
-                role=column.role,
-                dtype=column.dtype,
-                null_count=column.null_count,
-                distinct_count=column.distinct_count,
-                min_value=column.min_value,
-                max_value=column.max_value,
-                mean_value=column.mean_value,
-                sample_values=column.sample_values,
-                is_date_candidate=column.is_date_candidate,
-                is_target_candidate=column.is_target_candidate,
-                parsed_as=column.parsed_as or None,
-            )
+        session.add(_column_row(dataset, column))
+
+
+PROFILED_FIELDS = (
+    "position",
+    "kind",
+    "dtype",
+    "null_count",
+    "distinct_count",
+    "min_value",
+    "max_value",
+    "mean_value",
+    "sample_values",
+    "is_date_candidate",
+    "is_target_candidate",
+    "parsed_as",
+)
+
+
+def _column_row(dataset: Dataset, column: ColumnProfile) -> DatasetColumn:
+    return DatasetColumn(
+        dataset_id=dataset.id,
+        name=column.name,
+        position=column.position,
+        kind=column.kind,
+        role=column.role,
+        dtype=column.dtype,
+        null_count=column.null_count,
+        distinct_count=column.distinct_count,
+        min_value=column.min_value,
+        max_value=column.max_value,
+        mean_value=column.mean_value,
+        sample_values=column.sample_values,
+        is_date_candidate=column.is_date_candidate,
+        is_target_candidate=column.is_target_candidate,
+        parsed_as=column.parsed_as or None,
+    )
+
+
+def _refresh_columns(dataset: Dataset, profile: DatasetProfileResult) -> None:
+    stored = {column.name: column for column in dataset.columns}
+    for column in profile.columns:
+        fresh = _column_row(dataset, column)
+        kept = stored.pop(column.name, None)
+        if kept is None:
+            dataset.columns.append(fresh)
+            continue
+        for field in PROFILED_FIELDS:
+            setattr(kept, field, getattr(fresh, field))
+    for gone in stored.values():
+        dataset.columns.remove(gone)
+
+
+def _settle_roles(dataset: Dataset) -> None:
+    for column in dataset.columns:
+        if column.name == dataset.time_column:
+            column.role = ColumnRole.TIME
+        elif column.name == dataset.target_column:
+            column.role = ColumnRole.TARGET
+        elif column.role in (ColumnRole.TIME, ColumnRole.TARGET):
+            column.role = ColumnRole.MEASURE
+
+
+async def publish_frame(
+    session: AsyncSession, dataset: Dataset, frame: pl.DataFrame, *, remap: bool = False
+) -> DatasetVersion | None:
+    profile = await asyncio.to_thread(profile_frame, frame)
+    frame = profile.normalised if profile.normalised is not None else frame
+
+    verdict = await asyncio.to_thread(_intake, profile, frame)
+    if verdict.verdict is refusal.Verdict.REFUSE:
+        raise ValidationError(
+            " ".join(verdict.refusals), detail={"intake": intake_payload(verdict)}
         )
+
+    stem = f"{dataset.id}-{uuid.uuid4().hex[:12]}"
+    parquet_path = await asyncio.to_thread(write_parquet, frame, stem)
+
+    dataset.parquet_path = str(parquet_path)
+    dataset.content_sha256 = None
+    dataset.file_size_bytes = parquet_path.stat().st_size
+    dataset.row_count = profile.row_count
+    dataset.column_count = profile.column_count
+    dataset.missing_value_count = profile.missing_value_count
+    dataset.date_range_start = profile.date_range_start
+    dataset.date_range_end = profile.date_range_end
+    dataset.intake = intake_payload(verdict)
+
+    _refresh_columns(dataset, profile)
+    if remap:
+        await _remap(session, dataset, profile, frame)
+    _settle_roles(dataset)
+    await session.flush()
+    return await lineage_service.current_version(session, dataset)
+
+
+async def _remap(
+    session: AsyncSession, dataset: Dataset, profile: DatasetProfileResult, frame: pl.DataFrame
+) -> None:
+    kinds = {column.name: column.kind for column in profile.columns}
+    time_column, target_column, frequency, run_defaults = await _mapped_columns(
+        session, profile, frame
+    )
+    if kinds.get(dataset.time_column or "") is not ColumnKind.DATE:
+        dataset.time_column = time_column
+        dataset.frequency = frequency
+    if kinds.get(dataset.target_column or "") is not ColumnKind.NUMERIC:
+        dataset.target_column = target_column
+
+    saved = dataset.run_defaults or {}
+    if not saved:
+        return
+    if kinds.get(str(saved.get("target"))) is not ColumnKind.NUMERIC:
+        dataset.run_defaults = run_defaults
+        return
+    dataset.run_defaults = {
+        **saved,
+        "group_by": [name for name in names_in(saved.get("group_by")) if name in kinds],
+        "drivers": [name for name in names_in(saved.get("drivers")) if name in kinds],
+    }
 
 
 async def configure(
@@ -365,13 +473,7 @@ async def configure(
     if name:
         dataset.name = name[:200]
 
-    for column in dataset.columns:
-        if column.name == time_column:
-            column.role = ColumnRole.TIME
-        elif column.name == target_column:
-            column.role = ColumnRole.TARGET
-        elif column.role in (ColumnRole.TIME, ColumnRole.TARGET):
-            column.role = ColumnRole.MEASURE
+    _settle_roles(dataset)
 
     await session.flush()
     await lineage_service.current_version(session, dataset)
@@ -515,7 +617,10 @@ async def delete_dataset(
             detail={"forecast_runs": len(statuses), "scored_runs": scorecards},
         )
 
-    files = [dataset.parquet_path, dataset.raw_path]
+    versions = await session.scalars(
+        select(DatasetVersion.parquet_path).where(DatasetVersion.dataset_id == dataset.id)
+    )
+    files = list(dict.fromkeys([dataset.parquet_path, dataset.raw_path, *filter(None, versions)]))
     removed_runs = await forecast_service.delete_runs_of_dataset(session, dataset.id)
     await session.execute(delete(ForecastBatch).where(ForecastBatch.dataset_id == dataset.id))
     await session.execute(delete(Dataset).where(Dataset.id == dataset.id))

@@ -23,6 +23,26 @@ class ConnectorStatus(StrEnum):
     ERROR = "error"
 
 
+class SyncState(StrEnum):
+    HEALTHY = "healthy"
+    FAILING = "failing"
+    NEEDS_REVIEW = "needs_review"
+
+
+class SyncMode(StrEnum):
+    INITIAL = "initial"
+    SCHEDULED = "scheduled"
+    MANUAL = "manual"
+    BACKFILL = "backfill"
+
+
+class SyncOutcome(StrEnum):
+    PUBLISHED = "published"
+    UNCHANGED = "unchanged"
+    NEEDS_REVIEW = "needs_review"
+    FAILED = "failed"
+
+
 class DatasetStatus(StrEnum):
     UPLOADED = "uploaded"
     PROFILING = "profiling"

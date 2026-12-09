@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,9 @@ from app.models.entities import Connector, ConnectorCredential, Dataset
 from app.models.enums import ConnectorStatus, ConnectorType
 from app.schemas.connector import ConnectorRead, SchemaColumn, SchemaTable
 from app.services import dataset_service
+
+if TYPE_CHECKING:
+    from app.services.sync_service import SyncPlan
 
 logger = get_logger(__name__)
 
@@ -262,6 +266,8 @@ async def import_dataset(
     query: str | None,
     dataset_name: str | None,
     row_limit: int,
+    sync: SyncPlan | None = None,
+    created_by_user_id: uuid.UUID | None = None,
 ) -> Dataset:
     connector = await get_connector(session, connector_id)
     adapter = build_adapter(connector.type, connector.config or {}, load_credentials(connector))
@@ -277,11 +283,27 @@ async def import_dataset(
 
     if frame.height == 0:
         raise ConnectorError("The import returned no rows.")
+    if sync is not None:
+        sync.check(frame.columns)
 
     name = dataset_name or table or f"{connector.name} import"
     dataset, _profile = await dataset_service.create_from_frame(
         session, frame, name=name, connector_id=connector.id, source_kind="connector"
     )
+    if sync is not None:
+        from app.services import sync_service
+
+        await sync_service.follow(
+            session,
+            connector,
+            dataset,
+            sync,
+            schema=schema,
+            table=table,
+            query=query,
+            row_limit=row_limit,
+            created_by_user_id=created_by_user_id,
+        )
 
     connector.status = ConnectorStatus.CONNECTED
     connector.last_tested_at = utcnow()

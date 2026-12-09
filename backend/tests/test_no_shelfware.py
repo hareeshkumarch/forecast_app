@@ -12,6 +12,8 @@ REQUIRED_CALLERS: dict[str, tuple[str, ...]] = {
     "app/datasets/refusal.py": ("assess", "series_lengths_from"),
     "app/services/actuals_service.py": ("record", "restated_since", "series_key"),
     "app/services/lineage_service.py": ("current_version", "verify_input", "feed_for"),
+    "app/services/sync_service.py": ("follow", "run_now"),
+    "app/services/dataset_service.py": ("publish_frame",),
     "app/services/accuracy_service.py": ("build", "headline"),
     "app/forecasting/routing.py": ("route",),
     "app/forecasting/calibration.py": ("realised_coverage", "calibrate"),

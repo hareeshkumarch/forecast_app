@@ -73,7 +73,7 @@ def permission_for(method: str, path: str) -> Permission:
         return Permission.FORECAST_RUN
     if path.startswith("/api/datasets"):
         return Permission.DATASET_DELETE if method == "DELETE" else Permission.DATASET_WRITE
-    if path.startswith("/api/connectors"):
+    if path.startswith(("/api/connectors", "/api/connector-syncs")):
         return Permission.CONNECTOR_MANAGE
 
     return Permission.DATASET_WRITE
