@@ -19,6 +19,7 @@ from app.forecasting import combination
 from app.forecasting.backtest import (
     BacktestPlan,
     BacktestResult,
+    FitBudget,
     ModelFactory,
     _diverged,
     mase_baseline,
@@ -184,6 +185,11 @@ class CandidateRow(TypedDict):
     params: dict[str, object]
     failed: bool
     failure_reason: str | None
+    folds_planned: int
+    folds_failed: int
+    folds_unconverged: int
+    budget_seconds: float | None
+    stopped_by_budget: bool
 
 
 class InsufficientDataError(Exception):
@@ -321,9 +327,12 @@ def _backtest_candidate(
         FloatArray | None,
         float,
         Preparation | None,
+        FitBudget | None,
     ],
 ) -> BacktestResult:
-    kind, frequency, options, source, observed, periods, plan, weights, level, prepare = args
+    kind, frequency, options, source, observed, periods, plan, weights, level, prepare, budget = (
+        args
+    )
     return run_backtest(
         _make_factory(kind, frequency, options, source),
         kind,
@@ -334,6 +343,7 @@ def _backtest_candidate(
         weights,
         level,
         prepare=prepare,
+        budget=budget,
     )
 
 
@@ -410,14 +420,8 @@ def run_forecast(
     if values.size < floor or plan.n_folds == 0:
         used_fallback = True
         fallback_reason = _fallback_reason(values.size, floor, frequency, plan.n_folds, profile)
-        seasonal_ready = profile.seasonal_period > 1 and values.size >= profile.seasonal_period
         candidates = [
-            build_candidate(
-                ModelKind.SEASONAL_NAIVE if seasonal_ready else ModelKind.NAIVE,
-                frequency,
-                model_options,
-                profile,
-            )
+            build_candidate(_baseline_kind(profile, values.size), frequency, model_options, profile)
         ]
     else:
         candidates = build_candidates(frequency, model_options, profile, panel)
@@ -425,6 +429,12 @@ def run_forecast(
     results: list[BacktestResult] = []
     candidate_total = len(candidates)
     fit_started = time.perf_counter()
+    budget = FitBudget.starting_now(
+        settings.forecast_candidate_budget_seconds, settings.forecast_fit_budget_seconds
+    )
+
+    def budget_for(kind: ModelKind) -> FitBudget | None:
+        return None if kind in BASELINE_MODELS else budget
 
     def evaluate_candidate(candidate: Forecaster) -> BacktestResult:
         kind = candidate.kind
@@ -438,6 +448,7 @@ def run_forecast(
             weights,
             payload.confidence_level,
             prepare=payload.preparation,
+            budget=budget_for(kind),
         )
 
     work = [
@@ -452,6 +463,7 @@ def run_forecast(
             weights,
             payload.confidence_level,
             payload.preparation,
+            budget_for(candidate.kind),
         )
         for candidate in candidates
     ]
@@ -519,6 +531,27 @@ def run_forecast(
                     f"Backtested {candidate_index} of {candidate_total} candidate models.",
                 )
 
+    if any(r.stopped_by_budget for r in results) and all(r.failed for r in results):
+        baseline = _baseline_kind(profile, values.size)
+        used_fallback = True
+        fallback_reason = (
+            "Every model this run was allowed to try ran past its time budget, so the "
+            f"forecast falls back to a {baseline.value.replace('_', ' ')} baseline."
+        )
+        results.append(
+            run_backtest(
+                _make_factory(baseline, frequency, model_options, source, feature_cache),
+                baseline,
+                observed,
+                periods,
+                plan,
+                frequency,
+                weights,
+                payload.confidence_level,
+                prepare=payload.preparation,
+            )
+        )
+
     windows = compare_on_common_windows(results)
     combined = combination.blend(
         results,
@@ -573,6 +606,7 @@ def run_forecast(
             weights,
             payload.confidence_level,
             prepare=payload.preparation,
+            budget=budget_for(winner_kind),
         )
         if not challenger.failed:
             policies.append(challenger_plan.scheme)
@@ -802,6 +836,7 @@ def run_forecast(
                 "params": dict(final_model.params),
             },
             "folds": plan.n_folds,
+            "fit_budget": _fit_budget_report(results),
             "compared_windows": selection.windows.compared,
             "requested_horizon": horizon,
             "validated_horizon": plan.horizon,
@@ -1034,7 +1069,29 @@ def _candidate_row(scored: ScoredCandidate) -> CandidateRow:
         "params": result.params,
         "failed": result.failed,
         "failure_reason": result.failure_reason,
+        "folds_planned": result.folds_planned,
+        "folds_failed": result.folds_failed,
+        "folds_unconverged": result.folds_unconverged,
+        "budget_seconds": result.budget_seconds,
+        "stopped_by_budget": result.stopped_by_budget,
     }
+
+
+def _fit_budget_report(results: list[BacktestResult]) -> dict[str, object]:
+    return {
+        "candidate_seconds": settings.forecast_candidate_budget_seconds,
+        "run_seconds": settings.forecast_fit_budget_seconds,
+        "exempt": sorted(kind.value for kind in BASELINE_MODELS),
+        "stopped": [r.model.value for r in results if r.stopped_by_budget],
+        "unconverged_folds": {
+            r.model.value: r.folds_unconverged for r in results if r.folds_unconverged
+        },
+    }
+
+
+def _baseline_kind(profile: SeriesProfile, size: int) -> ModelKind:
+    seasonal = profile.seasonal_period > 1 and size >= profile.seasonal_period
+    return ModelKind.SEASONAL_NAIVE if seasonal else ModelKind.NAIVE
 
 
 def _finite(value: float) -> float | None:

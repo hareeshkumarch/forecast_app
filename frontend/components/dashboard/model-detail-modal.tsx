@@ -102,6 +102,12 @@ export function ModelDetailModal() {
                     </th>
                     <th className="table-header px-3 py-1.5 text-right font-medium">Score</th>
                     <th className="table-header px-3 py-1.5 text-right font-medium">Folds</th>
+                    <th
+                      className="table-header px-3 py-1.5 text-right font-medium"
+                      title="Time spent backtesting this method, against the time it was allowed"
+                    >
+                      Fit time
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -180,9 +186,41 @@ function CandidateRow({ candidate }: { candidate: ModelCandidate }) {
       <td className="px-3 py-2 text-right text-meta font-medium text-text-primary num">
         {formatScore(candidate.score)}
       </td>
-      <td className="px-3 py-2 text-right text-meta text-text-muted num">{candidate.folds}</td>
+      <td
+        className={cn(
+          "px-3 py-2 text-right text-meta num",
+          candidate.folds_failed || candidate.folds_unconverged ? "text-warning" : "text-text-muted",
+        )}
+        title={describeFolds(candidate)}
+      >
+        {candidate.folds_planned > candidate.folds
+          ? `${candidate.folds} of ${candidate.folds_planned}`
+          : candidate.folds}
+      </td>
+      <td
+        className={cn(
+          "px-3 py-2 text-right text-meta num",
+          candidate.stopped_by_budget ? "text-negative" : "text-text-muted",
+        )}
+        title={
+          candidate.budget_seconds == null
+            ? "A baseline: never stopped for time"
+            : `Allowed ${candidate.budget_seconds.toFixed(0)}s`
+        }
+      >
+        {candidate.fit_seconds == null ? "—" : `${candidate.fit_seconds.toFixed(1)}s`}
+      </td>
     </tr>
   );
+}
+
+function describeFolds(candidate: ModelCandidate): string {
+  const notes = [`${candidate.folds} of ${candidate.folds_planned} validation folds scored`];
+  if (candidate.folds_failed) notes.push(`${candidate.folds_failed} failed to fit`);
+  if (candidate.folds_unconverged) {
+    notes.push(`${candidate.folds_unconverged} fitted without the optimiser converging`);
+  }
+  return notes.join("; ");
 }
 
 function TuningNote({ params }: { params: Record<string, unknown> }) {

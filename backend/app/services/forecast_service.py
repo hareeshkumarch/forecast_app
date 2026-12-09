@@ -1588,6 +1588,11 @@ async def _persist_output(session: AsyncSession, run: ForecastRun, output: Forec
                 params=storable(candidate["params"]),
                 failed=bool(candidate["failed"]),
                 failure_reason=candidate["failure_reason"],
+                folds_planned=int(candidate["folds_planned"]),
+                folds_failed=int(candidate["folds_failed"]),
+                folds_unconverged=int(candidate["folds_unconverged"]),
+                budget_seconds=finite(candidate["budget_seconds"]),
+                stopped_by_budget=bool(candidate["stopped_by_budget"]),
             )
         )
 

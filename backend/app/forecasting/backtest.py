@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.forecasting.frequency import future_periods as make_future_periods
 from app.forecasting.metrics import evaluate, mase_scale, winkler
-from app.forecasting.models import Forecaster
+from app.forecasting.models import Forecaster, converged
 from app.forecasting.preparation import Preparation
 from app.models.enums import ForecastFrequency, ModelKind
 
@@ -69,6 +69,10 @@ class BacktestResult:
     folds_failed: int = 0
     mase_scale: float = float("nan")
     confidence_level: float = 0.8
+    folds_planned: int = 0
+    folds_unconverged: int = 0
+    budget_seconds: float | None = None
+    stopped_by_budget: bool = False
 
     @property
     def n_folds(self) -> int:
@@ -77,6 +81,19 @@ class BacktestResult:
     @property
     def windows(self) -> set[int]:
         return {fold.fold for fold in self.folds}
+
+
+@dataclass(frozen=True, slots=True)
+class FitBudget:
+    candidate_seconds: float
+    run_deadline: float
+
+    @classmethod
+    def starting_now(cls, candidate_seconds: float, run_seconds: float) -> FitBudget:
+        return cls(candidate_seconds, time.monotonic() + run_seconds)
+
+    def allowance(self) -> float:
+        return min(self.candidate_seconds, self.run_deadline - time.monotonic())
 
 
 @dataclass(slots=True)
@@ -232,8 +249,19 @@ def run_backtest(
     weights: FloatArray | None = None,
     confidence_level: float = 0.8,
     prepare: Preparation | None = None,
+    budget: FitBudget | None = None,
 ) -> BacktestResult:
-    result = BacktestResult(model=model_kind, confidence_level=confidence_level)
+    result = BacktestResult(
+        model=model_kind, confidence_level=confidence_level, folds_planned=plan.n_folds
+    )
+    allowance = budget.allowance() if budget is not None else None
+    if allowance is not None:
+        result.budget_seconds = round(max(allowance, 0.0), 3)
+        if allowance <= 0:
+            result.failed = True
+            result.stopped_by_budget = True
+            result.failure_reason = "Not tried: the run had already spent its fitting budget."
+            return result
 
     if plan.n_folds == 0:
         result.failed = True
@@ -245,6 +273,16 @@ def run_backtest(
     last_params: dict[str, object] = {}
 
     for fold_index, cut in enumerate(plan.cut_points):
+        if allowance is not None and fold_index:
+            spent = time.perf_counter() - started
+            if spent + spent / fold_index > allowance:
+                result.stopped_by_budget = True
+                result.failure_reason = (
+                    f"Stopped after {spent:.1f}s with {fold_index} of {plan.n_folds} folds run: "
+                    f"the next would have passed its {allowance:.0f}s budget."
+                )
+                break
+
         train_start = training_start(plan, cut)
         y_train = preparation.apply(y[train_start:cut])
         periods_train = periods[train_start:cut]
@@ -282,6 +320,8 @@ def run_backtest(
                     f"{model.min_observations} required."
                 )
             model.fit(y_train, periods_train)
+            if converged(model) is False:
+                result.folds_unconverged += 1
             forecast_periods = test_periods or make_future_periods(
                 periods_train[-1], y_test.size, frequency
             )
@@ -338,6 +378,10 @@ def run_backtest(
 
     result.fit_seconds = time.perf_counter() - started
     result.params = last_params
+
+    if result.stopped_by_budget:
+        result.failed = True
+        return result
 
     if not result.folds:
         result.failed = True

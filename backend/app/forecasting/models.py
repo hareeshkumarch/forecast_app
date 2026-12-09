@@ -63,6 +63,16 @@ class Forecaster(Protocol):
 
 MemberBuilder = Callable[[ModelKind, FloatArray, list[date]], Forecaster]
 
+
+def converged(model: Forecaster) -> bool | None:
+    retvals = getattr(getattr(model, "_fitted", None), "mle_retvals", None)
+    if isinstance(retvals, dict):
+        flag = retvals.get("converged", retvals.get("success"))
+    else:
+        flag = getattr(retvals, "success", None)
+    return None if flag is None else bool(flag)
+
+
 RECENCY_HALF_LIVES = [0.0, 0.6]
 
 GBM_ITERATIONS = [60, 150]
@@ -1311,7 +1321,8 @@ def build_candidate(
     drivers: DriverPanel | None = None,
     shape_cache: dict[str, object] | None = None,
 ) -> Forecaster:
-    for candidate in build_candidates(frequency, options, profile, drivers, shape_cache):
+    roster = {key: value for key, value in (options or {}).items() if key != "candidate_models"}
+    for candidate in build_candidates(frequency, roster, profile, drivers, shape_cache):
         if candidate.kind == kind:
             return candidate
     raise ValueError(f"Unknown candidate kind: {kind}")

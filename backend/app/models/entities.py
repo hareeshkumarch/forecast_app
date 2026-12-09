@@ -19,6 +19,7 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    false,
     func,
     text,
 )
@@ -373,6 +374,19 @@ class ModelCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     params: Mapped[dict] = mapped_column(JSONType, default=dict)
     failed: Mapped[bool] = mapped_column(Boolean, default=False)
     failure_reason: Mapped[str | None] = mapped_column(Text)
+    folds_planned: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    folds_failed: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    folds_unconverged: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    budget_seconds: Mapped[float | None] = mapped_column(Float)
+    stopped_by_budget: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
 
     run: Mapped[ForecastRun] = relationship(back_populates="candidates")
 

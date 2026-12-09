@@ -113,6 +113,35 @@ jobs:
         working-directory: backend
         run: pytest -q --durations=10
 
+  runtime:
+    name: Backend · daily runtime check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      STORAGE_ROOT: /tmp/forecast-storage
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.lock
+
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.lock
+
+      # One fixed three-year daily series through the whole engine at the default
+      # budgets, on the standard 4 vCPU / 16 GB runner the script names as its
+      # hardware class. It fails when the run outlasts its fitting budget plus
+      # one model's allowance, and prints each model's time and folds either way.
+      - name: Time a daily series against the fitting budgets
+        working-directory: backend
+        run: python -m benchmarks.runtime
+
   migrations:
     name: Backend · migrations on Postgres
     runs-on: ubuntu-latest
@@ -428,7 +457,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [backend-lint, backend-dependencies, deploy-gate, backend-tests, migrations, worker, frontend-checks, e2e, docker]
+    needs: [backend-lint, backend-dependencies, deploy-gate, backend-tests, runtime, migrations, worker, frontend-checks, e2e, docker]
     steps:
       - name: Fail if any job did not succeed
         run: |
@@ -436,6 +465,7 @@ jobs:
           echo "backend-deps      ${{ needs.backend-dependencies.result }}"
           echo "deploy-gate       ${{ needs.deploy-gate.result }}"
           echo "backend-tests     ${{ needs.backend-tests.result }}"
+          echo "runtime           ${{ needs.runtime.result }}"
           echo "migrations        ${{ needs.migrations.result }}"
           echo "worker            ${{ needs.worker.result }}"
           echo "frontend-checks   ${{ needs.frontend-checks.result }}"

@@ -155,6 +155,11 @@ class ModelCandidateRead(ORMModel):
     params: dict[str, object]
     failed: bool
     failure_reason: str | None
+    folds_planned: NonNegativeInt = 0
+    folds_failed: NonNegativeInt = 0
+    folds_unconverged: NonNegativeInt = 0
+    budget_seconds: NonNegativeFloat | None = None
+    stopped_by_budget: bool = False
 
 
 class ForecastMetricRead(ORMModel):

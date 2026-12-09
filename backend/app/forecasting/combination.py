@@ -220,6 +220,7 @@ def blend(
     )
     score_folds(result)
     result.fit_seconds = sum(member.fit_seconds for member in chosen)
+    result.folds_planned = max(member.folds_planned for member in chosen)
 
     best = min(_member_errors(aligned))
     if not np.isfinite(result.mae) or result.mae > best * (1.0 - settings.ensemble_min_improvement):

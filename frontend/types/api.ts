@@ -369,6 +369,11 @@ export interface ModelCandidate {
   params: Record<string, unknown>;
   failed: boolean;
   failure_reason: string | null;
+  folds_planned: number;
+  folds_failed: number;
+  folds_unconverged: number;
+  budget_seconds: number | null;
+  stopped_by_budget: boolean;
 }
 
 export interface ForecastMetric {
