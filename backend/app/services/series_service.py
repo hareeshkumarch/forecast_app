@@ -67,7 +67,7 @@ async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
 
     async with session_scope() as session:
         run = await forecast_service.get_run_state(session, run_id)
-        if run.status is not RunStatus.RUNNING:
+        if not forecast_service.still_ours(run):
             return None
         group_by = [str(column) for column in (run.group_by or [])]
         if not group_by:
@@ -184,7 +184,7 @@ async def forecast_series(run_id: uuid.UUID) -> RunStatus:
 
     if settings.distributed:
         forget_series_count(run_id)
-        dispatch(run_id, plan)
+        dispatch(run_id, plan, forecast_service.attempt_token(run_id))
         return RunStatus.RUNNING
 
     fits = await _fit_here(run_id, plan)
@@ -258,7 +258,7 @@ def _chunks(leaves: list[SegmentInput]) -> list[list[SegmentInput]]:
     return [leaves[i : i + FAN_OUT_CHUNK] for i in range(0, len(leaves), FAN_OUT_CHUNK)]
 
 
-def dispatch(run_id: uuid.UUID, plan: GroupedPlan) -> None:
+def dispatch(run_id: uuid.UUID, plan: GroupedPlan, attempt: str | None) -> None:
     from celery import chord
 
     from app.core.logging import request_id
@@ -266,12 +266,12 @@ def dispatch(run_id: uuid.UUID, plan: GroupedPlan) -> None:
 
     correlation = request_id.get()
     header = [
-        fit_series_task.s(_chunk_job(run_id, plan, chunk), correlation).set(
+        fit_series_task.s(_chunk_job(run_id, plan, chunk, attempt), correlation).set(
             task_id=_series_task_id(run_id, index)
         )
         for index, chunk in enumerate(_chunks(plan.leaves))
     ]
-    callback = finalise_series_task.s(str(run_id), correlation).set(
+    callback = finalise_series_task.s(str(run_id), correlation, attempt).set(
         task_id=_series_finalise_task_id(run_id)
     )
     chord(header)(callback)
@@ -299,9 +299,12 @@ def _series_finalise_task_id(run_id: uuid.UUID) -> str:
     return str(uuid.uuid5(run_id, "series-finalise"))
 
 
-def _chunk_job(run_id: uuid.UUID, plan: GroupedPlan, chunk: list[SegmentInput]) -> dict[str, Any]:
+def _chunk_job(
+    run_id: uuid.UUID, plan: GroupedPlan, chunk: list[SegmentInput], attempt: str | None
+) -> dict[str, Any]:
     return {
         "run_id": str(run_id),
+        "attempt": attempt,
         "frequency": plan.frequency.value,
         "horizon": plan.horizon,
         "max_folds": plan.max_folds,
@@ -309,6 +312,20 @@ def _chunk_job(run_id: uuid.UUID, plan: GroupedPlan, chunk: list[SegmentInput]) 
         "series_total": len(plan.leaves),
         "leaves": [_payload(leaf) for leaf in chunk],
     }
+
+
+async def report_chunk_alive(job: dict[str, Any]) -> bool:
+    from app.services import forecast_service
+
+    attempt = job.get("attempt")
+    if not attempt:
+        return True
+    run_id = uuid.UUID(str(job["run_id"]))
+    try:
+        return await forecast_service.beat(run_id, str(attempt))
+    except Exception:
+        logger.warning("Could not record that run %s is still fitting", run_id, exc_info=True)
+        return True
 
 
 def run_chunk_job(job: dict[str, Any]) -> list[dict[str, Any]]:
@@ -381,7 +398,7 @@ async def finalise(
 
     async with session_scope() as session:
         run = await forecast_service.get_run_state(session, run_id)
-        if run.status is not RunStatus.RUNNING:
+        if not forecast_service.still_ours(run):
             return RunStatus.FAILED
         await persist(session, run, results, resolved.forecast_periods, history_periods)
 

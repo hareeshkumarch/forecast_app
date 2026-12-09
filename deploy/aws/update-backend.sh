@@ -59,14 +59,14 @@ fi
 
 # The API now waits for the forecasts already running before it exits, and the
 # container is given 75s to honour that, so most runs land. What does not
-# finish in the drain still comes back as retryable — recover_interrupted_runs
-# fails it with "The service restarted before this run finished" — so this is
-# worth saying rather than doing silently.
+# finish in the drain is handed back to the queue and started again from the
+# beginning by the new process, so it finishes later than it would have; this
+# is worth saying rather than doing silently.
 running=$(curl -fsS "$HEALTH_URL" 2>/dev/null \
   | sed -n 's/.*"running_forecast_runs":[[:space:]]*\([0-9]*\).*/\1/p' || true)
 if [ -n "${running:-}" ] && [ "$running" -gt 0 ]; then
   echo "!!  $running forecast run(s) are in flight. The restart waits up to 45s for them;"
-  echo "    anything still going after that is failed and has to be retried."
+  echo "    anything still going after that starts again from the beginning."
   echo "    Ctrl-C now, or set FORCE=1 to go ahead."
   [ "${FORCE:-0}" = "1" ] || read -r -p "    Continue? [y/N] " reply
   case "${reply:-${FORCE:+y}}" in [yY]*) ;; *) echo "    stopped."; exit 1 ;; esac

@@ -333,6 +333,7 @@ export function useElapsed(
 
 export const STAGE_LABELS: Record<string, string> = {
   queued: "Queued",
+  requeued: "Queued again after an interruption",
   aggregating: "Aggregating series",
   waiting: "Waiting for a model worker",
   backtesting: "Backtesting candidate models",
@@ -344,5 +345,6 @@ export const STAGE_LABELS: Record<string, string> = {
   storing_series: "Storing grouped results",
   complete: "Complete",
   failed: "Failed",
+  interrupted: "Interrupted",
   cancelled: "Cancelled",
 };

@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, fields
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import String, cast, delete, func, or_, select, update
+from sqlalchemy import String, and_, cast, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -656,63 +658,373 @@ def _validated_grain(
 
 _background_tasks: dict[uuid.UUID, asyncio.Task[RunStatus]] = {}
 
+UNDELIVERED_GRACE_SECONDS = 10
+RECONCILE_BATCH = 100
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    run_id: uuid.UUID
+    token: str | None
+
+
+_attempt: ContextVar[Attempt | None] = ContextVar("forecast_attempt", default=None)
+_held: dict[uuid.UUID, Attempt] = {}
+
+
+@dataclass(slots=True)
+class Reconciled:
+    requeued: int = 0
+    abandoned: int = 0
+    delivered: int = 0
+    undeliverable: int = 0
+
+    def __bool__(self) -> bool:
+        return bool(self.requeued or self.abandoned or self.delivered or self.undeliverable)
+
 
 def in_flight() -> list[asyncio.Task[Any]]:
     return list(_background_tasks.values())
 
 
-async def recover_interrupted_runs() -> int:
-    if settings.distributed:
-        return 0
+def _ours(run_id: uuid.UUID) -> Attempt | None:
+    attempt = _attempt.get()
+    if attempt is None or attempt.run_id != run_id or attempt.token is None:
+        return None
+    return attempt
+
+
+def _fence(run_id: uuid.UUID) -> list[Any]:
+    attempt = _ours(run_id)
+    return [] if attempt is None else [ForecastRun.claim_token == attempt.token]
+
+
+def still_ours(run: ForecastRun) -> bool:
+    attempt = _ours(run.id)
+    return run.status is RunStatus.RUNNING and (attempt is None or run.claim_token == attempt.token)
+
+
+def attempt_token(run_id: uuid.UUID) -> str | None:
+    attempt = _ours(run_id)
+    return None if attempt is None else attempt.token
+
+
+def _last_sign_of_life() -> Any:
+    return func.coalesce(ForecastRun.heartbeat_at, ForecastRun.updated_at)
+
+
+def _stale_before(now: datetime) -> datetime:
+    return now - timedelta(seconds=settings.run_stale_after_seconds)
+
+
+async def claim_attempt(run_id: uuid.UUID) -> Attempt | None:
+    now = utcnow()
+    token = str(uuid.uuid4())
     async with session_scope() as session:
         result = await session.execute(
             update(ForecastRun)
-            .where(ForecastRun.status.in_((RunStatus.PENDING, RunStatus.RUNNING)))
-            .values(
-                status=RunStatus.FAILED,
-                stage="interrupted",
-                progress=0.0,
-                error_message=(
-                    "The service restarted before this run finished. Retry it to use the "
-                    "same configuration."
+            .where(
+                ForecastRun.id == run_id,
+                or_(
+                    ForecastRun.status == RunStatus.PENDING,
+                    and_(
+                        ForecastRun.status == RunStatus.RUNNING,
+                        _last_sign_of_life() < _stale_before(now),
+                        ForecastRun.attempt < settings.forecast_max_attempts,
+                    ),
                 ),
-                completed_at=utcnow(),
+            )
+            .values(
+                status=RunStatus.RUNNING,
+                attempt=ForecastRun.attempt + 1,
+                claim_token=token,
+                heartbeat_at=now,
+                updated_at=now,
+            )
+            .returning(ForecastRun.attempt)
+        )
+        number = result.scalar_one_or_none()
+
+    if number is None:
+        return None
+    logger.info("Forecast run %s claimed for attempt %d", run_id, number)
+    return Attempt(run_id, token)
+
+
+async def beat(run_id: uuid.UUID, token: str) -> bool:
+    async with session_scope() as session:
+        result = await session.execute(
+            update(ForecastRun)
+            .where(
+                ForecastRun.id == run_id,
+                ForecastRun.status == RunStatus.RUNNING,
+                ForecastRun.claim_token == token,
+            )
+            .values(heartbeat_at=utcnow(), updated_at=ForecastRun.updated_at)
+            .returning(ForecastRun.id)
+        )
+        return result.first() is not None
+
+
+async def _keep_alive(attempt: Attempt) -> None:
+    if attempt.token is None:
+        return
+    while True:
+        await asyncio.sleep(settings.forecast_heartbeat_seconds)
+        try:
+            alive = await beat(attempt.run_id, attempt.token)
+        except Exception:
+            logger.warning(
+                "Could not record that run %s is still going", attempt.run_id, exc_info=True
+            )
+            continue
+        if not alive:
+            return
+
+
+async def run_attempt(attempt: Attempt, work: Awaitable[RunStatus]) -> RunStatus:
+    context = _attempt.set(attempt)
+    _held[attempt.run_id] = attempt
+    keeping_alive = asyncio.create_task(_keep_alive(attempt), name=f"heartbeat-{attempt.run_id}")
+    try:
+        return await work
+    except Exception as exc:
+        logger.exception("Forecast run %s failed", attempt.run_id)
+        await mark_failed(attempt.run_id, exc)
+        return RunStatus.FAILED
+    finally:
+        keeping_alive.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await keeping_alive
+        if _held.get(attempt.run_id) is attempt:
+            _held.pop(attempt.run_id, None)
+        _attempt.reset(context)
+
+
+def _requeued(now: datetime) -> dict[str, Any]:
+    return {
+        "status": RunStatus.PENDING,
+        "claim_token": None,
+        "dispatched_at": None,
+        "progress": 0.0,
+        "stage": "requeued",
+        "updated_at": now,
+    }
+
+
+async def _announce_requeue(run_id: uuid.UUID) -> None:
+    from app.services.progress_relay import forget_progress
+
+    await forget_progress(run_id)
+    publish_progress(
+        ProgressEvent(
+            run_id=run_id,
+            status=RunStatus.PENDING,
+            progress=0.0,
+            stage="requeued",
+            message="Forecast queued again after an interruption.",
+        )
+    )
+
+
+async def release_held_attempts() -> int:
+    released: list[uuid.UUID] = []
+    now = utcnow()
+    async with session_scope() as session:
+        for attempt in list(_held.values()):
+            if attempt.token is None:
+                continue
+            result = await session.execute(
+                update(ForecastRun)
+                .where(
+                    ForecastRun.id == attempt.run_id,
+                    ForecastRun.status == RunStatus.RUNNING,
+                    ForecastRun.claim_token == attempt.token,
+                )
+                .values(**_requeued(now), attempt=ForecastRun.attempt - 1)
+                .returning(ForecastRun.id)
+            )
+            released.extend(result.scalars())
+    for run_id in released:
+        await _announce_requeue(run_id)
+    return len(released)
+
+
+def _abandoned_message() -> str:
+    tries = settings.forecast_max_attempts
+    attempts = "its only attempt" if tries == 1 else f"all {tries} attempts"
+    return f"The forecast stopped responding on {attempts}. Retry it to use the same configuration."
+
+
+async def _recover_stale(report: Reconciled) -> None:
+    now = utcnow()
+    stale = and_(
+        ForecastRun.status == RunStatus.RUNNING,
+        _last_sign_of_life() < _stale_before(now),
+    )
+    message = _abandoned_message()
+    async with session_scope() as session:
+        requeued = (
+            await session.execute(
+                update(ForecastRun)
+                .where(stale, ForecastRun.attempt < settings.forecast_max_attempts)
+                .values(**_requeued(now))
+                .returning(ForecastRun.id, ForecastRun.attempt)
+            )
+        ).all()
+        abandoned = (
+            await session.execute(
+                update(ForecastRun)
+                .where(stale)
+                .values(
+                    status=RunStatus.FAILED,
+                    stage="interrupted",
+                    error_message=message,
+                    completed_at=now,
+                    updated_at=now,
+                )
+                .returning(ForecastRun.id, ForecastRun.started_at, ForecastRun.progress)
+            )
+        ).all()
+
+    for run_id, attempt in requeued:
+        logger.warning(
+            "Forecast run %s stopped reporting during attempt %d; queued it again.", run_id, attempt
+        )
+        await _announce_requeue(run_id)
+        await _deliver(run_id, waiting_since=now, dispatched_at=None, report=report)
+    for run_id, started_at, progress in abandoned:
+        logger.error("Forecast run %s stopped reporting on its last attempt; failed it.", run_id)
+        _record_terminal(
+            RunStatus.FAILED, started_at=started_at, finished_at=now, label="interrupted"
+        )
+        publish_progress(
+            ProgressEvent(
+                run_id=run_id,
+                status=RunStatus.FAILED,
+                progress=progress,
+                stage="interrupted",
+                message="Forecast interrupted.",
+                error=message,
             )
         )
-        return int(result.rowcount or 0)
+    report.requeued += len(requeued)
+    report.abandoned += len(abandoned)
 
 
-async def dispatch_run(session: AsyncSession, run: ForecastRun) -> None:
-    if not settings.distributed:
-        task = asyncio.create_task(execute_run(run.id))
-        _background_tasks[run.id] = task
+async def _redeliver(report: Reconciled) -> None:
+    now = utcnow()
+    due = (
+        select(ForecastRun.id, ForecastRun.updated_at, ForecastRun.dispatched_at)
+        .where(
+            ForecastRun.status == RunStatus.PENDING,
+            or_(
+                and_(
+                    ForecastRun.dispatched_at.is_(None),
+                    ForecastRun.updated_at < now - timedelta(seconds=UNDELIVERED_GRACE_SECONDS),
+                ),
+                ForecastRun.dispatched_at < _stale_before(now),
+            ),
+        )
+        .order_by(ForecastRun.created_at)
+        .limit(RECONCILE_BATCH)
+    )
+    async with session_scope() as session:
+        rows = (await session.execute(due)).all()
 
-        def discard(done: asyncio.Task[RunStatus], run_id: uuid.UUID = run.id) -> None:
-            if _background_tasks.get(run_id) is done:
-                _background_tasks.pop(run_id, None)
+    for run_id, waiting_since, dispatched_at in rows:
+        await _deliver(
+            run_id, waiting_since=waiting_since, dispatched_at=dispatched_at, report=report
+        )
 
-        task.add_done_callback(discard)
+
+async def _deliver(
+    run_id: uuid.UUID,
+    *,
+    waiting_since: datetime,
+    dispatched_at: datetime | None,
+    report: Reconciled,
+) -> None:
+    try:
+        task_id = await _hand_over(run_id)
+    except Exception:
+        deadline = utcnow() - timedelta(seconds=settings.forecast_dispatch_deadline_seconds)
+        if dispatched_at is None and as_utc(waiting_since) < deadline:
+            minutes = settings.forecast_dispatch_deadline_seconds // 60
+            await mark_failed(
+                run_id,
+                ForecastError(
+                    f"The forecast could not be handed to a worker: the job broker was "
+                    f"unreachable for {minutes} minutes."
+                ),
+            )
+            report.undeliverable += 1
+        else:
+            logger.warning("Could not hand forecast run %s to a worker yet", run_id, exc_info=True)
         return
+
+    async with session_scope() as session:
+        values: dict[str, Any] = {"dispatched_at": utcnow()}
+        if task_id is not None:
+            values["task_id"] = task_id
+        await session.execute(update(ForecastRun).where(ForecastRun.id == run_id).values(**values))
+    logger.info("Forecast run %s handed to a worker by the reconciler", run_id)
+    report.delivered += 1
+
+
+async def reconcile_runs() -> Reconciled:
+    report = Reconciled()
+    await _recover_stale(report)
+    await _redeliver(report)
+    return report
+
+
+def _start_locally(run_id: uuid.UUID) -> None:
+    current = _background_tasks.get(run_id)
+    if current is not None and not current.done():
+        return
+
+    task = asyncio.create_task(execute_run(run_id))
+    _background_tasks[run_id] = task
+
+    def discard(done: asyncio.Task[RunStatus]) -> None:
+        if _background_tasks.get(run_id) is done:
+            _background_tasks.pop(run_id, None)
+
+    task.add_done_callback(discard)
+
+
+async def _hand_over(run_id: uuid.UUID) -> str | None:
+    if not settings.distributed:
+        _start_locally(run_id)
+        return None
 
     from app.workers.tasks import run_forecast_task
 
-    try:
-        queued = await asyncio.to_thread(
-            run_forecast_task.apply_async,
-            args=[str(run.id), request_id.get()],
-            task_id=str(run.id),
-        )
-    except Exception as exc:
-        logger.exception("Could not queue forecast run %s", run.id)
-        await mark_failed(run.id, exc)
-        raise ForecastError(
-            "The forecast could not be queued. The job broker is unreachable."
-        ) from exc
+    queued = await asyncio.to_thread(
+        run_forecast_task.apply_async,
+        args=[str(run_id), request_id.get()],
+        task_id=str(run_id),
+    )
+    return str(queued.id)
 
-    run.task_id = queued.id
-    await session.flush()
+
+async def dispatch_run(session: AsyncSession, run: ForecastRun) -> None:
+    try:
+        task_id = await _hand_over(run.id)
+    except Exception:
+        logger.warning(
+            "Could not hand forecast run %s to a worker; it stays queued and delivery is retried.",
+            run.id,
+            exc_info=True,
+        )
+        return
+
+    run.dispatched_at = utcnow()
+    if task_id is not None:
+        run.task_id = task_id
+        logger.info("Forecast run %s queued as task %s", run.id, task_id)
     await session.commit()
-    logger.info("Forecast run %s queued as task %s", run.id, queued.id)
 
 
 async def cancel_run(session: AsyncSession, run_id: uuid.UUID) -> ForecastRun:
@@ -858,12 +1170,15 @@ async def _remove_export_file(path: Path) -> None:
 
 
 async def execute_run(run_id: uuid.UUID) -> RunStatus:
-    try:
-        return await _execute(run_id)
-    except Exception as exc:
-        logger.exception("Forecast run %s failed", run_id)
-        await mark_failed(run_id, exc)
-        return RunStatus.FAILED
+    attempt = await claim_attempt(run_id)
+    if attempt is None:
+        async with session_scope() as session:
+            status = await session.scalar(
+                select(ForecastRun.status).where(ForecastRun.id == run_id)
+            )
+        logger.info("Forecast run %s is already %s; dropped this delivery.", run_id, status)
+        return status or RunStatus.FAILED
+    return await run_attempt(attempt, _execute(run_id))
 
 
 async def _execute(run_id: uuid.UUID) -> RunStatus:
@@ -872,7 +1187,7 @@ async def _execute(run_id: uuid.UUID) -> RunStatus:
 
     async with session_scope() as session:
         run = await get_run_state(session, run_id)
-        if run.status is not RunStatus.RUNNING:
+        if not still_ours(run):
             return RunStatus.FAILED
         dataset = await dataset_service.get_dataset(session, run.dataset_id)
         grouped = bool(run.group_by)
@@ -905,7 +1220,7 @@ async def _execute(run_id: uuid.UUID) -> RunStatus:
 
     async with session_scope() as session:
         run = await get_run_state(session, run_id)
-        if run.status is not RunStatus.RUNNING:
+        if not still_ours(run):
             return RunStatus.FAILED
         await _persist_output(session, run, output)
         overrides = RunOverrides.from_stored(run.options)
@@ -920,7 +1235,7 @@ async def _execute(run_id: uuid.UUID) -> RunStatus:
 
     async with session_scope() as session:
         run = await get_run_state(session, run_id)
-        if run.status is not RunStatus.RUNNING:
+        if not still_ours(run):
             return RunStatus.FAILED
         await _persist_insights(
             session,
@@ -987,6 +1302,7 @@ async def checkpoint_progress(
         "progress": progress,
         "stage": stage,
         "updated_at": now,
+        "heartbeat_at": now,
     }
     if stage == "aggregating":
         values["started_at"] = now
@@ -997,6 +1313,7 @@ async def checkpoint_progress(
             .where(
                 ForecastRun.id == run_id,
                 ForecastRun.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                *_fence(run_id),
             )
             .values(**values)
             .returning(ForecastRun.id)
@@ -1034,6 +1351,7 @@ async def complete_run(run_id: uuid.UUID) -> bool:
             .where(
                 ForecastRun.id == run_id,
                 ForecastRun.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                *_fence(run_id),
             )
             .values(
                 status=RunStatus.COMPLETED,
@@ -1472,6 +1790,7 @@ async def mark_failed(run_id: uuid.UUID, exc: Exception) -> None:
                 .where(
                     ForecastRun.id == run_id,
                     ForecastRun.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                    *_fence(run_id),
                 )
                 .values(
                     status=RunStatus.FAILED,

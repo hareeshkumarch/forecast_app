@@ -190,7 +190,7 @@ def test_a_chunk_survives_the_trip_a_broker_would_put_it_through() -> None:
         forecast_periods=[date(2024, 1, 1), date(2024, 2, 1), date(2024, 3, 1)],
     )
 
-    job = json.loads(json.dumps(series_service._chunk_job(uuid.uuid4(), plan, leaves)))
+    job = json.loads(json.dumps(series_service._chunk_job(uuid.uuid4(), plan, leaves, None)))
     returned = json.loads(json.dumps(series_service.run_chunk_job(job)))
 
     fits = [LeafFit.from_dict(row) for row in returned]

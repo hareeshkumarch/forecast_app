@@ -31,11 +31,12 @@ from app.core.middleware import (
 from app.database.session import active_target, engine
 from app.insights.llm import llm_enabled
 from app.schemas.common import ErrorResponse
-from app.services.forecast_service import recover_interrupted_runs
+from app.services.forecast_service import release_held_attempts
 from app.services.job_runner import executors
 from app.services.mail_sender import sender as mail_sender
 from app.services.progress_relay import relay
 from app.services.retention_service import sweeper as retention_sweeper
+from app.services.run_reconciler import reconciler as run_reconciler
 
 logger = get_logger(__name__)
 
@@ -51,12 +52,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     broadcast.relay.start()
     retention_sweeper.start()
     mail_sender.start()
-    interrupted = await recover_interrupted_runs()
-    if interrupted:
-        logger.warning(
-            "Marked %d forecast run(s) interrupted by the previous process as retryable failures.",
-            interrupted,
-        )
+    run_reconciler.start()
     logger.info(
         "%s ready — storing to %s (%s), forecasts run %s.",
         settings.app_name,
@@ -110,12 +106,16 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
     lifecycle.begin_shutdown()
+    await run_reconciler.stop()
     stranded = await executors.drain(settings.shutdown_drain_seconds)
     if stranded:
+        released = await release_held_attempts()
         logger.warning(
-            "%d forecast run(s) were still going after %.0fs and will be marked retryable.",
+            "%d forecast run(s) were still going after %.0fs; %d were handed back to the queue "
+            "for the next process to resume.",
             stranded,
             settings.shutdown_drain_seconds,
+            released,
         )
 
     await relay.stop()

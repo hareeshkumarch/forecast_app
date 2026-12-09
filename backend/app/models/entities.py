@@ -263,6 +263,10 @@ class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     options: Mapped[dict] = mapped_column(JSONType, default=dict)
     task_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempt: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    claim_token: Mapped[str | None] = mapped_column(String(36))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     retry_of_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("forecast_runs.id", ondelete="SET NULL")

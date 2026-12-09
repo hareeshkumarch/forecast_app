@@ -73,7 +73,12 @@ def fit_series_task(
 
     token = request_id.set(correlation_id or self.request.id or "-")
     try:
-        return series_service.run_chunk_job(job)
+        if not _run(series_service.report_chunk_alive(job)):
+            logger.info("Skipped a series chunk for run %s: its attempt is over", job.get("run_id"))
+            return []
+        fits = series_service.run_chunk_job(job)
+        _run(series_service.report_chunk_alive(job))
+        return fits
     except SoftTimeLimitExceeded:
         logger.error("A series chunk for run %s exceeded its time limit", job.get("run_id"))
         return series_service.blocked_chunk(job, "Fitting this series ran out of time.")
@@ -90,21 +95,25 @@ def finalise_series_task(
     chunks: list[list[dict[str, Any]]],
     run_id: str,
     correlation_id: str | None = None,
+    attempt: str | None = None,
 ) -> dict[str, Any]:
     from app.forecasting.engine import LeafFit
+    from app.models.enums import RunStatus
     from app.services import forecast_service, series_service
 
     token = request_id.set(correlation_id or self.request.id or "-")
     identifier = uuid.UUID(run_id)
+    series = sum(len(chunk) for chunk in chunks)
 
-    try:
+    async def collect() -> RunStatus:
         fits = [LeafFit.from_dict(row) for chunk in chunks for row in chunk]
         logger.info("Run %s collecting %d fitted series", identifier, len(fits))
-        status = _run(series_service.finalise(identifier, fits))
-        return {"run_id": run_id, "status": status.value, "series": len(fits)}
-    except Exception as exc:
-        logger.exception("Could not finalise grouped run %s", identifier)
-        _run(forecast_service.mark_failed(identifier, exc))
-        return {"run_id": run_id, "status": "failed"}
+        return await series_service.finalise(identifier, fits)
+
+    try:
+        status = _run(
+            forecast_service.run_attempt(forecast_service.Attempt(identifier, attempt), collect())
+        )
+        return {"run_id": run_id, "status": status.value, "series": series}
     finally:
         request_id.reset(token)

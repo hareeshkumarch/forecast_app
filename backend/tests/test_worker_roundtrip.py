@@ -96,7 +96,7 @@ async def _seed_dataset() -> uuid.UUID:
 
 
 async def _dispatch_and_follow(
-    dataset_id: uuid.UUID, **options: object
+    dataset_id: uuid.UUID, *, deliveries: int = 1, **options: object
 ) -> tuple[object, list[dict]]:
     import redis.asyncio as aioredis
 
@@ -120,7 +120,8 @@ async def _dispatch_and_follow(
         )
         run_id = run.id
         await session.commit()
-        await forecast_service.dispatch_run(session, run)
+        for _ in range(deliveries):
+            await forecast_service.dispatch_run(session, run)
 
     frames: list[dict] = []
 
@@ -250,5 +251,45 @@ def test_a_grouped_run_fans_out_and_a_chord_closes_it(worker: subprocess.Popen[b
         assert all(row.blocked_reason is None for row in rows), [
             (row.label, row.blocked_reason) for row in rows if row.blocked_reason
         ]
+
+    asyncio.run(main())
+
+
+async def _until_the_queue_is_drained() -> None:
+    import redis
+
+    from app.core.config import settings
+    from app.workers.celery_app import FORECAST_QUEUE, celery_app
+
+    def idle() -> bool:
+        queued = redis.Redis.from_url(settings.broker_url).llen(FORECAST_QUEUE)
+        active = celery_app.control.inspect(timeout=1.0).active() or {}
+        return queued == 0 and not any(active.values())
+
+    deadline = time.monotonic() + RUN_TIMEOUT
+    while time.monotonic() < deadline:
+        if await asyncio.to_thread(idle):
+            return
+        await asyncio.sleep(1.0)
+    raise TimeoutError("The worker never worked through its queue.")
+
+
+def test_a_duplicate_delivery_is_dropped_by_the_worker(worker: subprocess.Popen[bytes]) -> None:
+    from app.database.session import session_scope
+    from app.models.enums import RunStatus
+    from app.services import forecast_service
+
+    async def main() -> None:
+        dataset_id = await _seed_dataset()
+        run, _frames = await _dispatch_and_follow(dataset_id, deliveries=2)
+        assert run.status is RunStatus.COMPLETED, run.error_message
+
+        await _until_the_queue_is_drained()
+
+        async with session_scope() as session:
+            settled = await forecast_service.get_run(session, run.id)
+        assert settled.status is RunStatus.COMPLETED
+        assert settled.attempt == 1, "the second delivery must not start the run again"
+        assert settled.completed_at == run.completed_at
 
     asyncio.run(main())

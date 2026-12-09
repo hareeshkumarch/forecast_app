@@ -144,6 +144,10 @@ class Settings(BaseSettings):
     forecast_task_soft_time_limit: int = 1_500
     forecast_task_time_limit: int = 1_800
     forecast_task_max_retries: int = 2
+    forecast_heartbeat_seconds: float = Field(default=15.0, gt=0.0)
+    forecast_stale_after_seconds: int = Field(default=0, ge=0)
+    forecast_reconcile_seconds: float = Field(default=30.0, gt=0.0)
+    forecast_dispatch_deadline_seconds: int = Field(default=900, ge=60)
 
     forecast_max_folds: int = Field(default=5, ge=1, le=20)
     metric_weight_wmape: float = Field(default=0.50, ge=0.0, le=1.0)
@@ -203,6 +207,24 @@ class Settings(BaseSettings):
             raise ValueError(
                 "METRIC_WEIGHT_WMAPE, METRIC_WEIGHT_MASE and METRIC_WEIGHT_RMSE cannot all be "
                 "zero: model selection would have nothing left to rank candidates on."
+            )
+        if self.forecast_stale_after_seconds and (
+            self.forecast_stale_after_seconds < 4 * self.forecast_heartbeat_seconds
+        ):
+            raise ValueError(
+                "FORECAST_STALE_AFTER_SECONDS must be at least four heartbeats "
+                "(FORECAST_HEARTBEAT_SECONDS) long, or a run that is still working looks abandoned "
+                "and is started a second time."
+            )
+        if (
+            self.distributed
+            and self.forecast_stale_after_seconds
+            and self.forecast_stale_after_seconds <= self.forecast_task_time_limit
+        ):
+            raise ValueError(
+                "FORECAST_STALE_AFTER_SECONDS must exceed FORECAST_TASK_TIME_LIMIT when forecasts "
+                "run on Celery workers: a worker cannot report in while it fits, so a shorter "
+                "window hands a live run to a second worker."
             )
         if self.environment == "production":
             if self.database_fallback_enabled:
@@ -346,6 +368,18 @@ class Settings(BaseSettings):
     @property
     def distributed(self) -> bool:
         return bool(self.broker_url)
+
+    @property
+    def forecast_max_attempts(self) -> int:
+        return self.forecast_task_max_retries + 1
+
+    @property
+    def run_stale_after_seconds(self) -> int:
+        if self.forecast_stale_after_seconds:
+            return self.forecast_stale_after_seconds
+        if self.distributed:
+            return self.forecast_task_time_limit + 300
+        return 120
 
     @property
     def progress_channel_url(self) -> str:
