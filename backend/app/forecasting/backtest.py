@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from statistics import NormalDist
 
@@ -91,6 +91,17 @@ class BacktestPlan:
     @property
     def n_folds(self) -> int:
         return len(self.cut_points)
+
+
+def training_start(plan: BacktestPlan, cut: int) -> int:
+    if plan.scheme == "expanding":
+        return 0
+    return max(0, cut - (plan.window or cut))
+
+
+def with_scheme(plan: BacktestPlan, scheme: str) -> BacktestPlan:
+    window = (plan.window or plan.initial_train) if scheme == "rolling" else None
+    return replace(plan, scheme=scheme, window=window)
 
 
 def mase_baseline(
@@ -234,7 +245,7 @@ def run_backtest(
     last_params: dict[str, object] = {}
 
     for fold_index, cut in enumerate(plan.cut_points):
-        train_start = 0 if plan.scheme == "expanding" else max(0, cut - (plan.window or cut))
+        train_start = training_start(plan, cut)
         y_train = preparation.apply(y[train_start:cut])
         periods_train = periods[train_start:cut]
 

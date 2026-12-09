@@ -4,7 +4,7 @@ import multiprocessing
 import time
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from threading import Lock
 from typing import Any, TypedDict
@@ -24,6 +24,8 @@ from app.forecasting.backtest import (
     mase_baseline,
     plan_backtest,
     run_backtest,
+    training_start,
+    with_scheme,
 )
 from app.forecasting.calibration import (
     HeldOutPoint,
@@ -549,12 +551,47 @@ def run_forecast(
         )
 
     winner_kind = selection.winner.result.model
+    training = plan
+    policies = [plan.scheme]
+    if winner_kind is not ModelKind.ENSEMBLE and not used_fallback:
+        if progress_callback is not None:
+            progress_callback(
+                "fitting",
+                0,
+                1,
+                f"Checking whether {winner_kind.value.replace('_', ' ')} forecasts better "
+                "from recent history or from all of it...",
+            )
+        challenger_plan = with_scheme(plan, "expanding" if plan.scheme == "rolling" else "rolling")
+        challenger = run_backtest(
+            _make_factory(winner_kind, frequency, model_options, source, feature_cache),
+            winner_kind,
+            observed,
+            periods,
+            challenger_plan,
+            frequency,
+            weights,
+            payload.confidence_level,
+            prepare=payload.preparation,
+        )
+        if not challenger.failed:
+            policies.append(challenger_plan.scheme)
+            preferred = _preferred_policy(selection.winner.result, challenger, scoring_weights)
+            if preferred is not None:
+                selection.winner.result = preferred
+                training = challenger_plan
+
+    start = training_start(training, values.size)
+    train_values = payload.preparation.apply(observed[start:]) if start else values
+    train_periods = periods[start:]
+
     if progress_callback is not None:
         progress_callback(
             "fitting",
             0,
             1,
-            f"Fitting {winner_kind.value.replace('_', ' ')} on the full history...",
+            f"Fitting {winner_kind.value.replace('_', ' ')} on "
+            + (f"the latest {train_values.size} periods..." if start else "the full history..."),
         )
     final_model: Forecaster
     if winner_kind is ModelKind.ENSEMBLE and combined is not None:
@@ -580,20 +617,20 @@ def run_forecast(
             model_options,
             source,
             feature_cache,
-        )(values, periods)
+        )(train_values, train_periods)
 
     try:
-        final_model.fit(values, periods)
+        final_model.fit(train_values, train_periods)
     except Exception as exc:
         logger.warning("Winner %s failed final refit (%s); using naive.", winner_kind, exc)
         used_fallback = True
         fallback_reason = (
-            f"{winner_kind.value} won the backtest but failed to fit the full history "
+            f"{winner_kind.value} won the backtest but failed to fit its training window "
             f"({type(exc).__name__}: {exc}). Fell back to a naive baseline."
         )
         winner_kind = ModelKind.NAIVE
         final_model = build_candidate(winner_kind, frequency, model_options, profile)
-        final_model.fit(values, periods)
+        final_model.fit(train_values, train_periods)
 
     winner_params = dict(final_model.params)
     if winner_params:
@@ -611,7 +648,7 @@ def run_forecast(
             final_model.predict(horizon, forecast_index), dtype=float
         ).ravel()[:horizon]
 
-    divergence = _diverged(point_forecast, values)
+    divergence = _diverged(point_forecast, train_values)
     if divergence is not None and winner_kind is not ModelKind.NAIVE:
         logger.warning(
             "Winner %s diverged on the full history (%s); using naive.", winner_kind, divergence
@@ -623,7 +660,7 @@ def run_forecast(
         )
         winner_kind = ModelKind.NAIVE
         final_model = build_candidate(winner_kind, frequency, model_options, profile)
-        final_model.fit(values, periods)
+        final_model.fit(train_values, train_periods)
         naive_params = dict(final_model.params)
         if naive_params:
             selection.winner.result.params = naive_params
@@ -671,7 +708,7 @@ def run_forecast(
         "forecast_value_add": _value_add(results, winner_result),
     }
 
-    fitted = _in_sample_fit(values, final_model, winner_kind, profile)
+    fitted = _in_sample_fit(values, final_model, winner_kind, profile, start)
 
     changepoints = detect_changepoints(values)
     changepoint_note = _changepoint_note(changepoints, periods, len(values)) if changepoints else ""
@@ -718,6 +755,7 @@ def run_forecast(
         rationale = f"{rationale} {lead_sentence}"
     if changepoint_note:
         rationale = f"{rationale} {changepoint_note}"
+    rationale = f"{rationale} {_training_note(training, policies, train_values.size, start)}"
 
     return ForecastOutput(
         leading_columns=leading,
@@ -741,7 +779,18 @@ def run_forecast(
         interval_method=bands.method,
         diagnostics={
             **profile.as_dict(),
-            "backtest_scheme": plan.scheme,
+            "backtest_scheme": training.scheme,
+            "training_window": {
+                "scheme": training.scheme,
+                "observations": int(train_values.size),
+                "start": train_periods[0].isoformat(),
+                "cutoff": train_periods[-1].isoformat(),
+                "policies_compared": policies,
+            },
+            "final_configuration": {
+                "model": winner_kind.value,
+                "params": dict(final_model.params),
+            },
             "folds": plan.n_folds,
             "compared_windows": selection.windows.compared,
             "requested_horizon": horizon,
@@ -757,6 +806,29 @@ def run_forecast(
         drivers=drivers,
         timings=timings,
     )
+
+
+def _preferred_policy(
+    validated: BacktestResult, challenger: BacktestResult, weights: dict[str, float]
+) -> BacktestResult | None:
+    ours = replace(validated, folds=list(validated.folds))
+    theirs = replace(challenger, folds=list(challenger.folds))
+    contest = select_model([ours, theirs], metric_weights=weights)
+    if contest.winner is None or contest.winner.result is not theirs:
+        return None
+    return theirs
+
+
+def _training_note(training: BacktestPlan, policies: list[str], size: int, start: int) -> str:
+    learned = (
+        f"It learns from the latest {size} periods, the same trailing window it was tested on"
+        if start
+        else "It learns from the full history, as it did when it was tested"
+    )
+    if len(policies) < 2:
+        return f"{learned}."
+    other = "all of the history" if training.scheme == "rolling" else "a trailing window"
+    return f"{learned}; that tested at least as well as learning from {other}."
 
 
 def _held_out(winner: BacktestResult) -> list[HeldOutPoint]:
@@ -926,6 +998,7 @@ def _in_sample_fit(
     model: Forecaster,
     kind: ModelKind,
     profile: SeriesProfile,
+    start: int,
 ) -> list[float | None]:
     n = values.size
     fitted: list[float | None] = [None] * n
@@ -948,9 +1021,9 @@ def _in_sample_fit(
             return fitted
 
         array = np.asarray(raw, dtype=float).ravel()
-        for index in range(min(n, array.size)):
+        for index in range(min(n - start, array.size)):
             if np.isfinite(array[index]):
-                fitted[index] = float(array[index])
+                fitted[start + index] = float(array[index])
     except Exception:
         logger.debug("In-sample fit unavailable for %s", kind)
 
@@ -1110,9 +1183,11 @@ def _fit_leaf(
         return LeafFit(label=label, blocked_reason=NO_CANDIDATE_HELD_UP)
 
     kind = selection.winner.result.model
+    start = training_start(plan, history.size)
+    window = prepare.apply(observed[start:]) if start else history
     try:
-        model = _make_factory(kind, frequency, None)(history, calendar)
-        model.fit(history, calendar)
+        model = _make_factory(kind, frequency, None)(window, calendar[start:])
+        model.fit(window, calendar[start:])
         forecast = np.asarray(
             model.predict(horizon, future_periods(calendar[-1], horizon, frequency)),
             dtype=float,
