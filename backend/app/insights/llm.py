@@ -4,11 +4,13 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from time import perf_counter
+from urllib.parse import urlsplit
 
 import httpx
 
 from app.core.breaker import CircuitBreaker, breaker, is_transport_failure
 from app.core.config import settings
+from app.core.errors import ValidationError
 from app.core.logging import get_logger
 from app.insights.generators import GeneratedInsight
 
@@ -93,8 +95,120 @@ def _numbers_preserved(original: str, rewritten: str) -> bool:
     return _extract_numbers(rewritten) == _extract_numbers(original)
 
 
-def _resolve_api_key() -> str | None:
-    return settings.llm_api_key or settings.anthropic_api_key
+ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
+
+
+class LlmDestinationDenied(Exception):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class LlmDestination:
+    provider: str
+    url: str
+    api_key: str
+    managed: bool
+
+
+def _deployment_provider() -> str:
+    return (settings.llm_provider or "openai").lower().strip()
+
+
+def _deployment_key() -> str | None:
+    if settings.llm_api_key:
+        return settings.llm_api_key
+    if _deployment_provider() == "anthropic":
+        return settings.anthropic_api_key
+    return None
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url.strip())
+    if parts.username is not None or parts.password is not None:
+        raise LlmDestinationDenied("Provider addresses cannot carry credentials in the URL.")
+    host = (parts.hostname or "").lower()
+    if parts.scheme.lower() not in ("http", "https") or not host:
+        raise LlmDestinationDenied(f"{url!r} is not an http(s) address.")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise LlmDestinationDenied(f"{url!r} has an invalid port.") from exc
+    return f"{parts.scheme.lower()}://{host}" + (f":{port}" if port else "")
+
+
+def _configured_origins() -> set[str]:
+    entries = [settings.llm_base_url or "", *settings.llm_allowed_origins_raw.split(",")]
+    return {_origin(entry) for entry in entries if entry.strip()}
+
+
+def approved_origins() -> frozenset[str]:
+    built_in = {_origin(url) for url in (*PROVIDER_BASE_URLS.values(), ANTHROPIC_BASE_URL)}
+    return frozenset(built_in | _configured_origins())
+
+
+def _base_url_for(provider: str, requested: str | None) -> str:
+    if provider == "anthropic":
+        return ANTHROPIC_BASE_URL
+    if requested:
+        return requested
+    if provider == _deployment_provider() and settings.llm_base_url:
+        return settings.llm_base_url
+    default = PROVIDER_BASE_URLS.get(provider)
+    if default is None:
+        raise LlmDestinationDenied(
+            f"The {provider!r} provider has no default address; name an approved base URL."
+        )
+    return default
+
+
+def _approve(base_url: str) -> None:
+    origin = _origin(base_url)
+    if origin not in approved_origins():
+        raise LlmDestinationDenied(
+            f"{origin} is not an approved LLM destination. An administrator can add it to "
+            "LLM_ALLOWED_ORIGINS."
+        )
+    if origin.startswith("http://") and settings.environment == "production":
+        raise LlmDestinationDenied(f"{origin} is not HTTPS; production only calls HTTPS providers.")
+
+
+def resolve_destination(config: dict[str, object] | None = None) -> LlmDestination | None:
+    cfg = config or {}
+    own_key = str(cfg.get("llm_api_key") or "").strip()
+    provider = resolve_provider(cfg)
+    requested = str(cfg.get("llm_base_url") or "").strip() or None
+
+    if own_key:
+        base_url = _base_url_for(provider, requested)
+        api_key = own_key
+    else:
+        managed_key = _deployment_key()
+        if not managed_key:
+            return None
+        base_url = _base_url_for(_deployment_provider(), None)
+        if provider != _deployment_provider() or (
+            requested and requested.rstrip("/") != base_url.rstrip("/")
+        ):
+            raise LlmDestinationDenied(
+                "This deployment's LLM key is only sent to the provider and address it was "
+                "configured for. Supply your own key to use another one."
+            )
+        api_key = managed_key
+
+    _approve(base_url)
+    url = (
+        f"{ANTHROPIC_BASE_URL}/messages"
+        if provider == "anthropic"
+        else f"{base_url.rstrip('/')}/chat/completions"
+    )
+    return LlmDestination(provider=provider, url=url, api_key=api_key, managed=not own_key)
+
+
+def require_approved_destination(config: dict[str, object] | None) -> None:
+    try:
+        resolve_destination(config)
+    except LlmDestinationDenied as exc:
+        raise ValidationError(str(exc), detail={"field": "llm_base_url"}) from exc
 
 
 DEFAULT_MODELS = {"anthropic": "claude-opus-5"}
@@ -211,20 +325,34 @@ def _usage_record(
 
 def _call_llm_api(source: str, config: dict[str, object] | None = None) -> LlmCallResult | None:
     cfg = config or {}
-    api_key = str(cfg.get("llm_api_key") or "") if cfg.get("llm_api_key") else _resolve_api_key()
-    if not api_key:
-        return None
-
     provider = resolve_provider(cfg)
     model = resolve_model(cfg)
-    override_url = str(cfg.get("llm_base_url")) if cfg.get("llm_base_url") else None
-    started = perf_counter()
-
     guard = provider_breaker(provider)
 
     try:
+        destination = resolve_destination(cfg)
+    except LlmDestinationDenied as exc:
+        logger.warning("Refused to call LLM provider %s: %s", provider, exc)
+        guard.release_trial()
+        return LlmCallResult(
+            text=None,
+            usage=LlmUsageRecord(
+                provider=provider,
+                model=model,
+                status="rejected",
+                latency_ms=0.0,
+                error_code="destination_denied",
+            ),
+        )
+    if destination is None:
+        return None
+
+    api_key = destination.api_key
+    url = destination.url
+    started = perf_counter()
+
+    try:
         if provider == "anthropic":
-            url = "https://api.anthropic.com/v1/messages"
             headers = {
                 "x-api-key": api_key,
                 "anthropic-version": "2023-06-01",
@@ -236,7 +364,9 @@ def _call_llm_api(source: str, config: dict[str, object] | None = None) -> LlmCa
                 "system": SYSTEM_PROMPT,
                 "messages": [{"role": "user", "content": source}],
             }
-            with httpx.Client(timeout=settings.llm_timeout_seconds) as client:
+            with httpx.Client(
+                timeout=settings.llm_timeout_seconds, follow_redirects=False
+            ) as client:
                 res = client.post(url, headers=headers, json=body)
                 res.raise_for_status()
                 data = res.json()
@@ -256,12 +386,6 @@ def _call_llm_api(source: str, config: dict[str, object] | None = None) -> LlmCa
                     ),
                 )
 
-        base_url = (
-            override_url
-            or settings.llm_base_url
-            or PROVIDER_BASE_URLS.get(provider, "https://api.openai.com/v1")
-        ).rstrip("/")
-        url = f"{base_url}/chat/completions"
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -280,7 +404,7 @@ def _call_llm_api(source: str, config: dict[str, object] | None = None) -> LlmCa
                 {"role": "user", "content": source},
             ],
         }
-        with httpx.Client(timeout=settings.llm_timeout_seconds) as client:
+        with httpx.Client(timeout=settings.llm_timeout_seconds, follow_redirects=False) as client:
             res = client.post(url, headers=headers, json=body)
             res.raise_for_status()
             data = res.json()
@@ -411,7 +535,7 @@ def rewrite_insights(
 def llm_enabled(llm_config: dict[str, object] | None = None) -> bool:
     if llm_config and llm_config.get("llm_api_key"):
         return True
-    return bool(_resolve_api_key())
+    return bool(_deployment_key())
 
 
 @dataclass(slots=True)
@@ -431,6 +555,7 @@ PROBE_MESSAGES = {
     "403": "The key is valid but not allowed to use this model.",
     "404": "The provider does not recognise that model name.",
     "429": "The provider is rate-limiting this key right now.",
+    "destination_denied": "That provider address is not approved on this deployment.",
 }
 
 

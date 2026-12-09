@@ -38,7 +38,12 @@ from app.forecasting.engine import (
 )
 from app.forecasting.preparation import Preparation
 from app.insights.engine import build_context, generate_insights
-from app.insights.llm import LlmUsageRecord, llm_enabled, rewrite_insights
+from app.insights.llm import (
+    LlmUsageRecord,
+    llm_enabled,
+    require_approved_destination,
+    rewrite_insights,
+)
 from app.models.entities import (
     CategoryForecast,
     Dataset,
@@ -391,6 +396,28 @@ async def create_run(
     if not decision.accepted:
         raise ValidationError(decision.message, detail=decision.as_dict())
 
+    overrides = RunOverrides(
+        max_folds=max_folds,
+        max_series=max_series,
+        metric_weights=metric_weights,
+        sarimax_order=sarimax_order,
+        gbm_max_depth=gbm_max_depth,
+        gbm_learning_rate=gbm_learning_rate,
+        candidate_models=candidate_models,
+        prophet_changepoint_prior_scale=prophet_changepoint_prior_scale,
+        prophet_interval_width=prophet_interval_width,
+        outlier_mad_threshold=outlier_mad_threshold,
+        complexity_penalty_scale=complexity_penalty_scale,
+        driver_columns=driver_columns,
+        llm_provider=llm_provider,
+        llm_api_key=llm_api_key,
+        llm_model=llm_model,
+        llm_base_url=llm_base_url,
+        llm_input_cost_per_million=llm_input_cost_per_million,
+        llm_output_cost_per_million=llm_output_cost_per_million,
+    )
+    require_approved_destination(overrides.llm_config())
+
     run = ForecastRun(
         dataset_id=dataset.id,
         created_by_user_id=created_by_user_id,
@@ -416,26 +443,6 @@ async def create_run(
     session.add(run)
     await session.flush()
 
-    overrides = RunOverrides(
-        max_folds=max_folds,
-        max_series=max_series,
-        metric_weights=metric_weights,
-        sarimax_order=sarimax_order,
-        gbm_max_depth=gbm_max_depth,
-        gbm_learning_rate=gbm_learning_rate,
-        candidate_models=candidate_models,
-        prophet_changepoint_prior_scale=prophet_changepoint_prior_scale,
-        prophet_interval_width=prophet_interval_width,
-        outlier_mad_threshold=outlier_mad_threshold,
-        complexity_penalty_scale=complexity_penalty_scale,
-        driver_columns=driver_columns,
-        llm_provider=llm_provider,
-        llm_api_key=llm_api_key,
-        llm_model=llm_model,
-        llm_base_url=llm_base_url,
-        llm_input_cost_per_million=llm_input_cost_per_million,
-        llm_output_cost_per_million=llm_output_cost_per_million,
-    )
     run.options = {**overrides.to_stored(), "admission": decision.as_dict()}
     await session.flush()
 

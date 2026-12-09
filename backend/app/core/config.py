@@ -173,6 +173,7 @@ class Settings(BaseSettings):
     llm_api_key: str | None = Field(default=None, alias="LLM_API_KEY")
     llm_model: str = Field(default="gpt-4o-mini", alias="LLM_MODEL")
     llm_base_url: str | None = Field(default=None, alias="LLM_BASE_URL")
+    llm_allowed_origins_raw: str = Field(default="", alias="LLM_ALLOWED_ORIGINS")
     llm_max_tokens: int = Field(default=400, ge=1, le=8192)
     llm_timeout_seconds: float = Field(default=10.0, gt=0.0)
     llm_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
@@ -225,6 +226,16 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "AUTH_REQUIRE_APPROVAL must be true in production so a new sign-in waits "
                     "for an administrator before it can read or change anything."
+                )
+            insecure_llm = [
+                entry.strip()
+                for entry in [self.llm_base_url or "", *self.llm_allowed_origins_raw.split(",")]
+                if entry.strip() and urlparse(entry.strip()).scheme.lower() != "https"
+            ]
+            if insecure_llm:
+                raise ValueError(
+                    "LLM_BASE_URL and LLM_ALLOWED_ORIGINS must be HTTPS in production: "
+                    f"{', '.join(insecure_llm)}."
                 )
             if not (self.supabase_jwks_url or self.supabase_jwt_secret):
                 raise ValueError(

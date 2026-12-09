@@ -19,6 +19,7 @@ from app.core.httpcache import (
     shape_token,
     version_token,
 )
+from app.insights.llm import require_approved_destination
 from app.models.entities import ForecastRun
 from app.schemas.dashboard import (
     BreakdownResponse,
@@ -214,6 +215,7 @@ async def rewrite_insights(
         raise NotFoundError("There is no completed forecast to write insights for yet.")
 
     config = payload.model_dump(exclude={"run_id"})
+    require_approved_destination(config)
     outcome = await insight_service.rewrite(session, run.id, config)
     forget_run(run.id)
     stored = await dashboard_service.insights(session, _query_for(run.id))
