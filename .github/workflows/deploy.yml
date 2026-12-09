@@ -9,6 +9,10 @@ name: Deploy
 # instance fetches — two merges a minute apart would otherwise deploy the
 # second commit twice and never report on the first.
 #
+# scripts/deploy_gate.py decides what may ship: CI for a push to main in this
+# repository (never a pull request or a fork), or a manual run from main that
+# names a commit already in main's history with passing CI on it.
+#
 # The frontend is not here: Vercel deploys it from its own git integration.
 
 on:
@@ -31,6 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: read
   id-token: write
 
@@ -39,33 +44,23 @@ jobs:
     name: Should we deploy
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # A manual run uses the workflow file of the branch it was started from, so
+    # a run from anywhere but main stops here, before any of that branch runs.
+    if: github.event_name == 'workflow_run' || github.ref == 'refs/heads/main'
     outputs:
       ready: ${{ steps.decide.outputs.ready }}
       ref: ${{ steps.decide.outputs.ref }}
     steps:
-      - name: Decide
-        id: decide
+      - name: Is auto-deploy configured
+        id: configured
         env:
           # Secrets cannot be read in a job-level `if`, so the check happens
           # here and the deploy job gates on the answer.
           ROLE: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           INSTANCE: ${{ secrets.EC2_INSTANCE_ID }}
           REGION: ${{ vars.AWS_REGION }}
-          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          EVENT: ${{ github.event_name }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-          # Read through the environment, never interpolated into the script:
-          # this one is typed by whoever can press the button, and it ends up
-          # inside a command that runs as root on the instance.
-          INPUT_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
-
-          if [ "$EVENT" = "workflow_run" ] && [ "$CONCLUSION" != "success" ]; then
-            echo "CI concluded '$CONCLUSION' — not deploying."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
 
           missing=""
           [ -n "$ROLE" ]     || missing="$missing AWS_DEPLOY_ROLE_ARN(secret)"
@@ -83,28 +78,39 @@ jobs:
               echo "Setup steps are in \`deploy/aws/runbook.md\`, under *Automatic deploys*."
             } >> "$GITHUB_STEP_SUMMARY"
             echo "Not configured:$missing — skipping. This is deliberately not a failure."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
 
-          if [ "$EVENT" = "workflow_run" ]; then
-            ref="$RUN_SHA"
-          else
-            ref="${INPUT_REF:-main}"
-          fi
+      # The gate is read from main, never from the commit being judged, and
+      # needs the whole of main's history to tell whether a commit is in it.
+      - name: Check out main
+        if: steps.configured.outputs.ok == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
 
-          # This string is interpolated into a root shell on the instance, so
-          # it is checked against what a git ref may contain rather than
-          # trusted. A branch name is allowed; a semicolon is not.
-          case "$ref" in
-            *[!A-Za-z0-9._/-]* | -* | */../* | "")
-              echo "Refusing to deploy '$ref': not a plain git ref." >&2
-              exit 1 ;;
-          esac
-
-          echo "Deploying $ref"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Decide
+        id: decide
+        if: steps.configured.outputs.ok == 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_BRANCH: ${{ github.event.repository.default_branch }}
+          WORKFLOW_REF: ${{ github.ref }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          # Read through the environment, never interpolated into a script:
+          # this one is typed by whoever can press the button.
+          INPUT_REF: ${{ inputs.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/deploy_gate.py
 
   deploy:
     name: Backend · EC2
@@ -129,7 +135,8 @@ jobs:
           set -euo pipefail
 
           # FORCE=1 because send-command has no terminal to answer the
-          # in-flight-run prompt with. REPO_REF pins the commit CI passed on.
+          # in-flight-run prompt with. REPO_REF pins the commit the gate
+          # approved, and the instance checks it against main again.
           printf '{"commands":["sudo FORCE=1 REPO_REF=%s /opt/forecast/deploy/aws/update-backend.sh"]}\n' \
             "$REF" > params.json
 

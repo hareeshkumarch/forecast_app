@@ -449,6 +449,28 @@ on the first.
 Until it is configured it skips with a note in the run summary rather than
 failing, so merging it does not turn `main` red before the role exists.
 
+What it will ship is decided by `scripts/deploy_gate.py`, read from `main`:
+
+- **Automatic:** only CI for a *push* to `main` in this repository, and only
+  if that commit is in `main`'s history. CI for a pull request never deploys,
+  including one from a fork whose branch happens to be called `main`.
+- **Manual (Run workflow):** only when started from `main`, and only for a
+  commit already in `main`'s history that has a green CI run from a push to
+  `main`. Rolling back to an older release is allowed; an unmerged branch or
+  a commit id from a fork is not.
+
+The instance checks again before it checks anything out
+(`deploy/aws/release-commit.sh`), so starting `update-backend.sh` by hand has
+the same limits. Its tests run in CI as *Deploy · provenance gate*.
+
+Two repository settings complete it, both under **Settings**:
+
+- **Branches → main:** require a pull request and the `CI` status check, so
+  nothing reaches `main` without the checks the gate relies on.
+- **Environments → production → Deployment branches and tags:** allow `main`
+  only. A manual run uses the workflow file of the branch it starts from, so
+  this is what stops an edited copy on another branch from reaching the role.
+
 Three things to set, under **Settings → Secrets and variables → Actions**:
 
 | | Name | Value |
@@ -471,7 +493,7 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 REPO=YOUR-ORG/forecast_app
 INSTANCE_ID=i-0abc...            # the same id you put in EC2_INSTANCE_ID
 
-# 2. A role only this repository's main branch can assume.
+# 2. A role only this repository's production environment can assume.
 cat > trust.json <<JSON
 {
   "Version": "2012-10-17",
@@ -480,8 +502,10 @@ cat > trust.json <<JSON
     "Principal": {"Federated": "arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"},
     "Action": "sts:AssumeRoleWithWebIdentity",
     "Condition": {
-      "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
-      "StringLike": {"token.actions.githubusercontent.com:sub": "repo:${REPO}:ref:refs/heads/main"}
+      "StringEquals": {
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+        "token.actions.githubusercontent.com:sub": "repo:${REPO}:environment:production"
+      }
     }
   }]
 }
@@ -518,25 +542,26 @@ aws iam put-role-policy --role-name forecast-deploy \
 aws iam get-role --role-name forecast-deploy --query Role.Arn --output text
 ```
 
-The `sub` condition is what stops another repository — or a branch in this one
-— assuming the role. Widen it to `repo:${REPO}:*` only if you also want
-deploys from tags or pull requests, and understand that a pull request from a
-fork would then be able to deploy.
+The `sub` condition is what stops another repository assuming the role. The
+deploy job runs in the `production` environment, so GitHub issues the token
+as `environment:production` rather than as a branch; limiting that environment
+to `main` (above) is what keeps other branches out. Never widen it to
+`repo:${REPO}:*`: a pull request from a fork could then deploy.
 
 The instance needs `AmazonSSMManagedInstanceCore` on its own instance profile
 for any of this to arrive, which it already has if `aws ssm start-session`
 works.
 
 To deploy something other than the tip of `main`, use **Actions → Deploy → Run
-workflow** and give it a commit. The ref is checked against what a git ref may
-contain before it reaches the box, since it lands in a command that runs as
-root there.
+workflow** from `main` and give it a commit that is already on `main` and
+passed CI there, such as an older release to roll back to. The gate resolves
+it to a full commit id before anything reaches the box.
 
 The manual equivalent, if you would rather do it by hand:
 
 ```bash
 cd /opt/forecast
-sudo git fetch --depth 1 origin main && sudo git checkout -f FETCH_HEAD
+sudo git checkout -f "$(sudo ./deploy/aws/release-commit.sh main)"
 sudo systemctl restart forecast
 curl -fsS http://localhost/api/health    # want "unavailable_models":[]
 ```

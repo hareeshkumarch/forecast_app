@@ -46,8 +46,10 @@ cd "$APP_DIR"
 
 echo "==> fetching $REPO_REF"
 before=$(git rev-parse HEAD)
-git fetch --depth 1 origin "$REPO_REF"
-git checkout -f FETCH_HEAD
+# The same rule the deploy workflow applies: only a commit already in main's
+# history goes on the box, however this script was started.
+target=$(./deploy/aws/release-commit.sh "$REPO_REF")
+git checkout -f "$target"
 after=$(git rev-parse HEAD)
 
 if [ "$before" = "$after" ]; then

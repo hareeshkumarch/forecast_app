@@ -70,6 +70,26 @@ jobs:
           pip install uv==0.11.32 pip-audit==2.10.1
           ./scripts/audit_backend_dependencies.sh
 
+  deploy-gate:
+    name: Deploy · provenance gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # What may reach production: CI for pull requests and forks never does,
+      # nor does a commit outside main, while a manual rollback to an older
+      # release on main still can. Covers the workflow gate and the check the
+      # instance runs again before it checks anything out.
+      - name: Deploy gate and release check
+        run: |
+          pip install pytest==9.2.0
+          pytest -q --no-header -p no:cacheprovider scripts/tests
+
   backend-tests:
     name: Backend · pytest
     runs-on: ubuntu-latest
@@ -408,12 +428,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [backend-lint, backend-dependencies, backend-tests, migrations, worker, frontend-checks, e2e, docker]
+    needs: [backend-lint, backend-dependencies, deploy-gate, backend-tests, migrations, worker, frontend-checks, e2e, docker]
     steps:
       - name: Fail if any job did not succeed
         run: |
           echo "backend-lint      ${{ needs.backend-lint.result }}"
           echo "backend-deps      ${{ needs.backend-dependencies.result }}"
+          echo "deploy-gate       ${{ needs.deploy-gate.result }}"
           echo "backend-tests     ${{ needs.backend-tests.result }}"
           echo "migrations        ${{ needs.migrations.result }}"
           echo "worker            ${{ needs.worker.result }}"
