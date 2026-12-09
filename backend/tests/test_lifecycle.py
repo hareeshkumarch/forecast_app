@@ -211,3 +211,105 @@ class TestTheSignalMarksTheProcessDraining:
         finally:
             lifecycle.release_signals()
             signal.signal(signal.SIGTERM, previous)
+
+
+def _check(body: dict, name: str) -> dict:
+    return next(check for check in body["checks"] if check["name"] == name)
+
+
+async def test_liveness_answers_without_touching_any_dependency(client, monkeypatch) -> None:
+    from app.api.routes import health
+
+    monkeypatch.setattr(health, "_probe_storage", lambda: False)
+
+    response = await client.get("/api/health/live")
+
+    assert response.status_code == 200
+    assert response.json() == {"alive": True}
+
+
+async def test_unwritable_storage_is_not_ready(client, monkeypatch) -> None:
+    from app.api.routes import health
+
+    monkeypatch.setattr(health, "_probe_storage", lambda: False)
+
+    response = await client.get("/api/health/ready")
+
+    assert response.status_code == 503
+    assert response.json()["ready"] is False
+    assert _check(response.json(), "storage")["ok"] is False
+    assert (await client.get("/api/health/live")).status_code == 200
+
+
+async def test_storage_is_probed_in_every_directory_the_app_writes(monkeypatch, tmp_path) -> None:
+    from app.api.routes import health
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "storage_root", tmp_path)
+    assert health._probe_storage()
+
+    (tmp_path / "parquet" / ".health").mkdir()
+
+    assert not health._probe_storage()
+
+
+async def test_an_unreachable_database_is_not_ready(client, monkeypatch) -> None:
+    from app.api.routes import health
+    from app.api.routes.health import ReadinessCheckRead
+
+    async def down(_session):
+        return ReadinessCheckRead(name="database", ok=False, detail="OperationalError")
+
+    monkeypatch.setattr(health, "_database_check", down)
+
+    response = await client.get("/api/health/ready")
+
+    assert response.status_code == 503
+    assert _check(response.json(), "database")["ok"] is False
+
+
+async def test_serving_from_the_fallback_database_is_not_ready(client, monkeypatch) -> None:
+    from app.api.routes import health
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "supabase_db_url", "postgresql://x:y@db.example.supabase.co/db")
+    assert health.active_target.name == "local"
+
+    response = await client.get("/api/health/ready")
+
+    assert response.status_code == 503
+    assert "fallback" in _check(response.json(), "database")["detail"]
+
+
+async def test_distributed_mode_needs_a_worker_to_answer(client, monkeypatch) -> None:
+    from app.api.routes import health
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "celery_broker_url", "redis://broker.invalid:6379/0")
+
+    monkeypatch.setattr(health, "_workers_answering", lambda: 0)
+    silent = await client.get("/api/health/ready")
+    assert silent.status_code == 503
+    assert _check(silent.json(), "workers")["ok"] is False
+
+    monkeypatch.setattr(health, "_workers_answering", lambda: 2)
+    answering = await client.get("/api/health/ready")
+    assert answering.status_code == 200, answering.text
+    assert _check(answering.json(), "workers")["detail"] == "2 answering"
+
+
+async def test_a_broker_that_cannot_be_reached_is_not_ready(client, monkeypatch) -> None:
+    from app.api.routes import health
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "celery_broker_url", "redis://broker.invalid:6379/0")
+
+    def unreachable() -> int:
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr(health, "_workers_answering", unreachable)
+
+    response = await client.get("/api/health/ready")
+
+    assert response.status_code == 503
+    assert _check(response.json(), "workers")["detail"] == "ConnectionError"

@@ -120,9 +120,10 @@ class HealthResponse(BaseModel):
 def _probe_storage() -> bool:
     try:
         settings.ensure_directories()
-        probe = settings.exports_dir / ".health"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink(missing_ok=True)
+        for directory in (settings.uploads_dir, settings.parquet_dir, settings.exports_dir):
+            probe = directory / ".health"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
         return True
     except OSError:
         return False
@@ -155,10 +156,78 @@ async def capabilities() -> CapabilitiesResponse:
     return await _capabilities()
 
 
+class ReadinessCheckRead(StrictModel):
+    name: str
+    ok: bool
+    detail: str | None = None
+
+
 class ReadyRead(StrictModel):
     ready: bool
     finishing: NonNegativeInt
     draining_seconds: float
+    checks: tuple[ReadinessCheckRead, ...] = ()
+
+
+class LiveRead(StrictModel):
+    alive: bool = True
+
+
+READINESS_TIMEOUT_SECONDS = 5.0
+
+
+async def _database_check(session: SessionDep) -> ReadinessCheckRead:
+    try:
+        await asyncio.wait_for(session.execute(text("SELECT 1")), READINESS_TIMEOUT_SECONDS)
+    except Exception as exc:
+        await session.rollback()
+        return ReadinessCheckRead(name="database", ok=False, detail=type(exc).__name__)
+    if settings.supabase_configured and active_target.name != "supabase":
+        return ReadinessCheckRead(
+            name="database",
+            ok=False,
+            detail="Supabase is configured but this process is writing the local fallback.",
+        )
+    return ReadinessCheckRead(name="database", ok=True)
+
+
+async def _storage_check() -> ReadinessCheckRead:
+    if await asyncio.to_thread(_probe_storage):
+        return ReadinessCheckRead(name="storage", ok=True)
+    return ReadinessCheckRead(
+        name="storage", ok=False, detail="The upload, data or export directory is not writable."
+    )
+
+
+def _workers_answering() -> int:
+    from app.workers.celery_app import celery_app
+
+    return len(celery_app.control.ping(timeout=1.0) or [])
+
+
+async def _worker_check() -> ReadinessCheckRead:
+    if not settings.distributed:
+        return ReadinessCheckRead(name="workers", ok=True, detail="in-process pool")
+    try:
+        answering = await asyncio.wait_for(
+            asyncio.to_thread(_workers_answering), READINESS_TIMEOUT_SECONDS
+        )
+    except Exception as exc:
+        return ReadinessCheckRead(name="workers", ok=False, detail=type(exc).__name__)
+    if not answering:
+        return ReadinessCheckRead(name="workers", ok=False, detail="No Celery worker answered.")
+    return ReadinessCheckRead(name="workers", ok=True, detail=f"{answering} answering")
+
+
+@router.get(
+    "/health/live",
+    response_model=LiveRead,
+    summary="Whether the process is running",
+    description="Answers without touching any dependency, so a restart policy never kills a "
+    "process for an outage elsewhere. Rollouts and load balancers use /health/ready.",
+)
+async def live() -> LiveRead:
+    return LiveRead()
 
 
 @router.get(
@@ -166,23 +235,28 @@ class ReadyRead(StrictModel):
     response_model=ReadyRead,
     summary="Whether this instance should be sent traffic",
     description=(
-        "Distinct from /api/health, which answers whether the process is alive. This answers "
-        "whether it wants work — and goes false the moment a shutdown begins, so a load "
-        "balancer takes the instance out while the forecasts already running are given time "
-        "to land. Answering both questions with one endpoint meant a redeploy looked healthy "
-        "while it was already tearing down."
+        "Distinct from /api/health/live, which answers whether the process is alive. This "
+        "answers whether it can serve: the database answers and is the intended one, the "
+        "storage directories are writable, and in distributed mode a Celery worker responds. "
+        "It also goes false the moment a shutdown begins, so a load balancer takes the "
+        "instance out while the forecasts already running are given time to land."
     ),
-    responses={503: {"description": "Draining. Do not send traffic here."}},
+    responses={503: {"description": "Draining or a dependency is unavailable."}},
 )
-async def ready(response: Response) -> ReadyRead:
+async def ready(response: Response, session: SessionDep) -> ReadyRead:
     draining = lifecycle.shutting_down()
-    if draining:
+    checks: tuple[ReadinessCheckRead, ...] = ()
+    if not draining:
+        checks = (await _database_check(session), await _storage_check(), await _worker_check())
+    is_ready = not draining and all(check.ok for check in checks)
+    if not is_ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         response.headers["Retry-After"] = "5"
     return ReadyRead(
-        ready=not draining,
+        ready=is_ready,
         finishing=scheduler.running if draining else 0,
         draining_seconds=round(lifecycle.draining_for(), 1),
+        checks=checks,
     )
 
 
