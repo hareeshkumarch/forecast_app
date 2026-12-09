@@ -34,6 +34,7 @@ from app.models.enums import (
     RunStatus,
 )
 from app.schemas.dataset import ColumnSuggestion, DatasetColumnRead, DatasetProfile
+from app.services import lineage_service
 
 logger = get_logger(__name__)
 
@@ -202,6 +203,7 @@ async def create_from_upload(
 
     _attach_columns(session, dataset, profile)
     await session.flush()
+    await lineage_service.current_version(session, dataset)
 
     return await get_dataset(session, dataset.id), profile
 
@@ -257,6 +259,7 @@ async def create_from_frame(
 
     _attach_columns(session, dataset, profile)
     await session.flush()
+    await lineage_service.current_version(session, dataset)
 
     return await get_dataset(session, dataset.id), profile
 
@@ -371,6 +374,7 @@ async def configure(
             column.role = ColumnRole.MEASURE
 
     await session.flush()
+    await lineage_service.current_version(session, dataset)
     return dataset
 
 

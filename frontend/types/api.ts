@@ -691,6 +691,57 @@ export interface Scorecard {
 
   tracking_signal: number | null;
   drifted: boolean;
+  lineage?: Lineage | null;
+}
+
+export type ActualsCheck = "agrees" | "differs" | "no_overlap";
+
+export interface DatasetVersion {
+  id: string;
+  dataset_id: string;
+  number: number;
+  content_sha256: string;
+  config_sha256: string;
+  config: {
+    time_column: string | null;
+    target_column: string | null;
+    frequency: ForecastFrequency | null;
+    horizon: number | null;
+  };
+  row_count: number;
+  date_range_start: string | null;
+  date_range_end: string | null;
+  created_at: string;
+}
+
+export interface DatasetVersionRef extends Omit<DatasetVersion, "config"> {
+  dataset_name: string;
+  reference: string;
+}
+
+export interface ActualsFeed {
+  id: string;
+  dataset_id: string;
+  name: string;
+  time_column: string;
+  target_column: string;
+  frequency: ForecastFrequency;
+  aggregation: MeasureAggregation;
+  first_period: string | null;
+  last_period: string | null;
+  periods: number;
+  series: number;
+  readings: number;
+  revised: number;
+  last_revised_at: string | null;
+  sources: number;
+}
+
+export interface Lineage {
+  trained_on: DatasetVersionRef | null;
+  actuals: ActualsFeed | null;
+  scored_against: DatasetVersionRef | null;
+  check: ActualsCheck | null;
 }
 
 export interface ForecastProgressEvent {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import uuid
 from datetime import date
 
@@ -117,6 +118,8 @@ async def test_the_combined_csv_aligns_each_measure_on_series_and_period(
         row["forecast"] and row["lower_bound"] and row["upper_bound"] for row in ahead
     )
     assert all(row["actual"] for row in rows if row["kind"] == "actual")
+    (pinned,) = {row["input_version"] for row in rows}
+    assert re.fullmatch(r"Panel v1 · [0-9a-f]{12}", pinned), "both measures trained on one version"
     assert not list(settings.exports_dir.glob("combined-*"))
 
 

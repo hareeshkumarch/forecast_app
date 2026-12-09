@@ -1,9 +1,10 @@
 "use client";
 
-import { Database, FileSpreadsheet, Grid3x3, Plus, Search, Trash2 } from "lucide-react";
+import { Database, FileSpreadsheet, Grid3x3, History, Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { CoverageModal } from "@/components/datasets/coverage-modal";
+import { VersionsModal } from "@/components/datasets/versions-modal";
 import {
   Badge,
   Button,
@@ -55,6 +56,7 @@ export function DatasetsWorkspace() {
   });
   const [page, setPage] = useState(0);
   const [inspecting, setInspecting] = useState<Dataset | null>(null);
+  const [tracing, setTracing] = useState<Dataset | null>(null);
   const features = useApiFeatures();
   const search = useDebounced(query, 250);
 
@@ -334,6 +336,15 @@ export function DatasetsWorkspace() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          icon={History}
+                          disabled={dataset.status !== "ready"}
+                          onClick={() => setTracing(dataset)}
+                        >
+                          Versions
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
                           icon={Plus}
                           disabled={dataset.status !== "ready"}
                           onClick={() => openModal("configure-forecast", dataset.id)}
@@ -395,6 +406,7 @@ export function DatasetsWorkspace() {
       )}
 
       <CoverageModal dataset={inspecting} onClose={() => setInspecting(null)} />
+      <VersionsModal dataset={tracing} onClose={() => setTracing(null)} />
     </main>
   );
 }

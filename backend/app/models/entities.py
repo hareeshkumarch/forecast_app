@@ -31,6 +31,7 @@ from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, utcnow
 from app.models.enums import (
     AccessRole,
     AccessStatus,
+    ActualsCheck,
     ColumnKind,
     ColumnRole,
     ConnectorStatus,
@@ -156,6 +157,7 @@ class Dataset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     parquet_path: Mapped[str | None] = mapped_column(String(600))
     raw_path: Mapped[str | None] = mapped_column(String(600))
+    content_sha256: Mapped[str | None] = mapped_column(String(64))
 
     date_range_start: Mapped[date | None] = mapped_column(Date)
     date_range_end: Mapped[date | None] = mapped_column(Date)
@@ -188,6 +190,31 @@ class Dataset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_datasets_created", "created_at"),
         Index("ix_datasets_connector", "connector_id"),
         Index("ix_datasets_created_by", "created_by_user_id"),
+    )
+
+
+class DatasetVersion(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "dataset_versions"
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False
+    )
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    config_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    config: Mapped[dict] = mapped_column(JSONType, nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    date_range_start: Mapped[date | None] = mapped_column(Date)
+    date_range_end: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "number", name="uq_dataset_versions_number"),
+        UniqueConstraint(
+            "dataset_id", "content_sha256", "config_sha256", name="uq_dataset_versions_digest"
+        ),
     )
 
 
@@ -292,6 +319,9 @@ class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("forecast_batches.id", ondelete="SET NULL")
     )
     unit: Mapped[str | None] = mapped_column(String(40))
+    dataset_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("dataset_versions.id", ondelete="SET NULL")
+    )
 
     selected_model: Mapped[ModelKind | None] = mapped_column(_enum(ModelKind, "selected_model"))
     selection_rationale: Mapped[str | None] = mapped_column(Text)
@@ -318,6 +348,13 @@ class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     realized_mae: Mapped[float | None] = mapped_column(Float)
     realized_bias: Mapped[float | None] = mapped_column(Float)
     realized_coverage: Mapped[float | None] = mapped_column(Float)
+    actuals_feed_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("actuals_feeds.id", ondelete="SET NULL")
+    )
+    scored_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("dataset_versions.id", ondelete="SET NULL")
+    )
+    actuals_check: Mapped[ActualsCheck | None] = mapped_column(_enum(ActualsCheck, "actuals_check"))
 
     dataset: Mapped[Dataset] = relationship(back_populates="runs", foreign_keys=[dataset_id])
     candidates: Mapped[list[ModelCandidate]] = relationship(
@@ -369,6 +406,9 @@ class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_forecast_runs_scored_dataset", "scored_dataset_id"),
         Index("ix_forecast_runs_retry_of", "retry_of_run_id"),
         Index("ix_forecast_runs_batch", "batch_id"),
+        Index("ix_forecast_runs_dataset_version", "dataset_version_id"),
+        Index("ix_forecast_runs_scored_version", "scored_version_id"),
+        Index("ix_forecast_runs_actuals_feed", "actuals_feed_id"),
     )
 
 
@@ -517,11 +557,42 @@ class ForecastPoint(UUIDPrimaryKeyMixin, Base):
     )
 
 
+class ActualsFeed(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "actuals_feeds"
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    time_column: Mapped[str] = mapped_column(String(200), nullable=False)
+    target_column: Mapped[str] = mapped_column(String(200), nullable=False)
+    frequency: Mapped[ForecastFrequency] = mapped_column(
+        _enum(ForecastFrequency, "feed_frequency"), nullable=False
+    )
+    aggregation: Mapped[MeasureAggregation] = mapped_column(
+        _enum(MeasureAggregation, "feed_aggregation"), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "dataset_id",
+            "time_column",
+            "target_column",
+            "frequency",
+            "aggregation",
+            name="uq_actuals_feeds_measure",
+        ),
+    )
+
+
 class ActualObservation(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "actual_observations"
 
     dataset_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False
+    )
+    feed_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("actuals_feeds.id", ondelete="CASCADE")
     )
     series_key: Mapped[str] = mapped_column(String(600), nullable=False, default="")
     target_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -535,14 +606,15 @@ class ActualObservation(UUIDPrimaryKeyMixin, Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "dataset_id",
+            "feed_id",
             "series_key",
             "target_date",
             "revised_at",
             name="uq_actual_observations_reading",
         ),
-        Index("ix_actual_observations_lookup", "dataset_id", "series_key", "target_date"),
-        Index("ix_actual_observations_revised", "dataset_id", "revised_at"),
+        Index("ix_actual_observations_lookup", "feed_id", "series_key", "target_date"),
+        Index("ix_actual_observations_revised", "feed_id", "revised_at"),
+        Index("ix_actual_observations_dataset", "dataset_id"),
         Index("ix_actual_observations_source_dataset", "source_dataset_id"),
     )
 

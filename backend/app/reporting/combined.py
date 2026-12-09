@@ -20,7 +20,7 @@ from app.forecasting.metrics import accuracy_from_wmape
 from app.models.entities import ForecastMetric, ForecastPoint, ForecastRun, ForecastSeries
 from app.models.enums import ExportFormat, PointKind, RunStatus
 from app.reporting import exporter
-from app.services import batch_service
+from app.services import batch_service, lineage_service
 
 MAX_COMBINED_RUNS = 8
 TOP_LINE = exporter.TOP_LINE
@@ -38,6 +38,7 @@ CSV_SCHEMA: dict[str, type[pl.DataType]] = {
     "validation": pl.Utf8,
     "run": pl.Utf8,
     "run_id": pl.Utf8,
+    "input_version": pl.Utf8,
     "status": pl.Utf8,
     "note": pl.Utf8,
 }
@@ -254,6 +255,15 @@ def _validation(run: ForecastRun, backtested: float | None) -> Validation:
 
 async def _rows(session: AsyncSession, report: CombinedReport) -> dict[uuid.UUID, list[dict]]:
     runs = [run for _, run in report.included]
+    refs = await lineage_service.version_refs(
+        session, [run.dataset_version_id for run in runs if run.dataset_version_id is not None]
+    )
+    inputs = {
+        run.id: ref.reference
+        for run in runs
+        if run.dataset_version_id is not None
+        and (ref := refs.get(run.dataset_version_id)) is not None
+    }
     result = await session.execute(
         select(ForecastPoint, ForecastSeries.label)
         .outerjoin(ForecastSeries, ForecastPoint.series_id == ForecastSeries.id)
@@ -275,6 +285,7 @@ async def _rows(session: AsyncSession, report: CombinedReport) -> dict[uuid.UUID
                 "forecast": point.forecast,
                 "lower_bound": point.lower_bound,
                 "upper_bound": point.upper_bound,
+                "input_version": inputs.get(point.run_id),
             }
         )
     return rows

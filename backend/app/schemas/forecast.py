@@ -35,6 +35,7 @@ from app.schemas.common import (
     Probability,
     StrictModel,
 )
+from app.schemas.lineage import LineageRead
 
 SCORABLE_METRICS = frozenset({"wmape", "mase", "rmse", "mae"})
 
@@ -437,6 +438,7 @@ class ScorecardResponse(BaseModel):
     tracking_signal: float | None = None
     drifted: bool = False
     series: list[SeriesScoreRow] = Field(default_factory=list)
+    lineage: LineageRead | None = None
 
     @computed_field
     @property

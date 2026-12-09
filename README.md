@@ -337,6 +337,16 @@ scorecard reports a tracking signal — cumulative error in mean absolute
 deviations — and marks the run as drifting when it has missed the same way in
 period after period, which is the kind of error that will not correct itself.
 
+Every run is pinned to the dataset version it trained on: the SHA-256 of the
+stored file together with a digest of the mapping and settings in force
+(`GET /api/datasets/{id}/versions`). Changing the mapping adds a version rather
+than rewriting one, and a run whose stored file no longer matches its version
+fails instead of training on different numbers. Grading appends each reading to
+a named actuals feed per measure (`GET /api/datasets/{id}/actuals-feeds`), so a
+restated figure sits beside the one it replaced, and records whether the source
+agreed with the history the run was built on. The scorecard, the CSV and the
+PDF all name the version trained on, the feed and the version graded against.
+
 `POST /api/forecasts/{id}/simulate` re-prices a finished run under a different
 assumption. It re-prices — it does not refit, because the history under the new
 assumption does not exist — and it says so, in a `method` field beside the

@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import ActualObservation
+from app.models.entities import ActualObservation, ActualsFeed
 
 TOTAL_KEY = ""
 
@@ -29,7 +29,7 @@ class Reading:
 
 async def record(
     session: AsyncSession,
-    dataset_id: UUID,
+    feed: ActualsFeed,
     readings: Iterable[Reading],
     *,
     revised_at: datetime | None = None,
@@ -40,11 +40,12 @@ async def record(
     if not batch:
         return 0
 
-    latest = await current(session, dataset_id, as_of=stamp)
+    latest = await current(session, feed, as_of=stamp)
 
     rows = [
         ActualObservation(
-            dataset_id=dataset_id,
+            dataset_id=feed.dataset_id,
+            feed_id=feed.id,
             series_key=reading.series_key,
             target_date=reading.target_date,
             value=float(reading.value),
@@ -62,11 +63,11 @@ async def record(
 
 async def current(
     session: AsyncSession,
-    dataset_id: UUID,
+    feed: ActualsFeed,
     *,
     as_of: datetime | None = None,
 ) -> dict[tuple[str, date], float]:
-    query = select(ActualObservation).where(ActualObservation.dataset_id == dataset_id)
+    query = select(ActualObservation).where(ActualObservation.feed_id == feed.id)
     if as_of is not None:
         query = query.where(ActualObservation.revised_at <= as_of)
 
@@ -80,14 +81,14 @@ async def current(
 
 async def revisions(
     session: AsyncSession,
-    dataset_id: UUID,
+    feed: ActualsFeed,
     key: str,
     target_date: date,
 ) -> list[ActualObservation]:
     query = (
         select(ActualObservation)
         .where(
-            ActualObservation.dataset_id == dataset_id,
+            ActualObservation.feed_id == feed.id,
             ActualObservation.series_key == key,
             ActualObservation.target_date == target_date,
         )
@@ -98,11 +99,11 @@ async def revisions(
 
 async def restated_since(
     session: AsyncSession,
-    dataset_id: UUID,
+    feed: ActualsFeed,
     since: datetime,
 ) -> list[tuple[str, date]]:
     query = select(ActualObservation).where(
-        ActualObservation.dataset_id == dataset_id,
+        ActualObservation.feed_id == feed.id,
         ActualObservation.revised_at > since,
     )
     rows = (await session.execute(query)).scalars().all()

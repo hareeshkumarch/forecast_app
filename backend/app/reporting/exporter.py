@@ -24,8 +24,8 @@ from app.models.entities import (
     ForecastSeries,
     RegionalForecast,
 )
-from app.models.enums import ExportFormat, ExportStatus
-from app.services import forecast_service
+from app.models.enums import ActualsCheck, ExportFormat, ExportStatus, PointKind
+from app.services import forecast_service, lineage_service
 
 logger = get_logger(__name__)
 
@@ -35,6 +35,12 @@ MEDIA_TYPES: dict[ExportFormat, str] = {
 }
 
 PDF_MAX_ROWS = 120
+
+CHECK_DETAIL: dict[ActualsCheck, str] = {
+    ActualsCheck.AGREES: "agrees with the history this run trained on where the two overlap",
+    ActualsCheck.DIFFERS: "differs from the history this run trained on; it was chosen by hand",
+    ActualsCheck.NO_OVERLAP: "shares no history with the training data to check it against",
+}
 
 
 async def create_export(
@@ -47,11 +53,12 @@ async def create_export(
     await session.flush()
 
     try:
-        rows = await _collect_rows(session, run)
+        lineage = await lineage_service.lineage_of(session, run)
+        rows = await _collect_rows(session, run, lineage)
         if not rows:
             raise ValidationError("This run has no forecast points to export.")
 
-        sheets = await _summary_sheets(session, run)
+        sheets = await _summary_sheets(session, run, lineage)
         path = settings.exports_dir / f"{run.id}-{job.id}.{export_format.value}"
 
         await asyncio.to_thread(settings.ensure_directories)
@@ -76,7 +83,11 @@ async def create_export(
 TOP_LINE = "Total"
 
 
-async def _collect_rows(session: AsyncSession, run: ForecastRun) -> list[dict]:
+async def _collect_rows(
+    session: AsyncSession, run: ForecastRun, lineage: lineage_service.Lineage
+) -> list[dict]:
+    trained_on = _reference(lineage.trained_on)
+    scored_against = _reference(lineage.scored_against)
     result = await session.execute(
         select(ForecastPoint, ForecastSeries.label)
         .outerjoin(ForecastSeries, ForecastPoint.series_id == ForecastSeries.id)
@@ -96,12 +107,68 @@ async def _collect_rows(session: AsyncSession, run: ForecastRun) -> list[dict]:
             "best_case": point.best_case,
             "base_case": point.base_case,
             "worst_case": point.worst_case,
+            "input_version": trained_on,
+            "actual_source": (
+                trained_on
+                if point.kind is PointKind.ACTUAL
+                else scored_against
+                if point.actual is not None
+                else None
+            ),
         }
         for point, label in result.all()
     ]
 
 
-async def _summary_sheets(session: AsyncSession, run: ForecastRun) -> dict[str, list[dict]]:
+def _reference(ref: lineage_service.VersionRef | None) -> str | None:
+    return None if ref is None else ref.reference
+
+
+def _lineage_rows(lineage: lineage_service.Lineage) -> list[dict]:
+    rows: list[dict] = []
+    if lineage.trained_on is not None:
+        version = lineage.trained_on.version
+        span = f"{_day(version.date_range_start)} to {_day(version.date_range_end)}"
+        rows.append(
+            {
+                "role": "Trained on",
+                "source": lineage.trained_on.reference,
+                "detail": (
+                    f"{version.row_count:,} rows, {span}; "
+                    f"mapping {version.config_sha256[: lineage_service.SHORT_DIGEST]}"
+                ),
+            }
+        )
+    if lineage.actuals is not None:
+        held = lineage.actuals
+        rows.append(
+            {
+                "role": "Actuals feed",
+                "source": held.feed.name,
+                "detail": (
+                    f"{held.periods} period(s) through {_day(held.last_period)}, "
+                    f"{held.revised} revised, from {held.sources} source dataset(s)"
+                ),
+            }
+        )
+    if lineage.scored_against is not None:
+        rows.append(
+            {
+                "role": "Graded against",
+                "source": lineage.scored_against.reference,
+                "detail": "" if lineage.check is None else CHECK_DETAIL[lineage.check],
+            }
+        )
+    return rows
+
+
+def _day(value: date | None) -> str:
+    return "an unknown date" if value is None else value.isoformat()
+
+
+async def _summary_sheets(
+    session: AsyncSession, run: ForecastRun, lineage: lineage_service.Lineage
+) -> dict[str, list[dict]]:
     metrics = await session.execute(select(ForecastMetric).where(ForecastMetric.run_id == run.id))
     regions = await session.execute(
         select(RegionalForecast).where(RegionalForecast.run_id == run.id)
@@ -163,6 +230,7 @@ async def _summary_sheets(session: AsyncSession, run: ForecastRun) -> dict[str, 
             }
             for d in drivers.scalars().all()
         ],
+        "lineage": _lineage_rows(lineage),
     }
 
 

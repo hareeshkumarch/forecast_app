@@ -271,6 +271,7 @@ def build(
         story.append(chart)
         story.append(Spacer(1, 10))
     story.extend(_scorecard_section(run, rows, width, currency, style))
+    story.extend(_lineage_section(sheets.get("lineage") or [], width, style))
 
     metrics = sheets.get("metrics") or []
     if metrics:
@@ -873,6 +874,36 @@ def _scorecard_section(
             if verdict
             else []
         ),
+    ]
+
+
+def _lineage_section(
+    lineage: list[dict[str, Any]], width: float, style: dict[str, ParagraphStyle]
+) -> list[Any]:
+    if not lineage:
+        return []
+    return [
+        KeepTogether(
+            [
+                Paragraph("WHERE THE NUMBERS CAME FROM", style["section"]),
+                Paragraph(
+                    "Each source is named by its dataset, its version and the first characters "
+                    "of the SHA-256 of its stored file, so the same inputs can be found again.",
+                    style["body"],
+                ),
+                Spacer(1, 5),
+                _table(
+                    ["", "Source", "Detail"],
+                    [
+                        [escape(str(row[key])) for key in ("role", "source", "detail")]
+                        for row in lineage
+                    ],
+                    [30 * mm, 62 * mm, width - 92 * mm],
+                    style,
+                ),
+            ]
+        ),
+        Spacer(1, 10),
     ]
 
 

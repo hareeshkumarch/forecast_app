@@ -26,10 +26,12 @@ from app.schemas.dataset import (
     MappingAcceptRequest,
     MappingProposalRead,
 )
+from app.schemas.lineage import ActualsFeedRead, DatasetVersionRead
 from app.services import (
     audit_service,
     dataset_service,
     forecast_service,
+    lineage_service,
     mapping_service,
     user_service,
 )
@@ -353,3 +355,39 @@ async def dataset_coverage(
         series_truncated=matrix.series_truncated,
         periods_truncated=matrix.periods_truncated,
     )
+
+
+@router.get(
+    "/{dataset_id}/versions",
+    response_model=list[DatasetVersionRead],
+    summary="Every prepared version of this dataset, newest first",
+    description=(
+        "A version is the stored data, identified by the SHA-256 of its file, together with "
+        "the mapping and settings in force. Changing the mapping or the settings adds a "
+        "version and never rewrites one, and each forecast run records the version it "
+        "trained on."
+    ),
+)
+async def dataset_versions(dataset_id: uuid.UUID, session: SessionDep) -> list[DatasetVersionRead]:
+    await dataset_service.get_dataset(session, dataset_id)
+    versions = await lineage_service.versions_of(session, dataset_id)
+    return [DatasetVersionRead.model_validate(version) for version in versions]
+
+
+@router.get(
+    "/{dataset_id}/actuals-feeds",
+    response_model=list[ActualsFeedRead],
+    summary="The named actuals feeds that grade forecasts made from this dataset",
+    description=(
+        "One feed per measure, frequency and aggregation. Each reading scored against a "
+        "forecast is appended with the moment it was recorded, so restated figures sit "
+        "beside the ones they replaced. Coverage counts the periods and series held, how "
+        "many cells were revised and how many source datasets contributed."
+    ),
+)
+async def dataset_actuals_feeds(
+    dataset_id: uuid.UUID, session: SessionDep
+) -> list[ActualsFeedRead]:
+    await dataset_service.get_dataset(session, dataset_id)
+    feeds = await lineage_service.feeds_of(session, dataset_id)
+    return [read for read in map(ActualsFeedRead.of, feeds) if read is not None]

@@ -18,8 +18,24 @@ import {
   formatCompact,
   formatPercent,
   formatSignedPercent,
+  shortDigest,
 } from "@/lib/format";
-import type { ForecastRun, Scorecard as ScorecardData } from "@/types/api";
+import type {
+  ActualsCheck,
+  DatasetVersionRef,
+  ForecastRun,
+  Lineage,
+  Scorecard as ScorecardData,
+} from "@/types/api";
+
+const CHECKS: Record<
+  ActualsCheck,
+  { label: string; tone: "positive" | "warning" | "neutral" }
+> = {
+  agrees: { label: "matches the training history", tone: "positive" },
+  differs: { label: "differs from the training history", tone: "warning" },
+  no_overlap: { label: "no shared history to check", tone: "neutral" },
+};
 
 export function Scorecard({ run }: { run: ForecastRun }) {
   const { data, isLoading, isError, error, refetch } = useScorecard(
@@ -103,7 +119,68 @@ export function Scorecard({ run }: { run: ForecastRun }) {
       ) : (
         <Graded card={card} run={run} />
       )}
+
+      {card?.lineage ? <Sources lineage={card.lineage} /> : null}
     </section>
+  );
+}
+
+function Sources({ lineage }: { lineage: Lineage }) {
+  const { trained_on, actuals, scored_against, check } = lineage;
+  if (!trained_on && !actuals && !scored_against) return null;
+
+  return (
+    <dl
+      aria-label="Where the numbers came from"
+      className="mt-3 grid gap-x-4 gap-y-1 border-t border-border pt-2.5 text-caption sm:grid-cols-[auto_1fr]"
+    >
+      {trained_on ? (
+        <>
+          <dt className="text-text-muted">Trained on</dt>
+          <dd className="min-w-0 text-text-secondary">
+            <Reference version={trained_on} />
+          </dd>
+        </>
+      ) : null}
+      {actuals ? (
+        <>
+          <dt className="text-text-muted">Actuals</dt>
+          <dd className="min-w-0 text-text-secondary">
+            {actuals.name}
+            <span className="text-text-muted num">
+              {" "}
+              · {actuals.periods} period{actuals.periods === 1 ? "" : "s"}
+              {actuals.last_period ? ` through ${actuals.last_period}` : ""}
+              {actuals.revised > 0 ? ` · ${actuals.revised} restated` : ""}
+            </span>
+          </dd>
+        </>
+      ) : null}
+      {scored_against ? (
+        <>
+          <dt className="text-text-muted">Graded against</dt>
+          <dd className="flex min-w-0 flex-wrap items-center gap-1.5 text-text-secondary">
+            <Reference version={scored_against} />
+            {check ? (
+              <Badge tone={CHECKS[check].tone}>{CHECKS[check].label}</Badge>
+            ) : null}
+          </dd>
+        </>
+      ) : null}
+    </dl>
+  );
+}
+
+function Reference({ version }: { version: DatasetVersionRef }) {
+  return (
+    <span
+      title={`data ${version.content_sha256}\nmapping ${version.config_sha256}`}
+    >
+      {version.dataset_name} <span className="num">v{version.number}</span>{" "}
+      <span className="font-mono text-text-muted">
+        {shortDigest(version.content_sha256)}
+      </span>
+    </span>
   );
 }
 

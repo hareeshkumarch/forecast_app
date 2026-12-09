@@ -21,6 +21,8 @@ import type {
   DatasetPage,
   ApiFeatures,
   CoverageResponse,
+  ActualsFeed,
+  DatasetVersion,
   AccessRole,
   AccessStatus,
   CurrentUserRead,
@@ -444,6 +446,12 @@ export const getApiFeatures = async (signal?: AbortSignal): Promise<ApiFeatures>
     };
   }
 };
+
+export const getDatasetVersions = (id: string, signal?: AbortSignal) =>
+  request<DatasetVersion[]>(`/api/datasets/${id}/versions`, { signal });
+
+export const getActualsFeeds = (id: string, signal?: AbortSignal) =>
+  request<ActualsFeed[]>(`/api/datasets/${id}/actuals-feeds`, { signal });
 
 export const getDatasetCoverage = (
   id: string,

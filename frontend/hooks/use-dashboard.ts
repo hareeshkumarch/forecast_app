@@ -66,6 +66,8 @@ const queryKeys = {
   datasetMapping: (id: string) => ["datasets", id, "mapping"] as const,
   datasetQuality: (id: string, key: string) => ["datasets", id, "quality", key] as const,
   datasetCoverage: (id: string) => ["datasets", id, "coverage"] as const,
+  datasetVersions: (id: string) => ["datasets", id, "versions"] as const,
+  actualsFeeds: (id: string) => ["datasets", id, "actuals-feeds"] as const,
   runs: (query: RunQuery = {}) => ["forecasts", "list", query] as const,
   allRuns: ["forecasts"] as const,
   run: (id: string) => ["forecasts", id] as const,
@@ -396,6 +398,22 @@ export function useApiFeatures(): ApiFeatures {
   return data ?? { seriesStatusFilter: true, datasetCoverage: true };
 }
 
+export function useDatasetVersions(datasetId: string | null | undefined) {
+  return useQuery({
+    queryKey: queryKeys.datasetVersions(datasetId ?? "none"),
+    queryFn: ({ signal }) => api.getDatasetVersions(datasetId as string, signal),
+    enabled: Boolean(datasetId),
+  });
+}
+
+export function useActualsFeeds(datasetId: string | null | undefined) {
+  return useQuery({
+    queryKey: queryKeys.actualsFeeds(datasetId ?? "none"),
+    queryFn: ({ signal }) => api.getActualsFeeds(datasetId as string, signal),
+    enabled: Boolean(datasetId),
+  });
+}
+
 export function useDatasetCoverage(datasetId: string | null | undefined) {
   return useQuery({
     queryKey: queryKeys.datasetCoverage(datasetId ?? "none"),
@@ -420,6 +438,8 @@ export function useScoreForecast(runId: string) {
     onSuccess: (card) => {
       client.setQueryData(queryKeys.runScore(runId), card);
       void client.invalidateQueries({ queryKey: ["forecasts"] });
+      const fed = card.lineage?.actuals?.dataset_id;
+      if (fed) void client.invalidateQueries({ queryKey: queryKeys.actualsFeeds(fed) });
       toast.success(
         card.scored
           ? `Scored against ${card.source_dataset_name ?? "the latest data"}.`

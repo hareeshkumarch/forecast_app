@@ -24,15 +24,16 @@ from app.core.numbers import finite
 from app.datasets import queries
 from app.forecasting.frequency import period_end, period_is_settled
 from app.forecasting.metrics import accuracy_from_wmape, mae, wmape
-from app.models.entities import Dataset, ForecastPoint, ForecastRun, ForecastSeries
+from app.models.entities import ActualsFeed, Dataset, ForecastPoint, ForecastRun, ForecastSeries
 from app.models.enums import (
+    ActualsCheck,
     ForecastFrequency,
     GapFill,
     MeasureAggregation,
     PointKind,
     RunStatus,
 )
-from app.services import actuals_service
+from app.services import actuals_service, lineage_service
 
 logger = get_logger(__name__)
 
@@ -87,6 +88,7 @@ class Scorecard:
 
     series: list[SeriesScore] = field(default_factory=list)
     blocked_reason: str | None = None
+    lineage: lineage_service.Lineage | None = None
 
     @property
     def scored(self) -> bool:
@@ -118,6 +120,7 @@ class Scorecard:
 class SourceChoice:
     dataset: Dataset | None = None
     contradicting: int = 0
+    check: ActualsCheck | None = None
 
 
 async def choose_source(session: AsyncSession, run: ForecastRun) -> SourceChoice:
@@ -155,6 +158,7 @@ async def choose_source(session: AsyncSession, run: ForecastRun) -> SourceChoice
     return SourceChoice(
         dataset=None if settled is None else candidates[settled],
         contradicting=contradicting,
+        check=ActualsCheck.AGREES if chosen is not None else ActualsCheck.NO_OVERLAP,
     )
 
 
@@ -258,6 +262,29 @@ def _disagreement_with_history(
     return gap / min(ours, theirs)
 
 
+async def _checked(session: AsyncSession, run: ForecastRun, path: Path) -> ActualsCheck:
+    history = await _run_history(session, run.id)
+    disagreement = await asyncio.to_thread(_measured_disagreement, path, run, history)
+    if disagreement is None:
+        return ActualsCheck.NO_OVERLAP
+    return ActualsCheck.AGREES if disagreement < DISAGREES_ENTIRELY else ActualsCheck.DIFFERS
+
+
+def _measured_disagreement(
+    path: Path, run: ForecastRun, history: dict[date, float]
+) -> float | None:
+    with queries.connect() as connection:
+        return _disagreement_with_history(
+            path,
+            history=history,
+            time_column=run.time_column,
+            target_column=run.target_column,
+            frequency=run.frequency,
+            aggregation=run.aggregation,
+            connection=connection,
+        )
+
+
 async def _columns_of(dataset: Dataset) -> set[str]:
     path = Path(dataset.parquet_path or "")
     if not path.exists():
@@ -304,6 +331,7 @@ async def score_run(
     if source is None:
         clause = _nothing_to_score_against(choice, horizon[0])
         card.blocked_reason = clause[:1].upper() + clause[1:]
+        card.lineage = await lineage_service.lineage_of(session, run)
         return card
 
     parquet_path = Path(source.parquet_path or "")
@@ -323,6 +351,12 @@ async def score_run(
     card.source_dataset_name = source.name
     group_by = [str(column) for column in (run.group_by or [])]
     await _forget_previous_score(session, run.id, points)
+
+    feed = await lineage_service.feed_for(session, run)
+    scored_version = await lineage_service.current_version(session, source)
+    run.actuals_feed_id = feed.id
+    run.scored_version_id = None if scored_version is None else scored_version.id
+    run.actuals_check = choice.check or await _checked(session, run, parquet_path)
 
     observed = await asyncio.to_thread(
         queries.observed_window,
@@ -363,7 +397,7 @@ async def score_run(
         )
 
     card.readings_recorded = await _record_observations(
-        session, run, observed, set(settled), group_by, source.id
+        session, feed, observed, set(settled), group_by, source.id
     )
 
     await _store(session, run, card)
@@ -517,7 +551,7 @@ async def _score_series(
 
 async def _record_observations(
     session: AsyncSession,
-    run: ForecastRun,
+    feed: ActualsFeed,
     observed: queries.ObservedWindow,
     settled: set[date],
     group_by: list[str],
@@ -542,7 +576,7 @@ async def _record_observations(
         )
 
     return await actuals_service.record(
-        session, run.dataset_id, readings, source_dataset_id=source_dataset_id
+        session, feed, readings, source_dataset_id=source_dataset_id
     )
 
 
@@ -598,6 +632,7 @@ async def _store(session: AsyncSession, run: ForecastRun, card: Scorecard) -> No
     run.realized_coverage = finite(card.coverage)
     card.scored_at = run.scored_at
     await session.flush()
+    card.lineage = await lineage_service.lineage_of(session, run)
 
 
 async def stored_scorecard(session: AsyncSession, run_id: uuid.UUID) -> Scorecard:
@@ -633,11 +668,15 @@ async def stored_scorecard(session: AsyncSession, run_id: uuid.UUID) -> Scorecar
         source = await session.get(Dataset, run.scored_dataset_id)
         card.source_dataset_name = source.name if source else None
 
+    card.lineage = await lineage_service.lineage_of(session, run)
     if run.scored_at is not None:
         card.series = await _stored_series(session, run_id)
-        card.restated_since_scoring = len(
-            await actuals_service.restated_since(session, run.dataset_id, run.scored_at)
-        )
+        if card.lineage.actuals is not None:
+            card.restated_since_scoring = len(
+                await actuals_service.restated_since(
+                    session, card.lineage.actuals.feed, run.scored_at
+                )
+            )
 
     if run.scored_at is None:
         choice = await choose_source(session, run)

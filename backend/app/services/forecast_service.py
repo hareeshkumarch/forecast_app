@@ -73,7 +73,13 @@ from app.models.enums import (
     PointKind,
     RunStatus,
 )
-from app.services import audit_service, dataset_service, insight_service, job_runner
+from app.services import (
+    audit_service,
+    dataset_service,
+    insight_service,
+    job_runner,
+    lineage_service,
+)
 from app.services.job_runner import ProgressEvent, as_utc, executors, publish_progress
 
 logger = get_logger(__name__)
@@ -427,6 +433,7 @@ async def create_run(
         llm_output_cost_per_million=llm_output_cost_per_million,
     )
     require_approved_destination(overrides.llm_config())
+    version = await lineage_service.current_version(session, dataset)
 
     run = ForecastRun(
         dataset_id=dataset.id,
@@ -451,6 +458,7 @@ async def create_run(
         retry_of_run_id=retry_of_run_id,
         unit=unit,
         batch_id=batch_id,
+        dataset_version_id=None if version is None else version.id,
     )
     session.add(run)
     await session.flush()
@@ -1271,7 +1279,9 @@ async def _execute(run_id: uuid.UUID) -> RunStatus:
         grouped = bool(run.group_by)
         parquet_path = Path(dataset.parquet_path or "")
         driver_candidates = _driver_candidates(run, dataset)
+        pinned = await lineage_service.pinned_input(session, run)
 
+    await lineage_service.verify_input(parquet_path, pinned)
     payload = await asyncio.to_thread(_build_payload, run, parquet_path, driver_candidates)
 
     try:

@@ -21,7 +21,7 @@ from app.schema.coverage import (
 from app.schema.recall import MAX_CONSIDERED, Recall, StoredMapping, recall
 from app.schema.resolve import apply_override, fingerprint_of, prepare, propose
 from app.schema.validation import ValidationReport, validate_canonical
-from app.services import dataset_service
+from app.services import dataset_service, lineage_service
 
 
 async def proposal_for(
@@ -105,6 +105,7 @@ async def accept(
         dataset.frequency = proposal.frequency
     dataset.run_defaults = dataset_service.run_defaults_from(proposal.as_dict())
     await session.flush()
+    await lineage_service.current_version(session, dataset)
 
     return proposal
 

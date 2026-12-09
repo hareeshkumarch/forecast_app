@@ -48,6 +48,7 @@ from app.schemas.forecast import (
     WhatIfSimulationRequest,
     WhatIfSimulationResponse,
 )
+from app.schemas.lineage import LineageRead
 from app.services import (
     accuracy_service,
     audit_service,
@@ -561,6 +562,7 @@ def _scorecard(
         tracking_signal=card.tracking_signal,
         drifted=card.is_drifted,
         series=[SeriesScoreRow.model_validate(row, from_attributes=True) for row in ranked[:limit]],
+        lineage=LineageRead.of(card.lineage),
     )
 
 

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationError
 from app.database.sample_data import HEADERS, generate_rows
+from app.models.entities import ActualsFeed
 from app.models.enums import GapFill, MeasureAggregation, PointKind, RunStatus
 from app.services import actuals_service as actuals
 from app.services import dataset_service, forecast_service, scoring_service
@@ -183,19 +184,26 @@ async def test_coverage_says_whether_the_interval_kept_its_promise(
     assert any(card.coverage == pytest.approx(value) for value in reachable), card.coverage
 
 
+async def _feed_of(session: AsyncSession, run_id: uuid.UUID) -> ActualsFeed:
+    run = await forecast_service.get_run(session, run_id)
+    assert run.actuals_feed_id is not None, "scoring names the feed it recorded into"
+    feed = await session.get(ActualsFeed, run.actuals_feed_id)
+    assert feed is not None
+    return feed
+
+
 async def test_scoring_records_the_reading_it_graded_against(
     session: AsyncSession, truncated_and_full: tuple[uuid.UUID, uuid.UUID]
 ) -> None:
     partial, full = truncated_and_full
     run_id = await _run_on(session, partial)
-    run = await forecast_service.get_run(session, run_id)
 
     card = await scoring_service.score_run(session, run_id, dataset_id=full)
     await session.commit()
 
     assert card.readings_recorded == HORIZON
 
-    believed = await actuals.current(session, run.dataset_id)
+    believed = await actuals.current(session, await _feed_of(session, run_id))
     points = await forecast_service.points_for_run(session, run_id)
     graded = {
         p.period: p.actual
@@ -227,7 +235,6 @@ async def test_a_restated_actual_is_appended_beside_the_first_reading(
 ) -> None:
     partial, full = truncated_and_full
     run_id = await _run_on(session, partial)
-    run = await forecast_service.get_run(session, run_id)
 
     first = await scoring_service.score_run(session, run_id, dataset_id=full)
     await session.commit()
@@ -238,14 +245,15 @@ async def test_a_restated_actual_is_appended_beside_the_first_reading(
 
     assert second.readings_recorded == first.readings_recorded
 
-    period = min(period for _, period in await actuals.current(session, run.dataset_id))
-    history = await actuals.revisions(session, run.dataset_id, actuals.TOTAL_KEY, period)
+    feed = await _feed_of(session, run_id)
+    period = min(period for _, period in await actuals.current(session, feed))
+    history = await actuals.revisions(session, feed, actuals.TOTAL_KEY, period)
 
     assert len(history) == 2, "the first reading survives the restatement"
     assert history[1].value == pytest.approx(history[0].value * RESTATEMENT_FACTOR, rel=1e-6)
     assert [row.source_dataset_id for row in history] == [full, restated]
 
-    as_first_read = await actuals.current(session, run.dataset_id, as_of=history[0].revised_at)
+    as_first_read = await actuals.current(session, feed, as_of=history[0].revised_at)
     assert as_first_read[(actuals.TOTAL_KEY, period)] == pytest.approx(history[0].value)
     assert first.actual_total == pytest.approx(second.actual_total / RESTATEMENT_FACTOR, rel=1e-6)
 
@@ -255,12 +263,11 @@ async def test_a_grouped_run_records_a_reading_per_combination(
 ) -> None:
     partial, full = truncated_and_full
     run_id = await _run_on(session, partial, grain=GRAIN)
-    run = await forecast_service.get_run(session, run_id)
 
     await scoring_service.score_run(session, run_id, dataset_id=full)
     await session.commit()
 
-    believed = await actuals.current(session, run.dataset_id)
+    believed = await actuals.current(session, await _feed_of(session, run_id))
     keys = {key for key, _ in believed}
 
     assert actuals.TOTAL_KEY in keys, "the top line is recorded alongside the combinations"

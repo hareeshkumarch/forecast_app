@@ -93,6 +93,12 @@ class ModelKind(StrEnum):
     ENSEMBLE = "ensemble"
 
 
+class ActualsCheck(StrEnum):
+    AGREES = "agrees"
+    DIFFERS = "differs"
+    NO_OVERLAP = "no_overlap"
+
+
 class MeasureAggregation(StrEnum):
     SUM = "sum"
     MEAN = "mean"

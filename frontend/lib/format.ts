@@ -89,6 +89,10 @@ export function formatRelativeTime(iso: string | null): string {
   return `${Math.floor(seconds / 86_400)}d ago`;
 }
 
+export function shortDigest(sha256: string): string {
+  return sha256.slice(0, 12);
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
