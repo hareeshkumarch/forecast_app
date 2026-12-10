@@ -1,36 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans, Instrument_Serif, Inter } from "next/font/google";
+import { GeistMono } from "geist/font/mono";
+import { GeistSans } from "geist/font/sans";
 import type { ReactNode } from "react";
 
 import "./globals.css";
 import { Providers } from "./providers";
-
-const inter = Inter({
-  subsets: ["latin"],
-  display: "swap",
-  variable: "--font-inter",
-});
-
-const instrumentSerif = Instrument_Serif({
-  subsets: ["latin"],
-  weight: "400",
-  display: "swap",
-  variable: "--font-display",
-});
-
-const plexSans = IBM_Plex_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  display: "swap",
-  variable: "--font-plex-sans",
-});
-
-const plexMono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
-  display: "swap",
-  variable: "--font-plex-mono",
-});
 
 export const metadata: Metadata = {
   title: "Forecast Hub",
@@ -40,10 +14,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f1f3ef" },
-    { media: "(prefers-color-scheme: dark)", color: "#111512" },
-  ],
+  themeColor: "#0c0c0e",
 };
 
 const THEME_BOOTSTRAP = `
@@ -51,14 +22,14 @@ const THEME_BOOTSTRAP = `
   try {
     var raw = localStorage.getItem("forecast_hub_prefs");
     var prefs = raw ? JSON.parse(raw) : {};
-    var choice = prefs.theme === "light" || prefs.theme === "dark" ? prefs.theme : "system";
+    var choice = prefs.theme === "light" || prefs.theme === "system" ? prefs.theme : "dark";
     var resolved = choice === "system"
       ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
       : choice;
     document.documentElement.dataset.theme = resolved;
     document.documentElement.dataset.density = prefs.density === "compact" ? "compact" : "comfortable";
   } catch (error) {
-    document.documentElement.dataset.theme = "light";
+    document.documentElement.dataset.theme = "dark";
     document.documentElement.dataset.density = "comfortable";
   }
 })();
@@ -68,7 +39,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${instrumentSerif.variable} ${plexSans.variable} ${plexMono.variable}`}
+      className={`${GeistSans.variable} ${GeistMono.variable}`}
       suppressHydrationWarning
     >
       <head>

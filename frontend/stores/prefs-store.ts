@@ -16,7 +16,7 @@ interface StoredPrefs {
 }
 
 const DEFAULTS: StoredPrefs = {
-  theme: "system",
+  theme: "dark",
   density: "comfortable",
   sidebarCollapsed: false,
   insightsCollapsed: false,
@@ -94,7 +94,7 @@ export const usePrefsStore = create<PrefsState>((set, get) => ({
   density: DEFAULTS.density,
   sidebarCollapsed: DEFAULTS.sidebarCollapsed,
   insightsCollapsed: DEFAULTS.insightsCollapsed,
-  resolvedTheme: "light",
+  resolvedTheme: "dark",
   hydrated: false,
   themeRevision: 0,
 

@@ -29,9 +29,9 @@ beforeEach(() => {
 });
 
 describe("stored preferences", () => {
-  it("defaults to following the system theme with the rail open", () => {
+  it("defaults to the dark theme with the rail open", () => {
     expect(readPrefs()).toEqual({
-      theme: "system",
+      theme: "dark",
       density: "comfortable",
       sidebarCollapsed: false,
       insightsCollapsed: false,
@@ -40,10 +40,10 @@ describe("stored preferences", () => {
 
   it("ignores a corrupted or unknown entry", () => {
     window.localStorage.setItem("forecast_hub_prefs", "{not json");
-    expect(readPrefs().theme).toBe("system");
+    expect(readPrefs().theme).toBe("dark");
 
     window.localStorage.setItem("forecast_hub_prefs", JSON.stringify({ theme: "neon" }));
-    expect(readPrefs().theme).toBe("system");
+    expect(readPrefs().theme).toBe("dark");
   });
 
   it("round-trips through the store", () => {

@@ -91,7 +91,7 @@ console.log("\nmotion in the product");
       }
       for (const rule of rules) {
         if (rule.type !== CSSRule.KEYFRAMES_RULE) continue;
-        if (!/^app-|^scape-|^grow-|^accuracy-/.test(rule.name)) continue;
+        if (!/^app-/.test(rule.name)) continue;
         for (const frame of rule.cssRules) {
           for (const prop of frame.style) {
             if (["width", "height", "top", "left", "margin", "padding"].includes(prop))
@@ -115,10 +115,10 @@ console.log("\nreduced motion in the product");
   await page.goto(`${BASE}/dashboard`, { waitUntil: "networkidle" });
   await page.waitForTimeout(700);
   const r = await page.evaluate(() => {
-    const faded = [...document.querySelectorAll(".stagger > *, .rise-in, .fade-in")].filter(
+    const faded = [...document.querySelectorAll(".stagger > *, .rise-in")].filter(
       (el) => +getComputedStyle(el).opacity < 0.99,
     ).length;
-    return { faded, total: document.querySelectorAll(".stagger > *, .rise-in, .fade-in").length };
+    return { faded, total: document.querySelectorAll(".stagger > *, .rise-in").length };
   });
   note(r.faded === 0, "everything is at full opacity on mount", `${r.faded}/${r.total} faded`);
   await page.close();

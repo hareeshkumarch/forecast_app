@@ -125,11 +125,11 @@ function NavLink({
       aria-current={active ? "page" : undefined}
       aria-label={item.label}
       className={cn(
-        "group relative flex h-11 items-center rounded-input px-2.5",
+        "group relative flex h-10 items-center rounded-chip px-2.5",
         "transition-colors duration-fast",
         active
-          ? "bg-accent-soft text-text-primary ring-1 ring-inset ring-accent-border"
-          : "text-text-secondary hover:bg-surface-muted hover:text-text-primary",
+          ? "bg-surface-muted text-text-primary"
+          : "text-text-secondary hover:bg-surface-muted/60 hover:text-text-primary",
       )}
     >
       <Icon

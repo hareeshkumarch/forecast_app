@@ -1,25 +1,25 @@
 import { formatCompact } from "@/lib/format";
 
 const FALLBACK = {
-  canvas: "#f1f3ef",
-  surface: "#fafbf9",
-  surfaceMuted: "#e6e9e4",
-  border: "#d8ddd7",
-  borderStrong: "#bcc4bc",
-  textPrimary: "#111512",
-  textSecondary: "#4e554e",
-  textMuted: "#7d847e",
-  accent: "#287b59",
-  accentSoft: "#dce9e1",
-  accentHover: "#175a3e",
-  accentDisabled: "#88aa99",
-  navy: "#151a16",
-  teal: "#5a9278",
-  gold: "#9c8760",
-  sand: "#a7b9aa",
-  positive: "#287b59",
-  negative: "#aa453f",
-  warning: "#8a6a31",
+  canvas: "#0c0c0e",
+  surface: "#131316",
+  surfaceMuted: "#1c1c20",
+  border: "#232327",
+  borderStrong: "#36363c",
+  textPrimary: "#ededef",
+  textSecondary: "#a0a0a8",
+  textMuted: "#7c7c84",
+  accent: "#ededef",
+  accentSoft: "#222226",
+  accentHover: "#ffffff",
+  accentDisabled: "#55555c",
+  navy: "#8a8a93",
+  teal: "#22b5ff",
+  gold: "#f5a524",
+  sand: "#a0a0a8",
+  positive: "#2fe07a",
+  negative: "#ff4f6e",
+  warning: "#f5a524",
 } as const;
 
 const VARIABLES: Record<keyof typeof FALLBACK, string> = {
@@ -64,10 +64,10 @@ export function chartColors(): ChartPalette {
 }
 
 export function categoricalPalette(colors: ChartPalette = chartColors()): string[] {
-  return [colors.navy, colors.accent, colors.teal, colors.sand, colors.textSecondary];
+  return [colors.accent, colors.teal, colors.gold, colors.positive, colors.negative, colors.navy];
 }
 
-const RAMP_KEYS = ["accentDisabled", "teal", "accent", "accentHover"] as const;
+const RAMP_KEYS = ["borderStrong", "textMuted", "textSecondary", "accent"] as const;
 
 export function sequentialRamp(colors: ChartPalette = chartColors()): string[] {
   return RAMP_KEYS.map((key) => colors[key]);
@@ -89,7 +89,7 @@ export const ROUTE_MARKS = {
 export type RouteKey = keyof typeof ROUTE_MARKS;
 
 const FONT_FAMILY =
-  'var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  'var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 export function tooltipStyle(colors: ChartPalette = chartColors()) {
   return {
@@ -97,7 +97,7 @@ export function tooltipStyle(colors: ChartPalette = chartColors()) {
     borderColor: colors.border,
     borderWidth: 1,
     padding: [8, 10] as [number, number],
-    extraCssText: "border-radius:2px;box-shadow:var(--shadow-popover);",
+    extraCssText: "border-radius:6px;box-shadow:var(--shadow-popover);",
     textStyle: { fontFamily: FONT_FAMILY, fontSize: 11, color: colors.textPrimary },
   };
 }

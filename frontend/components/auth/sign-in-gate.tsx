@@ -67,20 +67,15 @@ export function SignInPrompt() {
 
   return (
     <AuthScreen>
+      <h1 className="sr-only">Sign in to Forecast Hub</h1>
       <div className="flex items-center gap-2.5">
-        <Mark size={30} />
-        <span className="text-heading font-semibold tracking-[-0.02em] text-text-primary">
+        <Mark size={22} />
+        <span className="text-[15px] font-semibold uppercase tracking-[0.14em] text-text-primary">
           Forecast Hub
         </span>
       </div>
-
-      <h1 className="mt-7 text-[1.55rem] font-semibold leading-[1.2] tracking-[-0.025em] text-text-primary">
-        Plan against a forecast
-        <br />
-        you can question.
-      </h1>
-      <p className="mt-2.5 text-meta leading-relaxed text-text-secondary">
-        Sign in to reach your datasets, runs and connectors.
+      <p className="mt-4 text-[14px] text-text-secondary">
+        Forecast, compare and plan against demand
       </p>
 
       <button
@@ -88,9 +83,9 @@ export function SignInPrompt() {
         onClick={() => void start()}
         disabled={busy}
         className={cn(
-          "mt-7 inline-flex h-11 w-full items-center justify-center gap-3 rounded-input",
-          "border border-border-strong bg-surface text-meta font-medium text-text-primary",
-          "transition-colors duration-fast hover:border-accent-border hover:bg-surface-muted",
+          "mt-9 inline-flex h-12 w-full items-center justify-center gap-3 rounded-input",
+          "border border-border-strong bg-transparent text-[15px] font-medium text-text-primary",
+          "transition-colors duration-fast hover:border-text-muted hover:bg-surface-muted",
           "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2",
           "focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-60",
         )}
@@ -105,7 +100,7 @@ export function SignInPrompt() {
         </p>
       ) : null}
 
-      <p className="mt-6 border-t border-border pt-4 text-caption leading-relaxed text-text-muted">
+      <p className="mt-7 text-caption leading-relaxed text-text-muted">
         New accounts are reviewed before they can see anything. You will be told when yours is
         approved.
       </p>
@@ -115,19 +110,10 @@ export function SignInPrompt() {
 
 function AuthScreen({ children }: { children: ReactNode }) {
   return (
-    <div className="relative flex min-h-[100dvh] w-full items-start justify-center overflow-hidden bg-canvas px-5 pt-[14vh]">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute left-1/2 top-0 h-[420px] w-[820px] -translate-x-1/2 -translate-y-1/3 rounded-full opacity-[0.55] blur-3xl"
-        style={{
-          background:
-            "radial-gradient(closest-side, var(--accent-soft), transparent 72%)",
-        }}
-      />
-      <div className="relative w-full max-w-[26rem]">
-        <div className="rounded-card border border-border bg-surface p-7 shadow-[var(--shadow-panel,0_1px_2px_rgba(0,0,0,0.04))]">
-          {children}
-        </div>
+    <div className="flex min-h-[100dvh] w-full items-center justify-center bg-canvas px-5 py-12">
+      <div className="w-full max-w-[28rem] rounded-card border border-border bg-canvas p-8 sm:p-12">
+        {children}
+        <p className="mt-12 text-caption text-text-muted">© {new Date().getFullYear()} Forecast Hub</p>
       </div>
     </div>
   );

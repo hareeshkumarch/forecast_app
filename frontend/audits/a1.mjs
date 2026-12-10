@@ -11,12 +11,6 @@ const failures = [];
 for (const width of WIDTHS) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   await page.goto(BASE, { waitUntil: "networkidle" });
-  await page.addStyleTag({
-    content:
-      ".reveal{opacity:1 !important;transform:none !important;filter:none !important}" +
-      ".scroll-pin{position:static !important}" +
-      ".pipeline-detail{grid-template-rows:1fr !important;opacity:1 !important}",
-  });
   await page.waitForTimeout(120);
 
   const blocks = await page.evaluate(() => {

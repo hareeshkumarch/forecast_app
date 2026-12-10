@@ -68,7 +68,7 @@ const survey = async (theme) => {
         return ground;
       };
 
-      const root = document.querySelector(".forecast-landing");
+      const root = document.body;
       const readable = [];
       const grounds = new Map();
 
