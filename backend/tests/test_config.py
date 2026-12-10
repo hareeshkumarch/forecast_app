@@ -90,7 +90,7 @@ def test_metric_weights_that_rank_nothing_are_refused() -> None:
         ("ensemble_max_members", 1),
         ("ensemble_min_improvement", 1.0),
         ("divergence_sigmas", 0.0),
-        ("gbm_learning_rate", 0.0),
+        ("min_gbm_rows", 1),
         ("api_max_page_size", 0),
         ("tuning_min_validation_rows", 1),
         ("llm_temperature", 2.5),

@@ -24,11 +24,6 @@ DECISIVE_SETTINGS = (
     "tuning_max_evaluations",
     "tuning_min_validation_rows",
     "min_gbm_rows",
-    "sarimax_order_p",
-    "sarimax_order_d",
-    "sarimax_order_q",
-    "gbm_max_depth",
-    "gbm_learning_rate",
     "fiscal_year_start_month",
 )
 

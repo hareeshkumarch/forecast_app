@@ -35,8 +35,19 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-forecasting}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forecasting}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-forecasting}
+    # No default password. `:?` cannot enforce this: compose interpolates every
+    # service, profile or not, so it would also stop the Supabase path.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$${POSTGRES_PASSWORD}" ]; then
+          echo "POSTGRES_PASSWORD must be set to run the localdb profile." >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh postgres
     # Deliberately no `ports:`. The database is reachable over the compose
     # network and from nowhere else — there is no security group rule that
     # would make 5432 safe on a public instance.
@@ -83,8 +94,8 @@ services:
       SUPABASE_DB_URL: ${SUPABASE_DB_URL:-}
       SUPABASE_URL: ${SUPABASE_URL:-}
       SUPABASE_DB_PASSWORD: ${SUPABASE_DB_PASSWORD:-}
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-forecasting}:${POSTGRES_PASSWORD:-forecasting}@postgres:5432/${POSTGRES_DB:-forecasting}
-      SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-forecasting}:${POSTGRES_PASSWORD:-forecasting}@postgres:5432/${POSTGRES_DB:-forecasting}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-forecasting}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-forecasting}
+      SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-forecasting}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-forecasting}
       # Must be false whenever APP_ENV=production — config.py raises on the
       # combination and the API will not start. That is deliberate: a
       # half-reachable Supabase would otherwise split writes onto a local node
@@ -154,6 +165,10 @@ services:
       # cores — every fit slower than it would have been alone, worst for
       # whatever started last.
       FORECAST_BLAS_THREADS: ${FORECAST_BLAS_THREADS:-1}
+      # Fit and tuning budgets. Unnamed here, the values in .env never reach the container.
+      FORECAST_CANDIDATE_BUDGET_SECONDS: ${FORECAST_CANDIDATE_BUDGET_SECONDS:-60}
+      FORECAST_FIT_BUDGET_SECONDS: ${FORECAST_FIT_BUDGET_SECONDS:-180}
+      TUNING_MAX_EVALUATIONS: ${TUNING_MAX_EVALUATIONS:-24}
       # Off by default here, unlike the dev compose. Seeding writes a demo
       # dataset into whatever this deployment calls its store of record, and
       # on this file that is somebody's real Supabase project. A default that

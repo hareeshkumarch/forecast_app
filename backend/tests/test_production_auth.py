@@ -204,3 +204,55 @@ async def test_an_approved_account_gets_through(client, session) -> None:
     response = await client.get("/api/datasets", headers=_bearer(subject, email))
 
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+asyncpg://forecasting:@postgres:5432/forecasting",
+        "postgresql+asyncpg://forecasting:forecasting@postgres:5432/forecasting",
+        "postgresql+asyncpg://forecasting@postgres:5432/forecasting",
+    ],
+)
+def test_production_refuses_a_local_database_without_its_own_password(url: str) -> None:
+    with pytest.raises(ValidationError, match="POSTGRES_PASSWORD"):
+        _production(database_url=url)
+
+
+def test_production_starts_on_a_local_database_with_a_real_password() -> None:
+    _production(database_url="postgresql+asyncpg://forecasting:9f2c7d1e@postgres:5432/forecasting")
+
+
+def test_the_supabase_path_never_reads_the_local_password() -> None:
+    _production(
+        database_url="postgresql+asyncpg://forecasting:@postgres:5432/forecasting",
+        supabase_db_url="postgresql://postgres:secret@db.abcdefgh.supabase.co:5432/postgres",
+    )
+
+
+def test_the_production_compose_file_has_no_default_database_password() -> None:
+    body = (DEPLOY / "docker-compose.prod.yml").read_text()
+
+    assert "POSTGRES_PASSWORD:-forecasting" not in body
+    assert 'if [ -z "$${POSTGRES_PASSWORD}" ]' in body
+
+
+def test_every_documented_setting_reaches_the_production_backend() -> None:
+    documented = set(
+        re.findall(
+            r"^#?\s?([A-Z][A-Z0-9_]*)=",
+            (DEPLOY / "env.production.example").read_text(),
+            re.MULTILINE,
+        )
+    )
+    known = {(field.alias or name).upper() for name, field in config.Settings.model_fields.items()}
+    body = (DEPLOY / "docker-compose.prod.yml").read_text()
+    missing = sorted(name for name in documented & known if f"{name}:" not in body)
+
+    assert not missing, f"documented but never passed to the backend: {', '.join(missing)}"
+    for name in (
+        "FORECAST_CANDIDATE_BUDGET_SECONDS",
+        "FORECAST_FIT_BUDGET_SECONDS",
+        "TUNING_MAX_EVALUATIONS",
+    ):
+        assert f"{name}: ${{{name}:-" in body

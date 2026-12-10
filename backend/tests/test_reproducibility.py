@@ -140,3 +140,30 @@ class TestProvenanceIsRecorded:
 
     def test_the_commit_is_resolved_once_and_cached(self) -> None:
         assert code_version() == code_version()
+
+
+def test_every_decisive_setting_is_one_the_engine_actually_reads() -> None:
+    import inspect
+    from pathlib import Path
+
+    from app.core.config import Settings
+
+    app_root = Path(__file__).resolve().parents[1] / "app"
+    source = "\n".join(
+        path.read_text()
+        for path in app_root.rglob("*.py")
+        if path.name not in {"config.py", "provenance.py"}
+    )
+    read_through = {
+        name: inspect.getsource(member.fget)
+        for name, member in inspect.getmembers(Settings)
+        if isinstance(member, property) and f"settings.{name}" in source
+    }
+    unread = [
+        name
+        for name in DECISIVE_SETTINGS
+        if f"settings.{name}" not in source
+        and not any(f"self.{name}" in body for body in read_through.values())
+    ]
+
+    assert not unread, f"recorded in provenance but never applied: {', '.join(unread)}"

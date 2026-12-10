@@ -12,6 +12,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.core.secrets import hydrate
 
 
+def _default_postgres_password(url: str) -> bool:
+    parsed = urlparse(url)
+    return parsed.scheme.startswith("postgresql") and parsed.password in (None, "", "forecasting")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
@@ -174,11 +179,6 @@ class Settings(BaseSettings):
     metric_weight_rmse: float = Field(default=0.20, ge=0.0, le=1.0)
     interval_weight: float = Field(default=0.15, ge=0.0, le=1.0)
 
-    sarimax_order_p: int = Field(default=1, ge=0, le=5)
-    sarimax_order_d: int = Field(default=1, ge=0, le=2)
-    sarimax_order_q: int = Field(default=1, ge=0, le=5)
-    gbm_max_depth: int = Field(default=3, ge=1, le=10)
-    gbm_learning_rate: float = Field(default=0.06, gt=0.0, le=1.0)
     min_gbm_rows: int = Field(default=8, ge=2)
 
     tuning_max_evaluations: int = Field(default=24, ge=1, le=500)
@@ -262,6 +262,11 @@ class Settings(BaseSettings):
                 )
             if "*" in self.cors_origins:
                 raise ValueError("CORS_ORIGINS cannot contain '*' in production.")
+            if not self.supabase_dsn and _default_postgres_password(self.database_url):
+                raise ValueError(
+                    "DATABASE_URL needs its own password in production when Supabase is not "
+                    "configured: set POSTGRES_PASSWORD for the localdb profile."
+                )
             if not self.auth_enabled:
                 raise ValueError(
                     "AUTH_ENABLED must be true in production: with it off every guarded route "

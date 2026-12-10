@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 
@@ -321,7 +321,7 @@ def _numeric_dates(series: pl.Series, *, name_suggests_date: bool) -> DateParse 
 
     if low >= EPOCH_MIN and high <= EPOCH_MAX:
         values = whole.map_elements(
-            lambda s: datetime.utcfromtimestamp(int(s)).date() if s is not None else None,
+            lambda s: datetime.fromtimestamp(int(s), tz=UTC).date() if s is not None else None,
             return_dtype=pl.Date,
         )
         return DateParse(values.rename(series.name), "Unix seconds", int(values.drop_nulls().len()))

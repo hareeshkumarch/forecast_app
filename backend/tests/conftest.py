@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import os
 import tempfile
 from collections.abc import AsyncIterator
@@ -26,7 +27,36 @@ from app.database.base import Base  # noqa: E402
 from app.database.session import SessionFactory, engine  # noqa: E402
 from app.main import app  # noqa: E402
 
-if _SQLITE_DB is not None:
+
+def _removed(path: Path) -> bool:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+class _SqliteFiles:
+    def __init__(self, first: Path) -> None:
+        self.current = first
+        self.retired: list[Path] = []
+        self._generation = itertools.count(1)
+
+    def rotate(self) -> None:
+        self.retired.extend(
+            self.current.with_name(self.current.name + s) for s in ("", "-wal", "-shm")
+        )
+        self.current = self.current.with_name(f"test-{next(self._generation)}.db")
+        self.retired = [path for path in self.retired if not _removed(path)]
+
+    def route(self, _dialect, _record, cargs, _cparams) -> None:
+        cargs[0] = self.current.as_posix()
+
+
+_SQLITE_FILES = _SqliteFiles(_SQLITE_DB) if _SQLITE_DB is not None else None
+
+if _SQLITE_FILES is not None:
+    event.listen(engine.sync_engine, "do_connect", _SQLITE_FILES.route)
 
     @event.listens_for(engine.sync_engine, "connect")
     def _journal_in_memory(dbapi_connection, _record) -> None:
@@ -86,14 +116,13 @@ def _process_wide_state_starts_fresh():
 async def _reset_schema() -> None:
     await engine.dispose()
 
-    if _SQLITE_DB is None:
+    if _SQLITE_FILES is None:
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.drop_all)
             await connection.run_sync(Base.metadata.create_all)
         return
 
-    for suffix in ("", "-wal", "-shm"):
-        _SQLITE_DB.with_name(_SQLITE_DB.name + suffix).unlink(missing_ok=True)
+    _SQLITE_FILES.rotate()
 
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)

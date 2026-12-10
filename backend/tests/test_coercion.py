@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+import time
+from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 import pytest
@@ -98,10 +99,19 @@ def test_a_bare_number_is_not_a_date_just_because_it_could_be() -> None:
     assert parse_dates(pl.Series("revenue", serials), name_suggests_date=False) is None
 
 
-def test_unix_seconds_are_dates_when_the_column_says_so() -> None:
-    stamps = [int(datetime(d.year, d.month, d.day).timestamp()) for d in DAYS]
+@pytest.mark.parametrize("zone", ["UTC", "Etc/GMT-14"])
+def test_unix_seconds_are_dates_when_the_column_says_so(zone: str, monkeypatch) -> None:
+    if not hasattr(time, "tzset"):
+        pytest.skip("switching the process timezone needs time.tzset")
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        stamps = [int(datetime(d.year, d.month, d.day, tzinfo=UTC).timestamp()) for d in DAYS]
 
-    assert _dates(stamps, name_suggests_date=True)[0] == date(2024, 1, 1)
+        assert _dates(stamps, name_suggests_date=True)[:3] == DAYS[:3]
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_quarters_and_iso_weeks_are_periods_too() -> None:
