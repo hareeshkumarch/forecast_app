@@ -6,6 +6,7 @@ import json
 import logging
 import sys
 import time
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -25,6 +26,8 @@ from app.forecasting.frequency import (
 )
 from app.forecasting.metrics import mase_scale
 from app.models.enums import ForecastFrequency
+from benchmarks.pooled import NAME as POOLED
+from benchmarks.pooled import History, pooled_forecasts
 
 PROTOCOL = "historical-v1"
 CONFIDENCE_LEVEL = 0.8
@@ -34,6 +37,7 @@ DEFAULT_CHALLENGERS = ("theta", "ets")
 BASELINES = ("last_value", "seasonal_repeat")
 INCUMBENT = "incumbent"
 WMAPE_DEMAND = frozenset({"smooth", "erratic"})
+SPARSE_DEMAND = frozenset({"intermittent", "lumpy"})
 
 HORIZONS = {
     ForecastFrequency.DAILY: 28,
@@ -43,6 +47,11 @@ HORIZONS = {
 }
 
 MACRO_SERIES = ("realgdp", "realcons", "realinv", "realgovt", "realdpi", "cpi", "m1", "unemp")
+PANEL_SEED = 20261209
+PANEL_MONTHS = 96
+PANEL_START = date(2017, 1, 1)
+PANEL_SERIES = (("dense", 12), ("sparse", 8), ("short", 8))
+
 MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 
 
@@ -82,6 +91,7 @@ class Method:
     name: str
     candidate_models: tuple[str, ...] | None = None
     baseline: str | None = None
+    shared: bool = False
 
 
 @dataclass(slots=True)
@@ -89,6 +99,7 @@ class Forecast:
     method: str
     series: str
     demand: str
+    history: str
     holdout: bool
     actual: np.ndarray
     scale: float
@@ -103,6 +114,7 @@ class Row:
     method: str
     step: int | None
     demand: str
+    history: str
     planned: int
     evaluated: int
     bias_pct: float | None
@@ -120,6 +132,7 @@ class Row:
             "method": self.method,
             "step": self.step,
             "demand": self.demand,
+            "history": self.history,
             "planned": self.planned,
             "evaluated": self.evaluated,
             "evaluation_coverage_pct": round(self.evaluation_coverage_pct, 2),
@@ -138,6 +151,7 @@ class Evaluation:
     methods: list[Method]
     cutoffs: list[Cutoff] = field(default_factory=list)
     demand: dict[str, str] = field(default_factory=dict)
+    history: dict[str, str] = field(default_factory=dict)
     forecasts: list[Forecast] = field(default_factory=list)
     failures: dict[str, int] = field(default_factory=lambda: defaultdict(int))
 
@@ -194,6 +208,48 @@ def public_corpus() -> Corpus:
             "Recorded public-domain series shipped with statsmodels: US quarterly macro "
             "aggregates, Mauna Loa CO2 by month and El Nino sea temperature by month. None "
             "of them was used to tune the engine."
+        ),
+        series=tuple(series),
+    )
+
+
+def panel_corpus() -> Corpus:
+    rng = np.random.default_rng(PANEL_SEED)
+    t = np.arange(PANEL_MONTHS, dtype=float)
+    months = t % 12
+    shape = (
+        0.2 * np.sin(2 * np.pi * (months - 3) / 12) + 0.15 * (months == 10) + 0.35 * (months == 11)
+    )
+    periods = tuple(
+        add_periods(PANEL_START, index, ForecastFrequency.MONTHLY) for index in range(PANEL_MONTHS)
+    )
+    series: list[Series] = []
+    for kind, count in PANEL_SERIES:
+        for index in range(count):
+            path = np.exp(rng.normal(0.003, 0.004) * t) * (1 + rng.uniform(0.6, 1.4) * shape)
+            if kind == "sparse":
+                values = rng.poisson(rng.uniform(0.15, 1.2) * path).astype(float)
+            else:
+                level = float(np.exp(rng.normal(6.0, 0.7)))
+                noise = rng.normal(0.0, rng.uniform(0.05, 0.12), PANEL_MONTHS)
+                values = np.maximum(level * path * (1 + noise), 0.0)
+            kept = int(rng.integers(24, 31)) if kind == "short" else PANEL_MONTHS
+            series.append(
+                Series(
+                    key=f"panel/{kind}-{index + 1:02d}",
+                    frequency=ForecastFrequency.MONTHLY,
+                    periods=periods[-kept:],
+                    values=tuple(float(value) for value in values[-kept:]),
+                )
+            )
+    return Corpus(
+        name="panel",
+        note=(
+            f"Synthetic, seed {PANEL_SEED}: {PANEL_MONTHS} months of related series that share "
+            "one seasonal shape with their own level, growth and noise. Twelve are dense, eight "
+            "are sparse counts and eight were launched within the last 24 to 30 months. It "
+            "shows what pooling can learn where series really are related; your own history "
+            "is the evidence that counts."
         ),
         series=tuple(series),
     )
@@ -264,10 +320,19 @@ def cutoffs_for(series: Series, horizon: int, origins: int) -> list[Cutoff]:
     ]
 
 
-def default_methods(challengers: Iterable[str] = DEFAULT_CHALLENGERS) -> list[Method]:
+def history_class(observations: int, demand: str, frequency: ForecastFrequency) -> str:
+    if observations < 2 * SEASONAL_PERIODS[frequency]:
+        return "short"
+    return "sparse" if demand in SPARSE_DEMAND else "dense"
+
+
+def default_methods(
+    challengers: Iterable[str] = DEFAULT_CHALLENGERS, *, pooled: bool = False
+) -> list[Method]:
     return [
         Method(INCUMBENT),
         *[Method(name, candidate_models=(name,)) for name in challengers],
+        *([Method(POOLED, shared=True)] if pooled else []),
         *[Method(name, baseline=name) for name in BASELINES],
     ]
 
@@ -293,6 +358,7 @@ def evaluate(
     progress: bool = False,
 ) -> Evaluation:
     evaluation = Evaluation(corpus=corpus, origins=origins, methods=methods)
+    shared: dict[tuple[ForecastFrequency, date, int], tuple[dict[str, np.ndarray], float]] = {}
     for series in corpus.series:
         steps = horizon_for(series, horizon)
         values = np.asarray(series.values, dtype=float)
@@ -302,6 +368,8 @@ def evaluate(
         evaluation.cutoffs.extend(planned)
         demand = profile_series(values[: planned[-1].observations], series.frequency).demand_class
         evaluation.demand[series.key] = demand
+        history = history_class(planned[-1].observations, demand, series.frequency)
+        evaluation.history[series.key] = history
         period = SEASONAL_PERIODS[series.frequency]
 
         for cutoff in planned:
@@ -313,6 +381,7 @@ def evaluate(
                     method=method.name,
                     series=series.key,
                     demand=demand,
+                    history=history,
                     holdout=cutoff.holdout,
                     actual=actual,
                     scale=scale,
@@ -321,6 +390,8 @@ def evaluate(
                     forecast.predicted = last_value(train, steps)
                 elif method.baseline == "seasonal_repeat":
                     forecast.predicted = seasonal_repeat(train, steps, period)
+                elif method.shared:
+                    _shared(forecast, method, corpus, series, cutoff, steps, shared, evaluation)
                 else:
                     _engine(forecast, method, series, cutoff, train, steps, max_folds, evaluation)
                 evaluation.forecasts.append(forecast)
@@ -370,13 +441,52 @@ def _engine(
     forecast.upper = np.asarray(result.upper_bound[:steps], dtype=float)
 
 
+def _shared(
+    forecast: Forecast,
+    method: Method,
+    corpus: Corpus,
+    series: Series,
+    cutoff: Cutoff,
+    steps: int,
+    fits: dict[tuple[ForecastFrequency, date, int], tuple[dict[str, np.ndarray], float]],
+    evaluation: Evaluation,
+) -> None:
+    key = (series.frequency, cutoff.train_through, steps)
+    if key not in fits:
+        started = time.perf_counter()
+        histories = [
+            History(other.key, other.periods[:seen], np.asarray(other.values[:seen], dtype=float))
+            for other in corpus.series
+            if other.frequency is series.frequency
+            and (seen := bisect_right(other.periods, cutoff.train_through)) >= 2
+        ]
+        try:
+            predicted = pooled_forecasts(histories, series.frequency, steps)
+        except Exception:
+            predicted = {}
+        fits[key] = (predicted, (time.perf_counter() - started) / max(1, len(histories)))
+    predicted, seconds = fits[key]
+    if series.key not in predicted:
+        evaluation.failures[method.name] += 1
+        return
+    forecast.predicted = predicted[series.key]
+    forecast.seconds = seconds
+
+
 def summarise(
-    forecasts: Iterable[Forecast], method: str, *, step: int | None = None, demand: str = "all"
+    forecasts: Iterable[Forecast],
+    method: str,
+    *,
+    step: int | None = None,
+    demand: str = "all",
+    history: str = "all",
 ) -> Row:
     chosen = [
         forecast
         for forecast in forecasts
-        if forecast.method == method and (demand == "all" or forecast.demand == demand)
+        if forecast.method == method
+        and (demand == "all" or forecast.demand == demand)
+        and (history == "all" or forecast.history == history)
     ]
     planned = evaluated = 0
     errors: list[float] = []
@@ -413,6 +523,7 @@ def summarise(
         method=method,
         step=step,
         demand=demand,
+        history=history,
         planned=planned,
         evaluated=evaluated,
         bias_pct=float(np.sum(errors)) / volume * 100.0 if volume else None,
@@ -428,6 +539,7 @@ def section(evaluation: Evaluation, *, holdout: bool) -> dict[str, list[dict[str
     names = [method.name for method in evaluation.methods]
     longest = max((forecast.actual.size for forecast in forecasts), default=0)
     demands = sorted({forecast.demand for forecast in forecasts})
+    histories = sorted({forecast.history for forecast in forecasts})
     return {
         "overall": [summarise(forecasts, name).as_dict() for name in names],
         "by_horizon": [
@@ -438,6 +550,11 @@ def section(evaluation: Evaluation, *, holdout: bool) -> dict[str, list[dict[str
         "by_demand": [
             summarise(forecasts, name, demand=demand).as_dict()
             for demand in demands
+            for name in names
+        ],
+        "by_history": [
+            summarise(forecasts, name, history=history).as_dict()
+            for history in histories
             for name in names
         ],
     }
@@ -461,6 +578,7 @@ def report(evaluation: Evaluation, *, horizon: int | None, max_folds: int) -> di
         },
         "methods": [method.name for method in evaluation.methods],
         "demand": dict(sorted(evaluation.demand.items())),
+        "history": dict(sorted(evaluation.history.items())),
         "cutoffs": [
             {
                 "series": cutoff.series,
@@ -486,11 +604,16 @@ def verdict(overall: list[dict[str, object]]) -> dict[str, object]:
         if name in BASELINES and isinstance(value, float)
     }
     if not isinstance(incumbent, float) or not baselines:
-        return {"skill_vs_best_baseline": None, "best_baseline": None}
+        return {"skill_vs_best_baseline": None, "best_baseline": None, "skill_vs_incumbent": {}}
     best = min(baselines, key=lambda name: baselines[name])
     return {
         "best_baseline": best,
         "skill_vs_best_baseline": round(1.0 - incumbent / baselines[best], 4),
+        "skill_vs_incumbent": {
+            name: round(1.0 - value / incumbent, 4)
+            for name, value in errors.items()
+            if name != INCUMBENT and isinstance(value, float) and incumbent > 0
+        },
     }
 
 
@@ -538,6 +661,7 @@ def render(report_: dict[str, object]) -> str:
         lines += ["", title.upper(), _table(block["overall"], "method")]
         lines += ["", f"{title}: scaled error by step", _by_step(block["by_horizon"])]
         lines += ["", f"{title}: by demand type", _table(block["by_demand"], "demand")]
+        lines += ["", f"{title}: by history", _table(block["by_history"], "history")]
     verdict_ = report_["verdict"]
     assert isinstance(verdict_, dict)
     if verdict_.get("best_baseline"):
@@ -547,18 +671,21 @@ def render(report_: dict[str, object]) -> str:
             f"{float(verdict_['skill_vs_best_baseline']) * 100:+.1f}% "
             "(positive means a smaller scaled error)",
         ]
+        for name, skill in dict(verdict_.get("skill_vs_incumbent") or {}).items():
+            lines.append(f"  {name:18} against the incumbent: {float(skill) * 100:+.1f}%")
     return "\n".join(lines)
 
 
 def _table(rows: list[dict[str, object]], lead: str) -> str:
+    segmented = lead in ("demand", "history")
     header = (
-        f"{'demand' if lead == 'demand' else '':10} {'method':18} {'evaluated':>11} "
+        f"{lead if segmented else '':10} {'method':18} {'evaluated':>11} "
         f"{'bias %':>8} {'scaled':>8} {'wMAPE %':>8} {'cover %':>8} {'fit s':>7}"
     )
     lines = [header]
     for row in rows:
         lines.append(
-            f"{str(row['demand']) if lead == 'demand' else '':10} {row['method']!s:18} "
+            f"{str(row[lead]) if segmented else '':10} {row['method']!s:18} "
             f"{row['evaluated']:>5}/{row['planned']:<5} "
             f"{_cell(row['bias_pct'], 2):>8} {_cell(row['scaled_error'], 3):>8} "
             f"{_cell(row['wmape_pct'], 2):>8} {_cell(row['interval_coverage_pct'], 1):>8} "
@@ -597,7 +724,11 @@ def main() -> int:
             "the last-value and seasonal-repeat baselines are scored at the same cutoffs."
         )
     )
-    parser.add_argument("--corpus", type=Path, help="CSV or Parquet of your own history")
+    parser.add_argument(
+        "--corpus",
+        default="public",
+        help="public, panel, or the path of a CSV or Parquet of your own history",
+    )
     parser.add_argument("--time", default="date", help="time column of --corpus")
     parser.add_argument("--value", default="value", help="value column of --corpus")
     parser.add_argument("--series", default="", help="comma-separated series key columns")
@@ -614,6 +745,11 @@ def main() -> int:
         default=",".join(DEFAULT_CHALLENGERS),
         help="comma-separated models to force one at a time",
     )
+    parser.add_argument(
+        "--pooled",
+        action="store_true",
+        help="add one boosting model trained across every series of a frequency",
+    )
     parser.add_argument("--against", type=Path, help="an earlier --json report to compare with")
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
     args = parser.parse_args()
@@ -622,17 +758,21 @@ def main() -> int:
             handler.setStream(sys.stderr)
 
     corpus = (
-        file_corpus(
-            args.corpus,
+        public_corpus()
+        if args.corpus == "public"
+        else panel_corpus()
+        if args.corpus == "panel"
+        else file_corpus(
+            Path(args.corpus),
             time_column=args.time,
             value_column=args.value,
             series_columns=[column for column in args.series.split(",") if column],
             frequency=ForecastFrequency(args.frequency),
         )
-        if args.corpus
-        else public_corpus()
     )
-    methods = default_methods(name for name in args.challengers.split(",") if name)
+    methods = default_methods(
+        (name for name in args.challengers.split(",") if name), pooled=args.pooled
+    )
     evaluation = evaluate(
         corpus,
         methods=methods,

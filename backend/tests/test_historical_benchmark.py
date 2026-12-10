@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
@@ -8,8 +9,9 @@ import pytest
 
 from app.forecasting.frequency import add_periods
 from app.models.enums import ForecastFrequency
-from benchmarks import historical
+from benchmarks import historical, pooled
 from benchmarks.historical import INCUMBENT, Corpus, Forecast, Method, Series
+from benchmarks.pooled import History, pooled_forecasts
 
 MONTHLY = ForecastFrequency.MONTHLY
 HORIZON = 3
@@ -74,9 +76,13 @@ def test_the_baselines_repeat_the_last_value_and_the_last_season() -> None:
 def test_a_summary_counts_what_could_not_be_evaluated_and_skips_wmape_for_lumpy_demand() -> None:
     actual = np.asarray([10.0, 20.0])
     forecasts = [
-        Forecast("m", "a", "smooth", True, actual, 5.0, predicted=np.asarray([12.0, 18.0])),
-        Forecast("m", "b", "smooth", True, actual, 5.0),
-        Forecast("m", "c", "lumpy", True, actual, 5.0, predicted=np.asarray([10.0, 30.0])),
+        Forecast(
+            "m", "a", "smooth", "dense", True, actual, 5.0, predicted=np.asarray([12.0, 18.0])
+        ),
+        Forecast("m", "b", "smooth", "short", True, actual, 5.0),
+        Forecast(
+            "m", "c", "lumpy", "sparse", True, actual, 5.0, predicted=np.asarray([10.0, 30.0])
+        ),
     ]
 
     overall = historical.summarise(forecasts, "m")
@@ -88,6 +94,9 @@ def test_a_summary_counts_what_could_not_be_evaluated_and_skips_wmape_for_lumpy_
 
     lumpy = historical.summarise(forecasts, "m", demand="lumpy")
     assert lumpy.wmape_pct is None and lumpy.scaled_error == pytest.approx(1.0)
+
+    short = historical.summarise(forecasts, "m", history="short")
+    assert (short.planned, short.evaluated) == (2, 0)
 
     second = historical.summarise(forecasts, "m", step=2)
     assert (second.planned, second.evaluated) == (3, 2)
@@ -122,10 +131,17 @@ def test_the_benchmark_scores_every_method_at_the_same_cutoffs() -> None:
         assert steps == {1, 2, 3}
         lumpy = [row for row in block["by_demand"] if row["demand"] == "lumpy"]
         assert lumpy and all(row["wmape_pct"] is None for row in lumpy)
+        assert {row["history"] for row in block["by_history"]} == {"dense", "sparse"}
 
+    assert result["history"] == {"shop/lumpy": "sparse", "shop/smooth": "dense"}
     assert result["verdict"]["best_baseline"] in historical.BASELINES
+    assert set(result["verdict"]["skill_vs_incumbent"]) == {
+        "naive",
+        "last_value",
+        "seasonal_repeat",
+    }
     text = historical.render(result)
-    assert "OUTER HOLDOUT" in text and "by demand type" in text
+    assert "OUTER HOLDOUT" in text and "by demand type" in text and "by history" in text
 
 
 def test_reports_compare_only_on_the_same_data_and_protocol() -> None:
@@ -180,3 +196,91 @@ def test_the_public_corpus_is_recorded_history() -> None:
     gdp = corpus.series[keys.index("us-macro/realgdp")]
     assert gdp.periods[0] == date(1959, 1, 1) and gdp.values[0] == pytest.approx(2710.349)
     assert corpus.digest == historical.public_corpus().digest
+
+
+def _related(count: int, length: int, short: int) -> tuple[np.ndarray, Corpus]:
+    t = np.arange(length, dtype=float)
+    shape = 1 + 0.4 * np.sin(2 * np.pi * t / 12)
+    series = [
+        Series(
+            f"shop/{index}", MONTHLY, _months(length), tuple((10.0 * (index + 1) * shape).tolist())
+        )
+        for index in range(count)
+    ]
+    series.append(
+        Series(
+            "shop/new", MONTHLY, _months(length)[-short:], tuple((25.0 * shape[-short:]).tolist())
+        )
+    )
+    return shape, Corpus("related", "one shared season", tuple(series))
+
+
+def test_a_series_is_short_below_two_seasons_and_sparse_when_demand_is_intermittent() -> None:
+    assert historical.history_class(23, "smooth", MONTHLY) == "short"
+    assert historical.history_class(23, "lumpy", MONTHLY) == "short"
+    assert historical.history_class(24, "intermittent", MONTHLY) == "sparse"
+    assert historical.history_class(24, "erratic", MONTHLY) == "dense"
+
+
+def test_the_shared_model_borrows_a_season_that_a_short_series_has_not_shown_yet() -> None:
+    shape, corpus = _related(count=6, length=60, short=20)
+    cut = 48
+    histories = [
+        History(s.key, s.periods[: len(s.values) - 12], np.asarray(s.values[: len(s.values) - 12]))
+        for s in corpus.series
+    ]
+    assert histories[-1].values.size == 8, "less than one season of its own"
+
+    forecasts = pooled_forecasts(histories, MONTHLY, 12)
+
+    truth = 25.0 * shape[cut:]
+    shared = np.mean(np.abs(forecasts["shop/new"] - truth))
+    flat = np.mean(np.abs(historical.last_value(histories[-1].values, 12) - truth))
+    assert shared < flat / 2
+    assert set(forecasts) == {s.key for s in corpus.series}
+    assert all(f.shape == (12,) and np.all(f >= 0) for f in forecasts.values())
+
+
+def test_the_shared_model_needs_enough_rows_to_train() -> None:
+    tiny = [History("a", _months(3), np.asarray([1.0, 2.0, 3.0]))]
+
+    assert pooled_forecasts(tiny, MONTHLY, 2) == {}
+
+
+def test_one_shared_fit_serves_every_series_at_a_cutoff_and_sees_nothing_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, corpus = _related(count=3, length=48, short=30)
+    seen: list[tuple[date, list[date]]] = []
+
+    def spy(
+        histories: Sequence[History], frequency: ForecastFrequency, horizon: int
+    ) -> dict[str, np.ndarray]:
+        seen.append((max(h.periods[-1] for h in histories), [h.periods[-1] for h in histories]))
+        return pooled_forecasts(histories, frequency, horizon)
+
+    monkeypatch.setattr(historical, "pooled_forecasts", spy)
+    methods = [Method(pooled.NAME, shared=True), Method("last_value", baseline="last_value")]
+
+    evaluation = historical.evaluate(corpus, methods=methods, origins=2, horizon=HORIZON)
+    result = historical.report(evaluation, horizon=HORIZON, max_folds=1)
+
+    through = {cutoff.train_through for cutoff in evaluation.cutoffs}
+    assert len(seen) == len(through), "one fit per cutoff date, shared by every series"
+    assert {latest for latest, _ in seen} == through
+    assert all(all(end <= latest for end in ends) for latest, ends in seen)
+    overall = {row["method"]: row for row in result["holdout"]["overall"]}
+    assert overall[pooled.NAME]["evaluation_coverage_pct"] == 100.0
+    assert overall[pooled.NAME]["fit_seconds"] is not None
+    assert result["history"]["shop/new"] == "dense"
+
+
+def test_the_panel_corpus_mixes_dense_sparse_and_short_history() -> None:
+    corpus = historical.panel_corpus()
+
+    kinds = [series.key.split("/")[1].rsplit("-", 1)[0] for series in corpus.series]
+    assert (kinds.count("dense"), kinds.count("sparse"), kinds.count("short")) == (12, 8, 8)
+    lengths = {len(series.values) for series in corpus.series if "short" in series.key}
+    assert lengths and all(24 <= length <= 30 for length in lengths)
+    assert all(series.periods[-1] == date(2024, 12, 1) for series in corpus.series)
+    assert corpus.digest == historical.panel_corpus().digest
