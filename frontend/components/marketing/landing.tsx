@@ -26,6 +26,8 @@ const FEATURES: { title: string; body: string; figure: ReactNode }[] = [
   },
 ];
 
+const SIGN_UP = "/signin?mode=signup";
+
 export function Landing() {
   return (
     <div className="min-h-screen bg-canvas text-text-primary">
@@ -39,20 +41,20 @@ export function Landing() {
           className="page-shell flex h-[var(--nav-height)] items-center justify-between gap-4"
         >
           <Link href="/" className="flex items-center gap-2.5" aria-label="Forecast Hub home">
-            <Mark size={20} />
-            <span className="text-[13px] font-semibold uppercase tracking-[0.14em]">Forecast Hub</span>
+            <Mark size={18} />
+            <span className="text-[13px] font-bold uppercase tracking-[0.06em]">Forecast Hub</span>
           </Link>
-          <div className="flex items-center gap-1 sm:gap-2">
+          <div className="flex items-center gap-2 sm:gap-3">
             <ThemeToggle />
             <Link
               href="/signin"
-              className="inline-flex h-9 items-center px-2.5 text-[13px] text-text-secondary transition-colors hover:text-text-primary"
+              className="inline-flex h-8 items-center px-2 text-[12px] text-text-secondary transition-colors hover:text-text-primary"
             >
               Log in
             </Link>
             <Link
-              href="/signin"
-              className="inline-flex h-9 items-center rounded-[3px] border border-border-strong px-3.5 text-[13px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
+              href={SIGN_UP}
+              className="inline-flex h-8 items-center rounded-none border border-border-strong px-3 text-[12px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
             >
               Sign up
             </Link>
@@ -62,36 +64,30 @@ export function Landing() {
 
       <main id="main-content">
         <section className="relative overflow-hidden">
-          <Crates className="pointer-events-none absolute -top-6 right-[max(1.5rem,calc(50%-580px))] hidden w-[360px] lg:block xl:w-[400px]" />
+          <Crates className="pointer-events-none absolute right-[max(74px,calc(50%-526px))] top-[-157px] hidden w-[380px] lg:block xl:top-[-174px] xl:w-[420px]" />
 
-          <div className="page-shell relative pb-16 pt-16 sm:pt-24 lg:pb-20">
-            <div className="max-w-[38rem]">
+          <div className="page-shell relative pb-14 pt-12 lg:pb-14">
+            <div className="max-w-[34rem]">
               <h1
-                className="rise-in text-balance text-[clamp(2.3rem,5.4vw,3.2rem)] font-medium leading-[1.08] tracking-[-0.035em]"
+                className="rise-in text-balance text-[clamp(2.25rem,4vw,3rem)] font-medium leading-[1.12] tracking-[-0.03em]"
                 style={delay(0)}
               >
                 Demand forecasting for teams that plan ahead
               </h1>
               <p
-                className="rise-in mt-6 max-w-[42ch] text-[15px] leading-[1.6] text-text-secondary"
+                className="rise-in mt-6 max-w-[23rem] text-[14px] leading-[1.65] text-text-secondary"
                 style={delay(80)}
               >
-                Built for planners who answer to a number. Upload sales history, compare models on
-                weeks they never saw, and order against a range you can question.
+                Purpose-built for demand planners. Forecast, compare, and order against demand
+                without living in spreadsheets.
               </p>
-              <div className="rise-in mt-10 flex flex-wrap items-center gap-x-6 gap-y-4" style={delay(160)}>
+              <div className="rise-in mt-9" style={delay(160)}>
                 <Link
-                  href="/signin"
-                  className="group inline-flex h-10 items-center gap-2 rounded-[3px] bg-accent px-5 text-[13px] font-medium text-on-accent transition-colors hover:bg-accent-hover"
+                  href={SIGN_UP}
+                  className="group inline-flex h-[38px] items-center gap-2 rounded-none bg-accent px-5 text-[13px] text-on-accent transition-colors hover:bg-accent-hover"
                 >
                   Get started free
                   <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
-                </Link>
-                <Link
-                  href="/dashboard"
-                  className="text-[13px] text-text-secondary underline-offset-4 transition-colors hover:text-text-primary hover:underline"
-                >
-                  Explore the live workspace
                 </Link>
               </div>
             </div>
@@ -109,7 +105,7 @@ export function Landing() {
             <p className="eyebrow">Built for planners</p>
             <h2
               id="features-heading"
-              className="mt-5 text-[clamp(1.9rem,4vw,2.4rem)] font-medium leading-[1.12] tracking-[-0.03em]"
+              className="mt-5 text-[clamp(1.75rem,3vw,2.25rem)] font-medium leading-[1.18] tracking-[-0.03em]"
             >
               Fewer spreadsheets.
               <br />
@@ -125,11 +121,11 @@ export function Landing() {
                     index > 0 && "border-t border-border md:border-l md:border-t-0",
                   )}
                 >
-                  <div className="flex h-28 items-center justify-center rounded-card border border-border bg-surface px-6">
+                  <div className="flex h-28 items-center justify-center rounded-chip border border-border bg-surface/40 px-6">
                     {feature.figure}
                   </div>
-                  <h3 className="mt-7 text-[15px] font-medium tracking-[-0.01em]">{feature.title}</h3>
-                  <p className="mt-2.5 text-[13px] leading-[1.65] text-text-secondary">{feature.body}</p>
+                  <h3 className="mt-7 text-[14px] font-medium">{feature.title}</h3>
+                  <p className="mt-2.5 text-[12.5px] leading-[1.6] text-text-secondary">{feature.body}</p>
                 </article>
               ))}
             </div>
@@ -140,17 +136,18 @@ export function Landing() {
           <div className="page-shell py-24 text-center sm:py-28">
             <h2
               id="closing-heading"
-              className="mx-auto max-w-[17ch] text-balance text-[clamp(2rem,5vw,3rem)] font-medium leading-[1.1] tracking-[-0.035em]"
+              className="mx-auto max-w-[17ch] text-balance text-[clamp(2.25rem,4vw,3rem)] font-medium leading-[1.15] tracking-[-0.03em]"
             >
               Your demand isn&apos;t going to forecast itself.
             </h2>
-            <p className="mx-auto mt-5 max-w-[44ch] text-[13px] leading-[1.6] text-text-secondary">
-              Upload a spreadsheet and read a backtested forecast in about a minute. No setup call,
-              no model to tune.
+            <p className="mx-auto mt-5 max-w-[40ch] text-[13px] leading-[1.6] text-text-secondary">
+              Two minutes to upload. No credit card. No sales call.
+              <br />
+              Just better orders, starting now.
             </p>
             <Link
-              href="/signin"
-              className="group mt-10 inline-flex h-12 items-center gap-2 rounded-[3px] border border-border-strong px-7 text-[13px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
+              href={SIGN_UP}
+              className="group mt-10 inline-flex h-[46px] items-center gap-2 rounded-none border border-border-strong px-7 text-[13px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
             >
               Start forecasting now
               <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />

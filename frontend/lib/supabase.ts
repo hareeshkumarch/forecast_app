@@ -34,9 +34,14 @@ export async function refreshedAccessToken(): Promise<string | null> {
   return data.session?.access_token ?? null;
 }
 
-export async function signInWithGoogle(redirectTo?: string): Promise<void> {
+function configuredClient(): SupabaseClient {
   const sdk = supabase();
   if (!sdk) throw new Error("This deployment has no sign-in configured.");
+  return sdk;
+}
+
+export async function signInWithGoogle(redirectTo?: string): Promise<void> {
+  const sdk = configuredClient();
 
   const { error } = await sdk.auth.signInWithOAuth({
     provider: "google",
@@ -45,6 +50,24 @@ export async function signInWithGoogle(redirectTo?: string): Promise<void> {
     },
   });
   if (error) throw new Error(error.message || "Sign-in could not be started.");
+}
+
+export async function signInWithEmail(email: string, password: string): Promise<void> {
+  const { error } = await configuredClient().auth.signInWithPassword({ email, password });
+  if (error) throw new Error(error.message || "That email and password did not sign you in.");
+}
+
+export async function signUpWithEmail(
+  email: string,
+  password: string,
+): Promise<{ needsConfirmation: boolean }> {
+  const { data, error } = await configuredClient().auth.signUp({
+    email,
+    password,
+    options: { emailRedirectTo: `${window.location.origin}/dashboard` },
+  });
+  if (error) throw new Error(error.message || "The account could not be created.");
+  return { needsConfirmation: !data.session };
 }
 
 export async function signOut(): Promise<void> {

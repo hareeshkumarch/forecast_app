@@ -1,12 +1,12 @@
 "use client";
 
 import { Clock, ShieldX } from "lucide-react";
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { useEffect, useState } from "react";
 
 import { Mark } from "@/components/marketing/mark";
 import { Button, Skeleton } from "@/components/ui/primitives";
-import { signInWithGoogle, signOut } from "@/lib/supabase";
+import { signInWithEmail, signInWithGoogle, signOut, signUpWithEmail } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth-store";
 
@@ -50,60 +50,191 @@ function GoogleMark({ size = 18 }: { size?: number }) {
   );
 }
 
-export function SignInPrompt() {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+type Mode = "signin" | "signup";
 
-  async function start() {
-    setBusy(true);
+const MODES: Record<Mode, { label: string; submit: string }> = {
+  signin: { label: "Sign in", submit: "Sign In" },
+  signup: { label: "Sign up", submit: "Sign Up" },
+};
+
+function requestedMode(): Mode {
+  if (typeof window === "undefined") return "signin";
+  return new URLSearchParams(window.location.search).get("mode") === "signup" ? "signup" : "signin";
+}
+
+const CONTROL = cn(
+  "inline-flex w-full items-center justify-center rounded-input text-[14px] font-medium",
+  "transition-colors duration-fast focus-visible:outline focus-visible:outline-2",
+  "focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-60",
+);
+
+const FIELD = cn(
+  "h-10 w-full rounded-input border border-border-strong bg-transparent px-3.5 text-[14px] text-text-primary",
+  "placeholder:text-text-secondary transition-colors duration-fast",
+  "focus:border-text-muted focus:outline-none focus-visible:ring-1 focus-visible:ring-text-muted",
+);
+
+export function SignInPrompt() {
+  const [mode, setMode] = useState<Mode>(requestedMode);
+  const [busy, setBusy] = useState<"google" | "email" | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [confirmTo, setConfirmTo] = useState<string | null>(null);
+
+  async function startGoogle() {
+    setBusy("google");
     setFailed(null);
     try {
       await signInWithGoogle();
     } catch (error) {
-      setBusy(false);
+      setBusy(null);
       setFailed(error instanceof Error ? error.message : "Sign-in could not be started.");
     }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email") ?? "").trim();
+    const password = String(form.get("password") ?? "");
+    setBusy("email");
+    setFailed(null);
+    try {
+      if (mode === "signin") {
+        await signInWithEmail(email, password);
+      } else if ((await signUpWithEmail(email, password)).needsConfirmation) {
+        setConfirmTo(email);
+      }
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : "That did not work. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function choose(next: Mode) {
+    setMode(next);
+    setFailed(null);
   }
 
   return (
     <AuthScreen>
       <h1 className="sr-only">Sign in to Forecast Hub</h1>
       <div className="flex items-center gap-2.5">
-        <Mark size={22} />
-        <span className="text-[15px] font-semibold uppercase tracking-[0.14em] text-text-primary">
+        <Mark size={20} />
+        <span className="text-[15px] font-bold uppercase tracking-[0.06em] text-text-primary">
           Forecast Hub
         </span>
       </div>
-      <p className="mt-4 text-[14px] text-text-secondary">
-        Forecast, compare and plan against demand
-      </p>
+      <p className="mt-5 text-[14px] text-text-secondary">Forecast, compare and plan against demand</p>
 
-      <button
-        type="button"
-        onClick={() => void start()}
-        disabled={busy}
-        className={cn(
-          "mt-9 inline-flex h-12 w-full items-center justify-center gap-3 rounded-input",
-          "border border-border-strong bg-transparent text-[15px] font-medium text-text-primary",
-          "transition-colors duration-fast hover:border-text-muted hover:bg-surface-muted",
-          "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2",
-          "focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-60",
-        )}
-      >
-        <GoogleMark />
-        {busy ? "Opening Google…" : "Continue with Google"}
-      </button>
+      {confirmTo ? (
+        <div className="mt-9" role="status">
+          <p className="text-[14px] font-medium text-text-primary">Check your inbox</p>
+          <p className="mt-2 text-[13px] leading-relaxed text-text-secondary">
+            We sent a confirmation link to <span className="text-text-primary">{confirmTo}</span>.
+            Open it to finish creating your account. New accounts are reviewed before they can see
+            anything, and you will be told when yours is approved.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmTo(null);
+              choose("signin");
+            }}
+            className={cn(CONTROL, "mt-6 h-10 border border-border-strong hover:bg-surface-muted")}
+          >
+            Back to sign in
+          </button>
+        </div>
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={() => void startGoogle()}
+            disabled={busy !== null}
+            className={cn(
+              CONTROL,
+              "mt-8 h-11 gap-3 border border-text-muted/70 text-[15px] text-text-primary hover:bg-surface-muted",
+            )}
+          >
+            <GoogleMark />
+            {busy === "google" ? "Opening Google…" : "Continue with Google"}
+          </button>
+
+          <div className="my-8 flex items-center gap-4" aria-hidden>
+            <span className="h-px flex-1 bg-border-strong" />
+            <span className="text-[12px] uppercase text-text-secondary">or</span>
+            <span className="h-px flex-1 bg-border-strong" />
+          </div>
+
+          <div
+            role="group"
+            aria-label="Account"
+            className="grid h-11 grid-cols-2 gap-1 rounded-input bg-surface-muted p-1"
+          >
+            {(Object.keys(MODES) as Mode[]).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={mode === option}
+                onClick={() => choose(option)}
+                className={cn(
+                  "rounded-[3px] text-[14px] font-medium transition-colors duration-fast",
+                  mode === option
+                    ? "bg-canvas text-text-primary"
+                    : "text-text-secondary hover:text-text-primary",
+                )}
+              >
+                {MODES[option].label}
+              </button>
+            ))}
+          </div>
+
+          <form className="mt-6" onSubmit={(event) => void submit(event)}>
+            <label htmlFor="auth-email" className="block text-[13px] font-medium text-text-primary">
+              Email
+            </label>
+            <input
+              id="auth-email"
+              name="email"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="you@example.com"
+              className={cn(FIELD, "mt-2.5")}
+            />
+            <label
+              htmlFor="auth-password"
+              className="mt-5 block text-[13px] font-medium text-text-primary"
+            >
+              Password
+            </label>
+            <input
+              id="auth-password"
+              name="password"
+              type="password"
+              required
+              minLength={mode === "signup" ? 6 : undefined}
+              autoComplete={mode === "signup" ? "new-password" : "current-password"}
+              placeholder="••••••••"
+              className={cn(FIELD, "mt-2.5")}
+            />
+            <button
+              type="submit"
+              disabled={busy !== null}
+              className={cn(CONTROL, "mt-4 h-10 bg-accent text-on-accent hover:bg-accent-hover")}
+            >
+              {busy === "email" ? "One moment…" : MODES[mode].submit}
+            </button>
+          </form>
+        </>
+      )}
 
       {failed ? (
-        <p className="mt-3 text-caption text-negative" role="alert">
+        <p className="mt-4 text-caption text-negative" role="alert">
           {failed}
         </p>
       ) : null}
-
-      <p className="mt-7 text-caption leading-relaxed text-text-muted">
-        New accounts are reviewed before they can see anything. You will be told when yours is
-        approved.
-      </p>
     </AuthScreen>
   );
 }
@@ -111,9 +242,9 @@ export function SignInPrompt() {
 function AuthScreen({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-[100dvh] w-full items-center justify-center bg-canvas px-5 py-12">
-      <div className="w-full max-w-[28rem] rounded-card border border-border bg-canvas p-8 sm:p-12">
+      <div className="w-full max-w-[32.5rem] rounded-card border border-border-strong bg-canvas p-8 sm:p-10">
         {children}
-        <p className="mt-12 text-caption text-text-muted">© {new Date().getFullYear()} Forecast Hub</p>
+        <p className="mt-10 text-[13px] text-text-secondary">© {new Date().getFullYear()} Forecast Hub</p>
       </div>
     </div>
   );

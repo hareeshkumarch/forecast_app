@@ -10,18 +10,22 @@ test("the landing page is the root and the app has moved to /dashboard", async (
   await expect(page.getByRole("heading", { name: "Overview" })).toBeHidden();
 });
 
-test("every call to action opens sign in", async ({ page }) => {
+test("every call to action opens sign in, on the right tab", async ({ page }) => {
   await page.goto("/");
 
-  for (const name of ["Get started free", "Start forecasting now", "Sign up", "Log in"]) {
-    await expect(page.getByRole("link", { name }).first()).toHaveAttribute("href", "/signin");
+  for (const name of ["Get started free", "Start forecasting now", "Sign up"]) {
+    await expect(page.getByRole("link", { name }).first()).toHaveAttribute(
+      "href",
+      "/signin?mode=signup",
+    );
   }
+  await expect(page.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/signin");
 });
 
 test("the live workspace remains available as a demo", async ({ page }) => {
   await page.goto("/");
 
-  await page.getByRole("link", { name: "Explore the live workspace" }).click();
+  await page.getByRole("link", { name: "Live workspace" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 });
 
@@ -63,7 +67,7 @@ test("the page opens dark whatever the operating system prefers", async ({ brows
   await page.goto("/");
 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  expect(await backgroundOf(page)).toBe("rgb(12, 12, 14)");
+  expect(await backgroundOf(page)).toBe("rgb(14, 14, 16)");
 
   await context.close();
 });

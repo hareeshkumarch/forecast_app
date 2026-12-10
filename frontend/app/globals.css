@@ -73,7 +73,7 @@
   --insights-width: 320px;
   --workspace-padding: 16px;
 
-  --nav-height: 56px;
+  --nav-height: 52px;
   --shell-max: 1200px;
   --shell-gutter: 20px;
 
@@ -88,7 +88,6 @@
 
 @media (min-width: 1024px) {
   :root {
-    --nav-height: 64px;
     --shell-gutter: 32px;
     --header-height: 64px;
     --workspace-padding: 24px;
@@ -96,47 +95,47 @@
 }
 
 :root[data-theme="dark"] {
-  --canvas: #0c0c0e;
-  --surface-rgb: 19 19 22;
+  --canvas: #0e0e10;
+  --surface-rgb: 22 22 24;
   --surface: rgb(var(--surface-rgb));
-  --surface-muted-rgb: 28 28 32;
+  --surface-muted-rgb: 34 34 37;
   --surface-muted: rgb(var(--surface-muted-rgb));
-  --border: #232327;
-  --border-strong: #36363c;
+  --border: #212124;
+  --border-strong: #404045;
 
-  --text-primary: #ededef;
-  --text-secondary: #a0a0a8;
-  --text-muted-rgb: 124 124 132;
+  --text-primary: #e6e6e6;
+  --text-secondary: #808080;
+  --text-muted-rgb: 124 124 128;
   --text-muted: rgb(var(--text-muted-rgb));
 
-  --accent: #ededef;
-  --accent-soft-rgb: 34 34 38;
+  --accent: #e6e6e6;
+  --accent-soft-rgb: 34 34 37;
   --accent-soft: rgb(var(--accent-soft-rgb));
   --accent-hover: #ffffff;
-  --accent-border: #4a4a52;
-  --accent-disabled: #55555c;
-  --on-accent: #0c0c0e;
+  --accent-border: #4a4a50;
+  --accent-disabled: #55555a;
+  --on-accent: #0e0e10;
 
-  --navy: #8a8a93;
-  --teal: #22b5ff;
-  --gold: #f5a524;
-  --sand: #a0a0a8;
+  --navy: #7c8a9c;
+  --teal: #1ab6ff;
+  --gold: #ffab1a;
+  --sand: #808080;
 
-  --positive: #2fe07a;
-  --positive-soft-rgb: 14 38 24;
+  --positive: #00ff6a;
+  --positive-soft-rgb: 10 38 22;
   --positive-soft: rgb(var(--positive-soft-rgb));
-  --positive-border: #1d4a2f;
-  --negative: #ff4f6e;
-  --negative-soft: #2b1217;
-  --negative-border: #5c2230;
-  --warning: #f5a524;
-  --warning-soft: #2a1f0c;
-  --warning-border: #5a4316;
+  --positive-border: #0f4a28;
+  --negative: #f53d6b;
+  --negative-soft: #2a0f17;
+  --negative-border: #5c1f30;
+  --warning: #ffab1a;
+  --warning-soft: #2a1f0a;
+  --warning-border: #5a4214;
 
   --overlay: rgba(0, 0, 0, 0.6);
   --shadow-card: 0 1px 0 rgba(0, 0, 0, 0.3);
   --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04);
-  --hatch: rgba(255, 255, 255, 0.07);
+  --hatch: rgba(255, 255, 255, 0.06);
 
   color-scheme: dark;
 }

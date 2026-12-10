@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0c0c0e",
+  themeColor: "#0e0e10",
 };
 
 export default function SignInPage() {

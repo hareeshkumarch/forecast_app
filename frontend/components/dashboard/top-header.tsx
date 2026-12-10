@@ -85,8 +85,8 @@ export function TopHeader({ section }: { section: AppSection }) {
           "fine:min-h-0 fine:py-1",
         )}
       >
-        <Mark size={24} />
-        <span className="hidden truncate text-subhead font-bold tracking-[-0.035em] text-text-primary sm:block sm:text-title">
+        <Mark size={18} />
+        <span className="hidden truncate text-[13px] font-bold uppercase tracking-[0.06em] text-text-primary sm:block">
           Forecast Hub
         </span>
       </Link>
