@@ -17,6 +17,7 @@ interface Props {
   label?: string;
   resetKey?: unknown;
   variant?: "page" | "panel";
+  onDismiss?: () => void;
 }
 
 interface State {
@@ -44,14 +45,20 @@ export class ErrorBoundary extends Component<Props, State> {
 
   private reload = () => window.location.reload();
 
+  private dismiss = () => {
+    this.setState({ error: null });
+    this.props.onDismiss?.();
+  };
+
   override render(): ReactNode {
     const { error } = this.state;
     if (!error) return this.props.children;
 
     const stale = isStaleBuild(error);
     const panel = this.props.variant !== "page";
+    const { onDismiss } = this.props;
 
-    return (
+    const fallback = (
       <div
         role="alert"
         className={cn(
@@ -78,9 +85,24 @@ export class ErrorBoundary extends Component<Props, State> {
               Try again
             </Button>
           )}
+          {onDismiss ? (
+            <Button size="sm" variant="secondary" onClick={this.dismiss}>
+              Close
+            </Button>
+          ) : null}
           <Button size="sm" variant={stale ? "primary" : "secondary"} onClick={this.reload}>
             Reload the page
           </Button>
+        </div>
+      </div>
+    );
+
+    if (!onDismiss) return fallback;
+
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4">
+        <div className="w-full max-w-md rounded-card border border-border bg-surface shadow-popover">
+          {fallback}
         </div>
       </div>
     );

@@ -124,9 +124,18 @@ function LazyOverlayHost() {
   const modal = useUiStore((state) => state.modal);
   const mobileRail = useUiStore((state) => state.mobileRail);
   const insight = useUiStore((state) => state.insightDrawer);
+  const closeModal = useUiStore((state) => state.closeModal);
+  const closeRail = useUiStore((state) => state.closeRail);
+  const closeInsight = useUiStore((state) => state.closeInsight);
+
+  const dismiss = () => {
+    closeModal();
+    closeRail();
+    closeInsight();
+  };
 
   return (
-    <>
+    <ErrorBoundary label="dialog" resetKey={`${modal}:${mobileRail}:${insight?.id}`} onDismiss={dismiss}>
       {mobileRail ? <RailDrawer /> : null}
       {modal === "add-connector" || modal === "edit-connector" ? <AddConnectorModal /> : null}
       {modal === "connector-import" ? <ConnectorImportModal /> : null}
@@ -136,7 +145,7 @@ function LazyOverlayHost() {
       {modal === "all-insights" ? <AllInsightsModal /> : null}
       {modal === "settings" ? <SettingsModal /> : null}
       {insight ? <InsightDrawer /> : null}
-    </>
+    </ErrorBoundary>
   );
 }
 
@@ -204,9 +213,7 @@ export function DashboardShell({ section = "dashboard" }: { section?: AppSection
         </div>
         <CommandPalette />
         <Toaster />
-        <ErrorBoundary label="dialog">
-          <LazyOverlayHost />
-        </ErrorBoundary>
+        <LazyOverlayHost />
         <ForecastRunPill />
         <ConfirmDialog />
       </div>

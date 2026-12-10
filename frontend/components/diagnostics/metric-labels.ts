@@ -1,3 +1,5 @@
+import { humanizeKey } from "@/lib/format";
+
 export type MetricLabel = {
   short: string;
   meaning: string;
@@ -69,4 +71,8 @@ export const METRIC_LABELS: Record<string, MetricLabel> = {
 
 export function metricLabel(name: string): MetricLabel {
   return METRIC_LABELS[name] ?? { short: name, meaning: "", unit: "value" };
+}
+
+export function metricName(name: string): string {
+  return METRIC_LABELS[name]?.short ?? humanizeKey(name);
 }

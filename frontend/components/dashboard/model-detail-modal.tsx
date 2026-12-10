@@ -2,10 +2,11 @@
 
 import { Check, X } from "lucide-react";
 
+import { metricName } from "@/components/diagnostics/metric-labels";
 import { Modal } from "@/components/ui/modal";
 import { Badge, ErrorState, Skeleton } from "@/components/ui/primitives";
 import { useForecastMetrics, useSummary } from "@/hooks/use-dashboard";
-import { formatCompact, formatMetric, humanizeKey, humanizeModel } from "@/lib/format";
+import { formatCompact, formatMetric, humanizeModel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 import type { ModelCandidate } from "@/types/api";
@@ -66,8 +67,8 @@ export function ModelDetailModal() {
                     key={metric.name}
                     className="rounded-card border border-border bg-surface-muted px-2.5 py-2"
                   >
-                    <dt className="truncate text-caption text-text-muted" title={humanizeKey(metric.name)}>
-                      {humanizeKey(metric.name)}
+                    <dt className="truncate text-caption text-text-muted" title={metricName(metric.name)}>
+                      {metricName(metric.name)}
                     </dt>
                     <dd className="mt-0.5 text-subhead font-semibold text-text-primary num">
                       {formatMetric(metric.value, metric.unit)}

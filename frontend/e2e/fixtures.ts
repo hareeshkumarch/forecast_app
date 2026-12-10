@@ -95,8 +95,9 @@ const INSIGHTS = {
       severity: "positive",
       title: "Accuracy improved after the refit",
       explanation: "The error rate fell from 10.4% to 8.6% once a seasonal model took over.",
+      suggested_action: "Keep the seasonal model and re-check after the next month closes.",
       metric_value: -1.8,
-      metric_unit: "pp",
+      metric_unit: "percentage_points",
       llm_rewritten: false,
     },
     {
@@ -105,8 +106,9 @@ const INSIGHTS = {
       severity: "warning",
       title: "Confidence widening in Frozen",
       explanation: "The interval on Frozen has grown since the last run.",
+      suggested_action: "Hold extra safety stock on Frozen until the range narrows.",
       metric_value: 2.1,
-      metric_unit: "x",
+      metric_unit: "ratio",
       llm_rewritten: false,
     },
   ],
@@ -164,9 +166,9 @@ const METRICS = {
   frequency: "monthly",
   scoring_rule: "balanced",
   metrics: [
-    { name: "wmape", value: 8.6, unit: "%", previous_value: 10.4 },
-    { name: "smape", value: 9.1, unit: "%", previous_value: 10.9 },
-    { name: "rmse", value: 412, unit: "", previous_value: 470 },
+    { name: "wmape", value: 8.6, unit: "percent", previous_value: 10.4 },
+    { name: "smape", value: 9.1, unit: "percent", previous_value: 10.9 },
+    { name: "rmse", value: 412, unit: "absolute", previous_value: 470 },
   ],
   candidates: [
     {
@@ -188,6 +190,7 @@ const METRICS = {
       folds_unconverged: 0,
       budget_seconds: 60,
       stopped_by_budget: false,
+      params: {},
     },
     {
       id: "candidate-2",
@@ -208,6 +211,7 @@ const METRICS = {
       folds_unconverged: 0,
       budget_seconds: 60,
       stopped_by_budget: false,
+      params: {},
     },
   ],
 };

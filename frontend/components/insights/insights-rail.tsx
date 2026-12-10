@@ -164,7 +164,7 @@ export function InsightsRailBody({ onCollapse }: { onCollapse?: () => void } = {
 
   return (
     <>
-      <div className="px-4 pb-2 pt-4">
+      <div className={cn("px-4 pb-2 pt-4", !onCollapse && "pr-14 fine:pr-12")}>
         <div className="flex items-center gap-1.5">
           <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
           <h2 className="text-subhead font-semibold text-text-primary">Decision Brief</h2>

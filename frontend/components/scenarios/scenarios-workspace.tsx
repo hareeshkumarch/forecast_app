@@ -16,6 +16,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { EChart, type ChartOption } from "@/components/charts/echart";
+import { metricName } from "@/components/diagnostics/metric-labels";
 import { AlertsPanel, PlansPanel } from "@/components/scenarios/automation-panels";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import {
@@ -50,6 +51,7 @@ import {
   humanizeKey,
   humanizeModel,
 } from "@/lib/format";
+import { periodWord } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { confirm } from "@/stores/confirm-store";
 import { usePrefsStore } from "@/stores/prefs-store";
@@ -106,6 +108,16 @@ function SliderField({
       </div>
     </div>
   );
+}
+
+const LOWER_IS_BETTER = new Set(["mae", "rmse", "smape", "wmape", "mase"]);
+const HIGHER_IS_BETTER = new Set(["accuracy", "forecast_value_add"]);
+
+function changeTone(name: string, delta: number | null): string {
+  if (delta === null || delta === 0) return "text-text-muted";
+  if (LOWER_IS_BETTER.has(name)) return delta < 0 ? "text-positive" : "text-warning";
+  if (HIGHER_IS_BETTER.has(name)) return delta > 0 ? "text-positive" : "text-warning";
+  return "text-text-secondary";
 }
 
 function ScenarioChart({ result }: { result: ScenarioSimulation }) {
@@ -265,7 +277,7 @@ function ScenarioPlanner() {
   const runOptions = completedRuns.map((run) => ({
     value: run.id,
     label: run.name,
-    hint: `${humanizeModel(run.selected_model)} · ${run.horizon} ${humanizeKey(run.frequency).toLowerCase()} periods`,
+    hint: `${humanizeModel(run.selected_model)} · ${run.horizon} ${periodWord(run.frequency, run.horizon)} ahead`,
   }));
 
   return (
@@ -480,7 +492,7 @@ function RunComparisonPanel() {
                 <dl className="mt-4 grid grid-cols-2 gap-3">
                   <div><dt className="text-caption text-text-muted">Forecast total</dt><dd className="mt-0.5 text-heading font-semibold text-text-primary num">{formatCompact(run.forecast_total)}</dd></div>
                   <div><dt className="text-caption text-text-muted">Realized accuracy</dt><dd className="mt-0.5 text-heading font-semibold text-text-primary num">{formatPercent(run.realized_accuracy)}</dd></div>
-                  <div><dt className="text-caption text-text-muted">Horizon</dt><dd className="mt-0.5 text-meta font-medium text-text-primary num">{run.horizon} {humanizeKey(run.frequency).toLowerCase()} periods</dd></div>
+                  <div><dt className="text-caption text-text-muted">Horizon</dt><dd className="mt-0.5 text-meta font-medium text-text-primary num">{run.horizon} {periodWord(run.frequency, run.horizon)}</dd></div>
                   <div><dt className="text-caption text-text-muted">Confidence</dt><dd className="mt-0.5 text-meta font-medium text-text-primary num">{formatPercent(run.confidence_level * 100, 0)}</dd></div>
                 </dl>
               </Card>
@@ -499,10 +511,10 @@ function RunComparisonPanel() {
                   <tr className="border-b border-border bg-surface-muted/40"><td className="cell px-4 font-medium text-text-primary">Forecast total</td><td className="cell px-4 text-right num">{formatCompact(data.left.forecast_total)}</td><td className="cell px-4 text-right num">{formatCompact(data.right.forecast_total)}</td><td className={cn("cell px-4 text-right font-semibold num", data.forecast_total_delta >= 0 ? "text-positive" : "text-negative")}>{formatCompact(data.forecast_total_delta)} ({formatSignedPercent(data.forecast_total_delta_pct)})</td></tr>
                   {data.metrics.map((metric) => (
                     <tr key={metric.name} className="border-b border-border last:border-0">
-                      <td className="cell px-4 font-medium text-text-primary">{humanizeKey(metric.name)}</td>
+                      <td className="cell px-4 font-medium text-text-primary">{metricName(metric.name)}</td>
                       <td className="cell px-4 text-right text-text-secondary num">{metric.left === null ? "—" : formatMetric(metric.left, metric.unit, false)}</td>
                       <td className="cell px-4 text-right text-text-secondary num">{metric.right === null ? "—" : formatMetric(metric.right, metric.unit, false)}</td>
-                      <td className={cn("cell px-4 text-right font-medium num", metric.delta === null ? "text-text-muted" : metric.delta <= 0 ? "text-positive" : "text-warning")}>{metric.delta === null ? "—" : `${formatMetric(metric.delta, metric.unit, false)} (${formatSignedPercent(metric.delta_pct)})`}</td>
+                      <td className={cn("cell px-4 text-right font-medium num", changeTone(metric.name, metric.delta))}>{metric.delta === null ? "—" : `${formatMetric(metric.delta, metric.unit, false)} (${formatSignedPercent(metric.delta_pct)})`}</td>
                     </tr>
                   ))}
                 </tbody>
