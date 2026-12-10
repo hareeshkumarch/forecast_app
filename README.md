@@ -469,6 +469,14 @@ refused with a message saying so — a count that high is almost always a grain
 that accidentally includes an order or transaction reference. Both numbers live
 in `app/core/budget.py` and are enforced by `admission()`, not left as a note.
 
+Grouped runs and breakdowns read their per-period totals from DuckDB as
+columns instead of row by row, and lay the series out as one matrix of series
+by period. On one million rows over 156 weeks and 200 region-and-SKU groups
+(Linux, four cores), fetching the 30,653 group-period rows fell from 33 ms to
+3 ms and assembling the series from 44 ms to 8 ms, taking the whole grouped
+query from 118 ms to about 56 ms median. DuckDB's own execution, about 40 ms,
+is unchanged. `python -m benchmarks.grouped` times each stage separately.
+
 The run dialog starts in **Fast** mode: five routed candidates over three
 backtest folds. **Balanced** adds the heavier statistical and boosting models,
 and **Thorough** uses the full roster over eight folds. Candidate backtests are

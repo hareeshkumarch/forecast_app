@@ -516,9 +516,37 @@ def aggregate_grouped(
     if not group_columns:
         raise ValidationError("Grouped aggregation needs at least one grouping column.")
 
-    max_series = max(1, min(int(max_series), DEFAULT_MAX_SERIES))
     requested_window = max(1, int(window_periods)) if window_periods else None
+    sql, params = grouped_sql(
+        parquet_path,
+        time_column,
+        target_column,
+        group_columns,
+        frequency,
+        window=requested_window,
+        max_series=max(1, min(int(max_series), DEFAULT_MAX_SERIES)),
+        start=start,
+        end=end,
+        aggregation=aggregation,
+    )
+    with connect() as connection:
+        columns = connection.execute(sql, params).fetchnumpy()
+    return assemble_grouped(columns, group_columns, frequency, requested_window)
 
+
+def grouped_sql(
+    parquet_path: Path,
+    time_column: str,
+    target_column: str,
+    group_columns: list[str],
+    frequency: ForecastFrequency,
+    *,
+    window: int | None,
+    max_series: int,
+    start: date | None,
+    end: date | None,
+    aggregation: MeasureAggregation,
+) -> tuple[str, list[Any]]:
     part = DATE_TRUNC_PART[frequency]
     reducer = AGGREGATIONS[aggregation]
     time_sql = _quote(time_column)
@@ -561,8 +589,8 @@ def aggregate_grouped(
         else "SUM(value)"
     )
 
-    if requested_window:
-        ranking_window = str(requested_window)
+    if window:
+        ranking_window = str(window)
     else:
         year = periods_per_year(frequency)
         ranking_window = (
@@ -632,47 +660,69 @@ def aggregate_grouped(
         ORDER BY pooled, {group_keys}, period
     """
 
-    with connect() as connection:
-        rows = connection.execute(sql, params).fetchall()
+    return sql, params
 
-    if not rows:
+
+def assemble_grouped(
+    columns: dict[str, np.ndarray],
+    group_columns: list[str],
+    frequency: ForecastFrequency,
+    window: int | None,
+) -> list[GroupedSeries]:
+    pooled = columns["pooled"]
+    if pooled.size == 0:
         return []
 
-    depth = len(group_columns)
-    observed: dict[tuple[tuple[str, ...], bool], dict[date, float]] = {}
-    observations: dict[tuple[tuple[str, ...], bool], dict[date, int]] = {}
-    pooled_counts: dict[tuple[tuple[str, ...], bool], int] = {}
-    for row in rows:
-        key = tuple(str(value) for value in row[:depth])
-        pooled = bool(row[depth + 2])
-        bucket = (key, pooled)
-        period = _as_date(row[depth])
-        observed.setdefault(bucket, {})[period] = float(row[depth + 1] or 0.0)
-        observations.setdefault(bucket, {})[period] = int(row[depth + 4] or 0)
-        pooled_counts[bucket] = int(row[depth + 3] or 0)
+    keys = [columns[f"k{index}"] for index in range(len(group_columns))]
+    boundaries = pooled[1:] != pooled[:-1]
+    for column in keys:
+        boundaries |= column[1:] != column[:-1]
+    starts = np.concatenate(([True], boundaries))
+    first_rows = np.flatnonzero(starts)
+    row_series = np.cumsum(starts) - 1
 
-    calendar = sorted({period for series in observed.values() for period in series})
-    window = requested_window or comparison_window(frequency, len(calendar))
-    current_window = calendar[-window:]
-    prior_window = calendar[-2 * window : -window]
+    stamps, slots = np.unique(columns["period"], return_inverse=True)
+    calendar: list[date] = stamps.astype("datetime64[D]").tolist()
+    value, observations, pooled_from = (
+        np.ma.filled(columns[name], 0) for name in ("value", "observations", "pooled_from")
+    )
 
-    def build(bucket: tuple[tuple[str, ...], bool], by_period: dict[date, float]) -> GroupedSeries:
-        key, pooled = bucket
-        values = [by_period.get(period, NOT_REPORTED) for period in calendar]
-        return GroupedSeries(
+    shape = (first_rows.size, len(calendar))
+    reported = np.zeros(shape)
+    reported[row_series, slots] = value
+    values = np.full(shape, NOT_REPORTED)
+    values[row_series, slots] = value
+    counts = np.zeros(shape, dtype=np.int64)
+    counts[row_series, slots] = observations
+
+    window = window or comparison_window(frequency, len(calendar))
+    current_totals = [sum(row) for row in reported[:, -window:].tolist()]
+    prior = reported[:, -2 * window : -window]
+    prior_totals: list[float | None] = (
+        [sum(row) for row in prior.tolist()] if prior.shape[1] else [None] * first_rows.size
+    )
+
+    series = [
+        GroupedSeries(
             key=dict(zip(group_columns, key, strict=True)),
-            label=POOLED_LABEL if pooled else SERIES_LABEL_SEPARATOR.join(key),
+            label=POOLED_LABEL if is_pooled else SERIES_LABEL_SEPARATOR.join(key),
             periods=list(calendar),
-            values=values,
-            current_total=sum(by_period.get(period, 0.0) for period in current_window),
-            prior_total=(
-                sum(by_period.get(period, 0.0) for period in prior_window) if prior_window else None
-            ),
-            pooled_from=pooled_counts[bucket],
-            counts=[observations[bucket].get(period, 0) for period in calendar],
+            values=row_values,
+            current_total=current_total,
+            prior_total=prior_total,
+            pooled_from=pooled_count,
+            counts=row_counts,
         )
-
-    series = [build(bucket, by_period) for bucket, by_period in observed.items()]
+        for key, is_pooled, pooled_count, row_values, row_counts, current_total, prior_total in zip(
+            zip(*(column[first_rows].tolist() for column in keys), strict=True),
+            pooled[first_rows].tolist(),
+            pooled_from[first_rows].tolist(),
+            values.tolist(),
+            counts.tolist(),
+            current_totals,
+            prior_totals,
+            strict=True,
+        )
+    ]
     series.sort(key=lambda item: (item.pooled_from > 0, -item.current_total, item.label))
-
     return series
