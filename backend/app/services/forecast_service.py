@@ -1719,11 +1719,8 @@ def _build_payload(
             else None
         ),
     )
-    fill_applied = (
-        quality.resolve_fill(values, run.gap_fill)
-        if preparation.fill is not GapFill.NONE
-        else GapFill.NONE
-    )
+    fill = quality.decide_fill(values, run.gap_fill)
+    fill_applied = fill.applied if preparation.fill is not GapFill.NONE else GapFill.NONE
 
     regions = _segments(parquet_path, run, run.region_column)
     categories = _segments(parquet_path, run, run.category_column)
@@ -1750,6 +1747,7 @@ def _build_payload(
         quality={
             **report.as_dict(),
             "fill_applied": fill_applied.value,
+            "fill_policy": {**fill.as_dict(), "applied": fill_applied.value},
             "aggregation": run.aggregation.value,
             "outlier_treatment": run.outlier_treatment.value,
         },

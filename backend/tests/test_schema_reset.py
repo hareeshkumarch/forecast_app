@@ -34,6 +34,16 @@ async def test_the_reset_survives_a_writer_that_never_lets_go(session):
         squatter.close()
 
 
+async def test_a_reset_keeps_the_file_a_worker_process_was_pointed_at(session):
+    assert _SQLITE_FILES is not None
+    shared = _SQLITE_FILES.current
+
+    await _reset_schema()
+
+    assert _SQLITE_FILES.current == shared
+    await _a_write_lands(session)
+
+
 async def test_the_reset_never_needs_to_delete_a_file_that_is_still_open(session, monkeypatch):
     assert _SQLITE_FILES is not None
     held = _SQLITE_FILES.current

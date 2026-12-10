@@ -459,3 +459,25 @@ def test_the_decimal_comma_survives_the_upload_itself(
     frame = persist_upload(csv.encode(), f"{label}.csv", f"locale-{label}").frame
 
     assert frame["revenue"][0] == pytest.approx(expected), label
+
+
+async def test_each_numeric_column_says_how_it_would_add_up(client) -> None:
+    rows = ["month,corporate_revenue,conversion_rate,account_balance,region"] + [
+        f"2024-{month:02d}-01,{100 + month},0.{month:02d},{500 + month},North"
+        for month in range(1, 13)
+    ]
+    uploaded = await client.post(
+        "/api/datasets/upload",
+        files={"file": ("measures.csv", "\n".join(rows).encode(), "text/csv")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+
+    detail = await client.get(f"/api/datasets/{uploaded.json()['dataset']['id']}")
+    suggested = {
+        column["name"]: column["suggested_aggregation"] for column in detail.json()["columns"]
+    }
+
+    assert suggested["corporate_revenue"] == "sum"
+    assert suggested["conversion_rate"] == "mean"
+    assert suggested["account_balance"] == "last"
+    assert suggested["region"] is None

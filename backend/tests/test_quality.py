@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 
 import numpy as np
+import pytest
 
 from app.datasets.quality import (
     build_report,
@@ -222,3 +223,96 @@ def test_report_serialises_for_the_api() -> None:
     assert isinstance(payload["issues"], list)
     assert set(payload) >= {"coverage", "gap_count", "blocked", "fill_applied"}
     assert np.isfinite(payload["coverage"])
+
+
+@pytest.mark.parametrize(
+    ("present", "blocked", "shown"),
+    [
+        (119, True, "81 of 200 periods have no data (59.5% coverage, below the 60%"),
+        (120, False, "80 of 200 periods have no data (60.0% coverage, at or above the 60%"),
+    ],
+)
+def test_the_coverage_gate_explains_itself_at_the_boundary(
+    present: int, blocked: bool, shown: str
+) -> None:
+    periods = months(200)
+    keep = [*range(present - 1), 199]
+
+    report = report_for([periods[i] for i in keep], [float(i) for i in keep])
+    gaps = next(issue for issue in report.issues if issue.code == "calendar_gaps")
+
+    assert report.blocked is blocked
+    assert shown in gaps.message
+
+
+def test_coverage_is_never_rounded_up_to_the_cutoff() -> None:
+    from app.datasets.quality import _coverage_label
+
+    assert _coverage_label(1199, 2000) == "59.9%"
+    assert _coverage_label(11999, 20000) == "59.9%"
+    assert _coverage_label(1200, 2000) == "60.0%"
+    assert _coverage_label(0, 0) == "0.0%"
+
+
+def _series_with_one_gap(zeros: int) -> np.ndarray:
+    values = np.array([0.0] * zeros + [10.0] * (1000 - zeros))
+    return np.insert(values, zeros + 5, np.nan)
+
+
+@pytest.mark.parametrize(
+    ("zeros", "requested", "applied", "gap_value"),
+    [
+        (299, GapFill.AUTO, GapFill.INTERPOLATE, 10.0),
+        (300, GapFill.AUTO, GapFill.ZERO, 0.0),
+        (301, GapFill.AUTO, GapFill.ZERO, 0.0),
+        (300, GapFill.INTERPOLATE, GapFill.INTERPOLATE, 10.0),
+        (299, GapFill.ZERO, GapFill.ZERO, 0.0),
+    ],
+)
+def test_automatic_gap_filling_switches_to_zero_from_thirty_percent_zeros(
+    zeros: int, requested: GapFill, applied: GapFill, gap_value: float
+) -> None:
+    from app.forecasting.preparation import decide_fill, fill_gaps
+
+    values = _series_with_one_gap(zeros)
+    decision = decide_fill(values, requested)
+
+    assert decision.applied is applied
+    assert decision.as_dict() == {
+        "requested": requested.value,
+        "applied": applied.value,
+        "zero_share": zeros / 1000,
+        "zero_fill_at_or_above": 0.30,
+    }
+    assert fill_gaps(values, requested)[zeros + 5] == gap_value
+
+
+async def test_a_run_records_which_gap_policy_it_used_and_why(session) -> None:
+    from app.models.enums import RunStatus
+    from app.services import dataset_service, forecast_service
+
+    calendar = months(36)
+    rows = ["month,units"] + [
+        f"{period.isoformat()},{0 if index % 3 == 0 else 20 + index}"
+        for index, period in enumerate(calendar)
+        if index != 17
+    ]
+    dataset, _profile = await dataset_service.create_from_upload(
+        session, "\n".join(rows).encode(), "units.csv", name="Units"
+    )
+    await session.commit()
+    run = await forecast_service.create_run(
+        session, dataset_id=dataset.id, name="gaps", horizon=3, max_folds=2
+    )
+    run_id = run.id
+    await session.commit()
+
+    assert await forecast_service.execute_run(run_id) is RunStatus.COMPLETED
+    session.expire_all()
+    stored = await forecast_service.get_run(session, run_id)
+    policy = stored.options["quality"]["fill_policy"]
+
+    assert policy["requested"] == "auto"
+    assert policy["applied"] == "zero"
+    assert policy["zero_share"] >= policy["zero_fill_at_or_above"] == 0.30
+    assert stored.options["quality"]["fill_applied"] == "zero"

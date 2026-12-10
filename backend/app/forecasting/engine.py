@@ -879,6 +879,8 @@ def run_forecast(
             "first": periods[int(np.flatnonzero(censored)[0])].isoformat(),
             "last": periods[int(np.flatnonzero(censored)[-1])].isoformat(),
             "below_availability": STOCKED_OUT_BELOW,
+            "training_imputed": int(censored.sum()),
+            "validation_excluded": _validation_excluded(plan, censored),
             "imputed": _scores(winner_result),
             "as_recorded": rerun(source, impute=False) if comparable else None,
         }
@@ -1178,6 +1180,13 @@ def _candidate_row(scored: ScoredCandidate) -> CandidateRow:
         "budget_seconds": result.budget_seconds,
         "stopped_by_budget": result.stopped_by_budget,
     }
+
+
+def _validation_excluded(plan: BacktestPlan, censored: npt.NDArray[np.bool_]) -> int:
+    scored = np.zeros(censored.size, dtype=bool)
+    for cut in plan.cut_points:
+        scored[cut : cut + plan.horizon] = True
+    return int(np.sum(scored & censored))
 
 
 def _fit_budget_report(results: list[BacktestResult]) -> dict[str, object]:

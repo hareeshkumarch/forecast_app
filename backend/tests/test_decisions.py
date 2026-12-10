@@ -241,3 +241,42 @@ def test_a_downside_inside_the_noise_is_not_dressed_up_as_a_risk() -> None:
     assert decision is not None
 
     assert not any("Hold cover" in action.headline for action in decision.actions)
+
+
+@pytest.mark.parametrize("scale", [0.001, 1.0, 10.0, 1_000_000.0])
+@pytest.mark.parametrize(("half_width", "reliable"), [(0.29, True), (0.30, True), (0.31, False)])
+def test_the_same_relative_band_is_judged_the_same_at_every_scale(
+    scale: float, half_width: float, reliable: bool
+) -> None:
+    point = Period(
+        period=date(2026, 1, 1),
+        forecast=scale,
+        lower=scale * (1 - half_width),
+        upper=scale * (1 + half_width),
+    )
+
+    assert (reliable_horizon([point]).periods == 1) is reliable
+
+
+@pytest.mark.parametrize(
+    ("accuracy", "grade", "recommends_better_data"),
+    [
+        (84.9, Grade.DIRECTIONAL, True),
+        (85.0, Grade.PLANNABLE, False),
+        (90.0, Grade.PLANNABLE, False),
+    ],
+)
+def test_the_grade_and_the_recommendation_share_one_planning_boundary(
+    monkeypatch, accuracy: float, grade: Grade, recommends_better_data: bool
+) -> None:
+    from app.core.config import settings
+    from app.insights.generators import recommendation
+    from tests.test_insights import make_context
+
+    monkeypatch.setattr(settings, "insight_accuracy_plannable", 85.0)
+
+    advice = recommendation(make_context(accuracy=accuracy))
+
+    assert grade_for(accuracy) is grade
+    assert advice is not None
+    assert (advice.title == "Recommendation: Improve Input Data") is recommends_better_data

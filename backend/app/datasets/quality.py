@@ -6,7 +6,8 @@ from datetime import date
 import numpy as np
 
 from app.forecasting.frequency import add_periods
-from app.forecasting.preparation import INTERMITTENT_ZERO_SHARE, OUTLIER_SIGMAS
+from app.forecasting.preparation import INTERMITTENT_ZERO_SHARE, OUTLIER_SIGMAS, FillDecision
+from app.forecasting.preparation import decide_fill as _decide_fill
 from app.forecasting.preparation import fill_gaps as _fill_gaps
 from app.forecasting.preparation import resolve_fill as _resolve_fill
 from app.forecasting.preparation import winsorise as _winsorise
@@ -29,6 +30,7 @@ __all__ = [
     "QualityReport",
     "align_calendar",
     "build_report",
+    "decide_fill",
     "expected_periods",
     "regularise",
     "resolve_fill",
@@ -121,6 +123,10 @@ def resolve_fill(values: list[float], requested: GapFill) -> GapFill:
     return _resolve_fill(np.asarray(values, dtype=float), requested)
 
 
+def decide_fill(values: list[float], requested: GapFill) -> FillDecision:
+    return _decide_fill(np.asarray(values, dtype=float), requested)
+
+
 @dataclass(slots=True)
 class AlignedSeries:
     periods: list[date]
@@ -209,6 +215,11 @@ def _outlier_count(values: np.ndarray) -> int:
 
     scaled = np.abs(differenced - centre) / scale
     return int(np.sum(scaled > OUTLIER_SIGMAS))
+
+
+def _coverage_label(present: int, expected: int) -> str:
+    tenths = present * 1000 // expected if expected > 0 else 0
+    return f"{tenths // 10}.{tenths % 10}%"
 
 
 def build_report(
@@ -303,14 +314,17 @@ def build_report(
         )
 
     coverage = report.coverage
+    covered = _coverage_label(report.periods_present, report.periods_expected)
     if missing:
         severity = IssueSeverity.WARNING if coverage >= SEVERE_COVERAGE else IssueSeverity.SEVERE
+        against = "below" if severity is IssueSeverity.SEVERE else "at or above"
         issues.append(
             QualityIssue(
                 "calendar_gaps",
                 severity,
                 f"{len(missing)} of {len(calendar)} periods have no data "
-                f"({coverage:.0%} coverage, longest run {longest}).",
+                f"({covered} coverage, {against} the {SEVERE_COVERAGE:.0%} needed to forecast; "
+                f"longest run {longest}).",
                 f"Gaps are filled by {applied.value} so the calendar stays regular; "
                 "supply the missing periods for a cleaner fit.",
                 len(missing),
@@ -321,7 +335,7 @@ def build_report(
             QualityIssue(
                 "low_coverage",
                 IssueSeverity.WARNING,
-                f"Only {coverage:.0%} of the calendar is covered.",
+                f"Only {covered} of the calendar is covered.",
                 "Fill in the missing history where you can.",
             )
         )

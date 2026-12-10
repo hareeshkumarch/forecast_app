@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
 
+from app.core.config import settings
 from app.forecasting.drivers import PERIOD_WORDS
 from app.forecasting.metrics import intervals_held
 from app.models.enums import ForecastFrequency
 
-PLANNABLE_ACCURACY = 75.0
 DIRECTIONAL_ACCURACY = 55.0
 RELIABLE_BAND_SHARE = 0.6
 DIRECTIONAL_SHARE = 0.5
@@ -97,11 +98,16 @@ class Period:
 def grade_for(accuracy: float | None) -> Grade:
     if accuracy is None:
         return Grade.INDICATIVE
-    if accuracy >= PLANNABLE_ACCURACY:
+    if accuracy >= settings.insight_accuracy_plannable:
         return Grade.PLANNABLE
     if accuracy >= DIRECTIONAL_ACCURACY:
         return Grade.DIRECTIONAL
     return Grade.INDICATIVE
+
+
+def _wider_than_reliable(share: float) -> bool:
+    at_cutoff = math.isclose(share, RELIABLE_BAND_SHARE, rel_tol=1e-9)
+    return share > RELIABLE_BAND_SHARE and not at_cutoff
 
 
 def reliable_horizon(periods: list[Period]) -> Horizon:
@@ -112,7 +118,7 @@ def reliable_horizon(periods: list[Period]) -> Horizon:
         scale = abs(point.forecast)
         if scale == 0.0:
             break
-        if (point.upper - point.lower) / scale > RELIABLE_BAND_SHARE:
+        if _wider_than_reliable((point.upper - point.lower) / scale):
             break
         reliable += 1
 

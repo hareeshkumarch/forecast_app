@@ -4,6 +4,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from itertools import pairwise
 
 import polars as pl
 
@@ -63,41 +64,52 @@ def is_currency_like(column: str) -> bool:
     return currency_symbol(column) is not None
 
 
-RATE_NAME_HINTS = (
-    "rate",
-    "ratio",
-    "percent",
-    "pct",
-    "share",
-    "index",
-    "score",
-    "average",
-    "avg",
-    "mean",
-    "median",
-    "price",
-    "temperature",
-    "temp",
-    "utilisation",
-    "utilization",
-    "margin",
-    "yield",
-    "level",
-    "balance",
-    "per_",
-    "_per",
+RATE_NAME_HINTS = frozenset(
+    {
+        "rate",
+        "ratio",
+        "percent",
+        "percentage",
+        "pct",
+        "share",
+        "index",
+        "score",
+        "average",
+        "avg",
+        "mean",
+        "median",
+        "price",
+        "temperature",
+        "temp",
+        "utilisation",
+        "utilization",
+        "margin",
+        "yield",
+        "per",
+    }
 )
+STOCK_NAME_HINTS = frozenset({"balance", "stock", "inventory", "level", "headcount", "onhand"})
+ADDITIVE_NAME_HINTS = frozenset({"total", "sum", "count"})
+
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
-def is_rate_like(column: str) -> bool:
-    lowered = column.lower()
-    if any(word in lowered for word in RATE_NAME_HINTS):
-        return not any(word in lowered for word in ("total", "sum", "count"))
-    return False
+def name_tokens(column: str) -> set[str]:
+    words = re.findall(r"[a-z]+", _CAMEL_BOUNDARY.sub(" ", column).lower())
+    singular = {word[:-1] for word in words if len(word) > 3 and word.endswith("s")}
+    joined = {first + second for first, second in pairwise(words)}
+    return set(words) | singular | joined
 
 
 def natural_aggregation(column: str) -> MeasureAggregation:
-    return MeasureAggregation.MEAN if is_rate_like(column) else MeasureAggregation.SUM
+    tokens = name_tokens(column)
+    if tokens & ADDITIVE_NAME_HINTS:
+        return MeasureAggregation.SUM
+    if tokens & RATE_NAME_HINTS:
+        return MeasureAggregation.MEAN
+    if tokens & STOCK_NAME_HINTS:
+        return MeasureAggregation.LAST
+    return MeasureAggregation.SUM
 
 
 def currency_symbol(column: str) -> str | None:

@@ -42,12 +42,13 @@ class _SqliteFiles:
         self.retired: list[Path] = []
         self._generation = itertools.count(1)
 
-    def rotate(self) -> None:
-        self.retired.extend(
-            self.current.with_name(self.current.name + s) for s in ("", "-wal", "-shm")
-        )
-        self.current = self.current.with_name(f"test-{next(self._generation)}.db")
+    def reset(self) -> None:
         self.retired = [path for path in self.retired if not _removed(path)]
+        companions = (self.current.with_name(self.current.name + s) for s in ("", "-wal", "-shm"))
+        held = [path for path in companions if not _removed(path)]
+        if held:
+            self.retired.extend(held)
+            self.current = self.current.with_name(f"test-{next(self._generation)}.db")
 
     def route(self, _dialect, _record, cargs, _cparams) -> None:
         cargs[0] = self.current.as_posix()
@@ -122,7 +123,7 @@ async def _reset_schema() -> None:
             await connection.run_sync(Base.metadata.create_all)
         return
 
-    _SQLITE_FILES.rotate()
+    _SQLITE_FILES.reset()
 
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)

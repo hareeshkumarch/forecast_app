@@ -1454,16 +1454,7 @@ function savedAggregation(
   const saved = dataset?.run_defaults;
   return saved?.aggregation && saved.target === target
     ? saved.aggregation
-    : suggestAggregation(target);
-}
-
-function suggestAggregation(target: string | null): MeasureAggregation {
-  if (!target) return "sum";
-  if (/rate|ratio|pct|percent|price|avg|average|score|index|margin|temp/i.test(target)) {
-    return "mean";
-  }
-  if (/balance|stock|inventory|level|headcount|on_hand/i.test(target)) return "last";
-  return "sum";
+    : (dataset?.columns.find((column) => column.name === target)?.suggested_aggregation ?? "sum");
 }
 
 function DimensionSelect({

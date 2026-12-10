@@ -14,16 +14,33 @@ OUTLIER_SIGMAS = 3.5
 MIN_WINSORISE_POINTS = 5
 
 
-def resolve_fill(values: FloatArray, requested: GapFill) -> GapFill:
-    if requested is not GapFill.AUTO:
-        return requested
+@dataclass(frozen=True, slots=True)
+class FillDecision:
+    requested: GapFill
+    applied: GapFill
+    zero_share: float | None
 
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "requested": self.requested.value,
+            "applied": self.applied.value,
+            "zero_share": None if self.zero_share is None else round(self.zero_share, 4),
+            "zero_fill_at_or_above": INTERMITTENT_ZERO_SHARE,
+        }
+
+
+def decide_fill(values: FloatArray, requested: GapFill) -> FillDecision:
     finite = values[np.isfinite(values)]
-    if finite.size == 0:
-        return GapFill.ZERO
+    zero_share = float(np.mean(np.isclose(finite, 0.0))) if finite.size else None
+    if requested is not GapFill.AUTO:
+        return FillDecision(requested, requested, zero_share)
+    if zero_share is None or zero_share >= INTERMITTENT_ZERO_SHARE:
+        return FillDecision(requested, GapFill.ZERO, zero_share)
+    return FillDecision(requested, GapFill.INTERPOLATE, zero_share)
 
-    zero_share = float(np.mean(np.isclose(finite, 0.0)))
-    return GapFill.ZERO if zero_share >= INTERMITTENT_ZERO_SHARE else GapFill.INTERPOLATE
+
+def resolve_fill(values: FloatArray, requested: GapFill) -> GapFill:
+    return decide_fill(values, requested).applied
 
 
 def fill_gaps(values: FloatArray, fill: GapFill) -> FloatArray:

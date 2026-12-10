@@ -117,8 +117,8 @@ def aggregate_candidate_drivers(
         SELECT date_trunc('{part}', TRY_CAST({time_sql} AS DATE)) AS period, {projections}
         FROM {_source(parquet_path)}
         WHERE TRY_CAST({time_sql} AS DATE) IS NOT NULL
-        GROUP BY period
-        ORDER BY period
+        GROUP BY ALL
+        ORDER BY 1
     """
 
     with connect() as connection:
@@ -179,8 +179,8 @@ def aggregate_series(
             {select_weight}
         FROM {_source(parquet_path)}
         WHERE {" AND ".join(where)}
-        GROUP BY period
-        ORDER BY period
+        GROUP BY ALL
+        ORDER BY 1
     """
 
     scan_sql = f"""
@@ -273,8 +273,8 @@ def aggregate_segments(
             COUNT(*) AS observations
         FROM {_source(parquet_path)}
         WHERE {" AND ".join(where)}
-        GROUP BY label, period
-        ORDER BY label, period
+        GROUP BY ALL
+        ORDER BY 1, 2
     """
 
     with connect() as connection:
@@ -435,8 +435,8 @@ def observed_window(
             {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value
         FROM {_source(parquet_path)}
         WHERE {where}
-        GROUP BY period
-        ORDER BY period
+        GROUP BY ALL
+        ORDER BY 1
     """
 
     reach_sql = f"""
@@ -459,7 +459,6 @@ def observed_window(
                 f"COALESCE(CAST({_quote(column)} AS VARCHAR), '{MISSING_KEY}') AS k{index}"
                 for index, column in enumerate(group_columns)
             )
-            group_keys = ", ".join(f"k{index}" for index in range(depth))
             keyed_sql = f"""
                 SELECT
                     {select_keys},
@@ -467,7 +466,7 @@ def observed_window(
                     {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value
                 FROM {_source(parquet_path)}
                 WHERE {where}
-                GROUP BY {group_keys}, period
+                GROUP BY ALL
             """
             for row in db.execute(keyed_sql, list(window)).fetchall():
                 key = tuple(str(value) for value in row[:depth])
@@ -581,7 +580,7 @@ def aggregate_grouped(
                 COUNT(*) AS observations
             FROM {_source(parquet_path)}
             WHERE {" AND ".join(where)}
-            GROUP BY {group_keys}, period
+            GROUP BY ALL
         ),
         periods AS (
             SELECT

@@ -217,6 +217,15 @@ def test_a_driver_is_aggregated_by_what_it_is_not_by_what_the_target_is(tmp_path
         ("temperature", MeasureAggregation.MEAN),
         ("revenue_per_store", MeasureAggregation.MEAN),
         ("total_price", MeasureAggregation.SUM),
+        ("corporate_revenue", MeasureAggregation.SUM),
+        ("CorporateRevenue", MeasureAggregation.SUM),
+        ("discount_rate", MeasureAggregation.MEAN),
+        ("unitPrice", MeasureAggregation.MEAN),
+        ("Growth Rate %", MeasureAggregation.MEAN),
+        ("account_balance", MeasureAggregation.LAST),
+        ("inventory_level", MeasureAggregation.LAST),
+        ("on_hand", MeasureAggregation.LAST),
+        ("stock_count", MeasureAggregation.SUM),
     ],
 )
 def test_how_a_column_adds_up_is_read_from_its_name(
@@ -235,3 +244,72 @@ def test_a_series_that_never_reported_a_period_rolls_up_as_unreported() -> None:
 
     assert np.isnan(both_missing[1]), "no child reported it, so the parent did not either"
     assert one_missing[1] == pytest.approx(5.0), "the parent observed what its children did"
+
+
+@pytest.mark.parametrize(
+    ("column", "values", "period_value"),
+    [("corporate_revenue", [10.0, 30.0], 40.0), ("conversion_rate", [0.2, 0.4], 0.3)],
+)
+def test_a_name_is_read_by_its_words_when_choosing_how_a_period_adds_up(
+    tmp_path, column: str, values: list[float], period_value: float
+) -> None:
+    from app.datasets.profiler import natural_aggregation
+
+    path = tmp_path / "transactions.parquet"
+    pl.DataFrame(
+        {"order_date": [date(2024, 1, 5), date(2024, 1, 20)], column: values}
+    ).write_parquet(path)
+
+    series = queries.aggregate_series(
+        path, "order_date", column, MONTHLY, aggregation=natural_aggregation(column)
+    )
+
+    assert series.values == [pytest.approx(period_value)]
+
+
+def test_a_time_column_called_period_still_rolls_up_into_periods(tmp_path) -> None:
+    path = tmp_path / "period_named.parquet"
+    pl.DataFrame(
+        {
+            "period": [date(2024, 1, 5), date(2024, 1, 20), date(2024, 2, 3), date(2024, 2, 9)],
+            "label": ["x", "y", "x", "y"],
+            "region": ["North", "North", "South", "South"],
+            "revenue": [10.0, 30.0, 5.0, 7.0],
+            "k0": ["noise", "other", "noise", "other"],
+        }
+    ).write_parquet(path)
+    january, february = date(2024, 1, 1), date(2024, 2, 1)
+
+    series = queries.aggregate_series(path, "period", "revenue", MONTHLY)
+    drivers = queries.aggregate_candidate_drivers(
+        path, "period", ["revenue"], MONTHLY, [january, february]
+    )
+    segments = queries.aggregate_segments(path, "period", "revenue", "region", MONTHLY)
+    window = queries.observed_window(
+        path,
+        "period",
+        "revenue",
+        MONTHLY,
+        start=january,
+        end=date(2024, 2, 29),
+        group_columns=["region"],
+    )
+    grouped = queries.aggregate_grouped(path, "period", "revenue", ["region"], MONTHLY)
+
+    assert series.periods == [january, february]
+    assert series.values == [40.0, 12.0]
+    assert drivers["revenue"] == [40.0, 12.0]
+
+    def reported(values: list[float]) -> list[float | None]:
+        return [None if np.isnan(value) else value for value in values]
+
+    assert {segment.label: reported(segment.values) for segment in segments} == {
+        "North": [40.0, None],
+        "South": [None, 12.0],
+    }
+    assert window.totals == {january: 40.0, february: 12.0}
+    assert window.by_key == {("North",): {january: 40.0}, ("South",): {february: 12.0}}
+    assert {item.label: reported(item.values) for item in grouped} == {
+        "North": [40.0, None],
+        "South": [None, 12.0],
+    }

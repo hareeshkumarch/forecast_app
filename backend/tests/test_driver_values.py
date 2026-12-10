@@ -97,6 +97,26 @@ def test_only_periods_below_the_threshold_count_as_stocked_out() -> None:
     assert stocked_out(availability, _at(2, 11), periods) == [False] * 5
 
 
+@pytest.mark.parametrize(("share", "out"), [(0.899, True), (0.9, False), (0.901, False)])
+def test_availability_counts_as_in_stock_from_exactly_ninety_percent(
+    share: float, out: bool
+) -> None:
+    period = _months(1, JAN)
+    availability = Vintages.of([(_at(1), period[0], share)])
+
+    assert stocked_out(availability, _at(2), period) == [out]
+
+
+def test_only_validation_windows_count_towards_excluded_periods() -> None:
+    from app.forecasting.engine import _validation_excluded
+
+    plan = BacktestPlan(scheme="expanding", horizon=3, cut_points=[10, 13], initial_train=10)
+    censored = np.zeros(20, dtype=bool)
+    censored[[2, 11, 15, 18]] = True
+
+    assert _validation_excluded(plan, censored) == 2
+
+
 def test_censored_sales_are_read_as_a_floor_on_demand() -> None:
     censored = np.array([False, False, True, False, False])
 
@@ -287,6 +307,8 @@ def test_a_run_reads_stockouts_as_a_floor_and_reports_both_backtests() -> None:
     assert report["first"] == periods[30].isoformat()
     assert report["last"] == periods[52].isoformat()
     assert report["below_availability"] == STOCKED_OUT_BELOW
+    assert report["training_imputed"] == 3
+    assert 0 <= report["validation_excluded"] <= 3
     assert report["as_recorded"] is not None
     assert report["imputed"]["wmape"] < report["as_recorded"]["wmape"]
     assert output.history_values == pytest.approx(sales.tolist())

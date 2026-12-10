@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 from typing_extensions import Self  # noqa: UP035
 
+from app.datasets.profiler import natural_aggregation
 from app.datasets.queries import DEFAULT_MAX_SERIES
 from app.models.enums import (
     ColumnKind,
@@ -38,6 +39,11 @@ class DatasetColumnRead(ORMModel):
     is_date_candidate: bool
     is_target_candidate: bool
     parsed_as: str | None = None
+
+    @computed_field
+    @property
+    def suggested_aggregation(self) -> MeasureAggregation | None:
+        return natural_aggregation(self.name) if self.kind is ColumnKind.NUMERIC else None
 
 
 class RunDefaultsRead(BaseModel):

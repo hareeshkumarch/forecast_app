@@ -190,6 +190,7 @@ export interface DatasetColumn {
   is_date_candidate: boolean;
   is_target_candidate: boolean;
   parsed_as?: string | null;
+  suggested_aggregation?: MeasureAggregation | null;
   reason?: string;
 }
 
