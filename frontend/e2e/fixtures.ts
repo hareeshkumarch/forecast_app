@@ -274,6 +274,23 @@ const CAPABILITIES = {
   unavailable_models: [],
 };
 
+export const WORKSPACES = [
+  { id: "00000000-0000-0000-0000-000000000001", name: "Default" },
+  { id: "4f9c2b0e-7a51-4d8e-9a3c-1b2d3e4f5a6b", name: "Acme" },
+];
+
+function workspacesFor(chosen: string | undefined) {
+  const current = WORKSPACES.some((workspace) => workspace.id === chosen)
+    ? chosen
+    : WORKSPACES[0]!.id;
+  return WORKSPACES.map((workspace) => ({
+    ...workspace,
+    created_at: "2026-01-01T00:00:00Z",
+    permissions: ["read"],
+    current: workspace.id === current,
+  }));
+}
+
 export async function stubApi(page: Page): Promise<void> {
   await page.route("**/api/**", async (route) => {
     if (route.request().method() === "OPTIONS") {
@@ -305,6 +322,9 @@ export async function stubApi(page: Page): Promise<void> {
     if (pathname.endsWith("/api/connector-syncs")) return json([]);
     if (pathname.endsWith("/api/forecast-plans")) return json([]);
     if (pathname.endsWith("/api/alerts")) return json([]);
+    if (pathname.endsWith("/api/workspaces")) {
+      return json(workspacesFor(route.request().headers()["x-workspace-id"]));
+    }
     if (pathname.endsWith("/api/datasets")) {
       return json({
         total: 0,

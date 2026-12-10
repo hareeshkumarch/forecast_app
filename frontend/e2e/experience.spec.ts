@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { loadDashboard } from "./fixtures";
+import { loadDashboard, WORKSPACES } from "./fixtures";
 
 async function load(page: Page) {
   await loadDashboard(page);
@@ -129,4 +129,27 @@ test("first run offers a guided path rather than empty panels", async ({ page })
     await expect(guide).toBeVisible();
     await expect(page.getByRole("button", { name: /Upload a file/ })).toBeVisible();
   }
+});
+
+test("choosing a workspace sends it with every request that follows", async ({ page }) => {
+  await load(page);
+  const [, acme] = WORKSPACES;
+
+  if ((page.viewportSize()?.width ?? 0) < 1024) {
+    await page.getByRole("button", { name: "Open navigation" }).click();
+  }
+  const switcher = page.getByRole("combobox", { name: "Workspace" });
+  await expect(switcher).toHaveText(/Default/);
+
+  await switcher.click();
+  const summary = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname.endsWith("/api/dashboard/summary") &&
+      request.headers()["x-workspace-id"] === acme!.id,
+  );
+  await page.getByRole("option", { name: acme!.name }).click();
+
+  await summary;
+  await page.waitForSelector('[data-workspace="data"]');
+  expect(await page.evaluate(() => localStorage.getItem("forecast.workspace"))).toBe(acme!.id);
 });
