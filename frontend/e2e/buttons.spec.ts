@@ -15,7 +15,7 @@ const CONTROLS = [
   "textarea",
 ].join(", ");
 
-const ROUND_BY_DESIGN = /\brounded-(full|chip)\b/;
+const ROUND_BY_DESIGN = /\brounded-full\b/;
 
 function roundedCorners(page: Page) {
   return page.evaluate(

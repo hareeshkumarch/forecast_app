@@ -51,7 +51,7 @@ const config: Config = {
         card: "0px",
         panel: "0px",
         input: "0px",
-        chip: "4px",
+        chip: "0px",
         button: "0px",
       },
       spacing: {
