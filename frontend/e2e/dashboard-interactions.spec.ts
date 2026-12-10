@@ -46,6 +46,24 @@ test("the expanded chart, tooltip and forecast row show the selected scenario", 
   }
 });
 
+test("clicking a chart itself enlarges it, every time, without hunting for the icon", async ({ page }) => {
+  await loadDashboard(page);
+  const dialog = page.getByRole("dialog");
+
+  for (const name of ["Forecast versus actual over time", /^Forecast by /, /^(Forecast accuracy and bias|How wide the forecast range)/]) {
+    const chart = page.getByRole("img", { name }).first();
+    await chart.scrollIntoViewIfNeeded();
+    await expect(chart.locator("canvas").first()).toBeVisible();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await chart.locator("canvas").first().click({ position: { x: 40, y: 40 } });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("img").first().locator("canvas").first()).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    }
+  }
+});
+
 test("date drafts validate before requests and the editor stays open during refresh", async ({ page }) => {
   await loadDashboard(page);
   let releaseRefresh = () => {};

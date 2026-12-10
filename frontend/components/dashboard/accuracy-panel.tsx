@@ -309,6 +309,7 @@ export function AccuracyPanel({ className }: { className?: string } = {}) {
         {option ? (
           <EChart
             option={option}
+            enlarge={scored ? "How accuracy holds up" : "How far ahead this holds"}
             ariaLabel={
               scored
                 ? "Forecast accuracy and bias by how many periods ahead the forecast was made"

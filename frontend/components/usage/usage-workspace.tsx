@@ -202,7 +202,7 @@ export function UsageWorkspace() {
               <Card className="mt-4 overflow-hidden">
                 <SectionTitle title="Usage trend" subtitle="Tokens and provider requests by day" />
                 <div className="px-3 pb-3 pt-2">
-                  {option ? <EChart option={option} ariaLabel="LLM tokens and requests over time" className="h-[260px]" /> : null}
+                  {option ? <EChart option={option} ariaLabel="LLM tokens and requests over time" enlarge="Usage trend" className="h-[260px]" /> : null}
                 </div>
               </Card>
 

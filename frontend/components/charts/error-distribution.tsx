@@ -91,6 +91,7 @@ export function ErrorDistribution({
   return (
     <EChart
       option={option}
+      enlarge="The shape of the error"
       ariaLabel="How many periods fall into each band of forecast error, centred on zero"
     />
   );

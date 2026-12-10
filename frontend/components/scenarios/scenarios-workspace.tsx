@@ -212,7 +212,7 @@ function ScenarioChart({ result }: { result: ScenarioSimulation }) {
     };
   }, [resolvedTheme, result]);
 
-  return <EChart option={option} ariaLabel="Baseline and simulated forecast by period" className="h-64 sm:h-72" />;
+  return <EChart option={option} ariaLabel="Baseline and simulated forecast by period" enlarge="Baseline and simulated forecast" className="h-64 sm:h-72" />;
 }
 
 function ScenarioPlanner() {

@@ -1,7 +1,7 @@
 "use client";
 
 import { Maximize2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 
 import { Modal } from "@/components/ui/modal";
 import {
@@ -41,6 +41,12 @@ export function Panel({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const canEnlarge = Boolean(enlarged) && !state.isLoading && !state.isError && !isEmpty;
+
+  const enlargeFromChart = (event: MouseEvent<HTMLDivElement>) => {
+    if (!canEnlarge || (event.target as HTMLElement).closest("button, a, input, select, [role=menuitem]")) return;
+    setOpen(true);
+  };
 
   return (
     <>
@@ -57,14 +63,17 @@ export function Panel({
                   icon={Maximize2}
                   onClick={() => setOpen(true)}
 
-                  disabled={state.isLoading || state.isError || isEmpty}
+                  disabled={!canEnlarge}
                 />
               ) : null}
             </div>
           }
         />
 
-        <div className="min-h-0 flex-1 px-3 pb-3">
+        <div
+          className={cn("min-h-0 flex-1 px-3 pb-3", canEnlarge && "cursor-zoom-in")}
+          onClick={enlargeFromChart}
+        >
           {state.isLoading ? (
             (skeleton ?? <DefaultSkeleton />)
           ) : state.isError ? (

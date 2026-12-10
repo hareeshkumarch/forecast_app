@@ -19,7 +19,11 @@ import {
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import ReactEChartsCore from "echarts-for-react/lib/core";
+import { Maximize2 } from "lucide-react";
+import { useState } from "react";
 
+import { Modal } from "@/components/ui/modal";
+import { IconButton } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 
 echarts.use([
@@ -55,6 +59,7 @@ export function EChart({
   ariaLabel,
   onEvents,
   fill = false,
+  enlarge,
 }: {
   option: ChartOption;
   className?: string;
@@ -62,22 +67,52 @@ export function EChart({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   onEvents?: Record<string, (params: any) => void>;
   fill?: boolean;
+  enlarge?: string;
 }) {
+  const [open, setOpen] = useState(false);
+
+  const chart = (
+    <ReactEChartsCore
+      echarts={echarts}
+      option={option}
+      style={{ height: "100%", width: "100%" }}
+      opts={{ renderer: "canvas" }}
+      onEvents={onEvents}
+      notMerge
+      lazyUpdate
+    />
+  );
+  const sizing = fill ? "h-full w-full" : "chart-box w-full";
+
+  if (!enlarge) {
+    return (
+      <div className={cn(sizing, className)} role="img" aria-label={ariaLabel}>
+        {chart}
+      </div>
+    );
+  }
+
   return (
-    <div
-      className={cn(fill ? "h-full w-full" : "chart-box w-full", className)}
-      role="img"
-      aria-label={ariaLabel}
-    >
-      <ReactEChartsCore
-        echarts={echarts}
-        option={option}
-        style={{ height: "100%", width: "100%" }}
-        opts={{ renderer: "canvas" }}
-        onEvents={onEvents}
-        notMerge
-        lazyUpdate
+    <div className={cn("group relative", sizing, className)}>
+      <div
+        className="size-full cursor-zoom-in"
+        role="img"
+        aria-label={ariaLabel}
+        onClick={() => setOpen(true)}
+      >
+        {chart}
+      </div>
+      <IconButton
+        label={`Enlarge ${enlarge.toLowerCase()}`}
+        icon={Maximize2}
+        onClick={() => setOpen(true)}
+        className="absolute right-1 top-1 bg-surface/80 opacity-0 backdrop-blur-sm transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
       />
+      <Modal open={open} onClose={() => setOpen(false)} title={enlarge} size="xl">
+        <div className="h-[min(60vh,480px)]">
+          <EChart option={option} ariaLabel={`${ariaLabel}, enlarged`} fill />
+        </div>
+      </Modal>
     </div>
   );
 }

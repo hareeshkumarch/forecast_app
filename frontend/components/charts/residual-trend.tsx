@@ -99,6 +99,7 @@ export function ResidualTrend({
   return (
     <EChart
       option={option}
+      enlarge="Where it missed"
       ariaLabel="Forecast error for each period, above or below a zero line, with a one-standard-deviation band"
     />
   );
