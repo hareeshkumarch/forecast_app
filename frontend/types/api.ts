@@ -462,6 +462,14 @@ export interface DataAuditPage {
   rows: DataAuditEntry[];
 }
 
+export interface Workspace {
+  id: string;
+  name: string;
+  created_at: string;
+  permissions: string[];
+  current: boolean;
+}
+
 export type CombinedInclusion = "included" | "incomplete" | "incompatible";
 
 export interface CombinedValidation {

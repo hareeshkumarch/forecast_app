@@ -67,6 +67,10 @@ def test_the_configured_list_outranks_the_column() -> None:
         ("POST", "/api/auth/invite", Permission.USER_MANAGE),
         ("DELETE", "/api/auth/users/x", Permission.USER_MANAGE),
         ("GET", "/api/dashboard/summary", Permission.READ),
+        ("GET", "/api/workspaces", Permission.READ),
+        ("POST", "/api/workspaces", Permission.USER_MANAGE),
+        ("PUT", "/api/workspaces/x/members", Permission.USER_MANAGE),
+        ("DELETE", "/api/workspaces/x/service-accounts/y", Permission.USER_MANAGE),
     ],
 )
 def test_routes_map_to_the_permission_meant_for_them(method, path, expected) -> None:

@@ -58,6 +58,7 @@ const queryKeys = {
   apiFeatures: ["api-features"] as const,
   currentUser: ["auth", "me"] as const,
   managedUsers: ["auth", "users"] as const,
+  workspaces: ["workspaces"] as const,
   connectors: ["connectors"] as const,
   connectorTypes: ["connectors", "types"] as const,
   connectorSchemas: (id: string) => ["connectors", id, "schemas"] as const,
@@ -655,6 +656,14 @@ export function useRetryForecastRun() {
       toast.info("Retry started", `${run.name} is queued with the original configuration.`);
     },
     onError: (error: unknown) => toast.error("Could not retry the forecast", errorMessage(error)),
+  });
+}
+
+export function useWorkspaces() {
+  return useQuery({
+    queryKey: queryKeys.workspaces,
+    queryFn: ({ signal }) => api.getWorkspaces(signal),
+    staleTime: 60_000,
   });
 }
 

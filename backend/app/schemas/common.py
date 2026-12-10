@@ -11,6 +11,9 @@ Percentage = Annotated[float, Field(ge=0.0, le=100.0)]
 Probability = Annotated[float, Field(gt=0.0, lt=1.0)]
 NonNegativeInt = Annotated[int, Field(ge=0)]
 NonNegativeFloat = Annotated[float, Field(ge=0.0)]
+EmailAddress = Annotated[
+    str, Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+]
 
 
 class StrictModel(BaseModel):

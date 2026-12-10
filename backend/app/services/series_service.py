@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.numbers import finite, fit
+from app.core.workspace import active
 from app.database.session import session_scope
 from app.datasets import queries
 from app.datasets.queries import series_limit
@@ -332,9 +333,10 @@ def dispatch(run_id: uuid.UUID, plan: GroupedPlan, attempt: str | None) -> None:
         )
         for index, chunk in enumerate(_chunks(plan.leaves))
     ]
-    callback = finalise_series_task.s(str(run_id), correlation, attempt).set(
-        task_id=_series_finalise_task_id(run_id)
-    )
+    owner = active()
+    callback = finalise_series_task.s(
+        str(run_id), correlation, attempt, str(owner) if owner else None
+    ).set(task_id=_series_finalise_task_id(run_id))
     chord(header)(callback)
     logger.info(
         "Run %s fanned out over %d task(s) for %d series.",
@@ -363,8 +365,10 @@ def _series_finalise_task_id(run_id: uuid.UUID) -> str:
 def _chunk_job(
     run_id: uuid.UUID, plan: GroupedPlan, chunk: list[SegmentInput], attempt: str | None
 ) -> dict[str, Any]:
+    owner = active()
     return {
         "run_id": str(run_id),
+        "workspace_id": str(owner) if owner else None,
         "attempt": attempt,
         "frequency": plan.frequency.value,
         "horizon": plan.horizon,

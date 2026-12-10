@@ -27,6 +27,7 @@ from app.core.security import (
     encrypt_credentials,
 )
 from app.core.storage import file_exists
+from app.core.workspace import active, in_workspace
 from app.database.base import utcnow
 from app.database.session import session_scope
 from app.datasets import quality, queries
@@ -1131,6 +1132,16 @@ def _start_locally(run_id: uuid.UUID) -> None:
     task.add_done_callback(discard)
 
 
+async def _workspace_of(run_id: uuid.UUID) -> uuid.UUID | None:
+    current = active()
+    if current is not None:
+        return current
+    async with session_scope() as session:
+        return await session.scalar(
+            select(ForecastRun.workspace_id).where(ForecastRun.id == run_id)
+        )
+
+
 async def _hand_over(run_id: uuid.UUID) -> str | None:
     if not settings.distributed:
         _start_locally(run_id)
@@ -1138,9 +1149,11 @@ async def _hand_over(run_id: uuid.UUID) -> str | None:
 
     from app.workers.tasks import run_forecast_task
 
+    owner = await _workspace_of(run_id)
     queued = await asyncio.to_thread(
         run_forecast_task.apply_async,
         args=[str(run_id), request_id.get()],
+        kwargs={"workspace_id": str(owner) if owner else None},
         task_id=str(run_id),
     )
     return str(queued.id)
@@ -1421,15 +1434,16 @@ async def reproduce(session: AsyncSession, run_id: uuid.UUID) -> Reproduction:
 
 
 async def execute_run(run_id: uuid.UUID) -> RunStatus:
-    attempt = await claim_attempt(run_id)
-    if attempt is None:
-        async with session_scope() as session:
-            status = await session.scalar(
-                select(ForecastRun.status).where(ForecastRun.id == run_id)
-            )
-        logger.info("Forecast run %s is already %s; dropped this delivery.", run_id, status)
-        return status or RunStatus.FAILED
-    return await run_attempt(attempt, _execute(run_id))
+    with in_workspace(await _workspace_of(run_id)):
+        attempt = await claim_attempt(run_id)
+        if attempt is None:
+            async with session_scope() as session:
+                status = await session.scalar(
+                    select(ForecastRun.status).where(ForecastRun.id == run_id)
+                )
+            logger.info("Forecast run %s is already %s; dropped this delivery.", run_id, status)
+            return status or RunStatus.FAILED
+        return await run_attempt(attempt, _execute(run_id))
 
 
 async def _execute(run_id: uuid.UUID) -> RunStatus:

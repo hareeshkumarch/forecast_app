@@ -737,6 +737,63 @@ the day the origin stops being reachable directly: name the addresses the
 header is believed from, and a request from anywhere else is counted against
 its socket, which is the one thing a caller cannot choose.
 
+### Workspaces — "whose data is this?"
+
+One deployment can hold several customers. Connectors, syncs, datasets, runs,
+batches, plans, schema mappings, exports, alerts, LLM usage and the change audit
+each belong to a workspace, and a request reads and writes inside exactly one.
+The filter is applied to every query the ORM sends, `session.get`, counts,
+joins and bulk updates included, so a route cannot forget it. A row that names
+another workspace, or one moved out of the workspace it was read in, is refused
+with `403 outside_workspace` before it reaches the database.
+
+A request picks its workspace with `X-Workspace-Id: <id>`. A stream
+(`GET …/events`) cannot set headers from a browser, so it may carry
+`?workspace_id=<id>` instead; anywhere else that parameter is ignored. With
+neither, the request lands in the `Default` workspace when the caller can reach
+it, otherwise in the first workspace they were given. Existing data migrates
+into `Default`, so a deployment with one customer never has to know any of this.
+Connector names, idempotency keys and remembered mappings are unique per
+workspace: two customers may both call a connector `shopify`, and one cannot
+replay the other's request by guessing its key.
+
+Who reaches what:
+
+- An administrator reaches every workspace with every permission.
+- Everyone else keeps their own role in `Default`, and is given other
+  workspaces with `PUT /api/workspaces/{id}/members` as `member` or `viewer`.
+  Inside such a workspace their permissions are capped at a member's, so a
+  membership never makes anyone an administrator. `confined: true` keeps a
+  person out of every workspace they are not a member of, `Default` included —
+  the setting for a customer's own staff.
+- `GET /api/workspaces` lists what the caller can reach, with the permissions
+  they hold in each; the dashboard shows a switcher when there is more than one.
+
+A script or integration gets a service account, not a person's sign-in:
+
+```bash
+curl -X POST "$API/api/workspaces/$WORKSPACE/service-accounts" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "nightly-import", "permissions": ["read", "dataset:write"], "expires_in_days": 90}'
+```
+
+The response carries the token (`fsa_…`) once; only its SHA-256 is kept, and
+`token_prefix` is what identifies it afterwards. Sent as
+`Authorization: Bearer fsa_…`, it acts in its own workspace and nowhere else —
+the header cannot move it — with only the permissions it was issued. Nothing
+listed means read only, and a permission beyond a member's (managing users,
+issuing more accounts) is refused at issue time. `DELETE
+…/service-accounts/{account_id}` revokes it; a revoked or expired token is a
+`401`. Its writes are audited under `service:<account id>` in its workspace,
+and `last_used_at` says whether anything still uses it.
+
+Work that runs later runs where it was asked for: a queued forecast and each of
+its series carry the workspace they were submitted in, and the scheduler,
+automation and retention passes go through every workspace in turn, so one
+workspace's failure is logged and does not stop the rest. Health, metrics and
+storage checks stay deployment-wide, and a workspace cannot yet be deleted
+through the API.
+
 ### Statement timeouts — "how long may one query hold a connection?"
 
 Every mechanism above refuses work that has not started. None of them can

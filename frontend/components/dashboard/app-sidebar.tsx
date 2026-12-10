@@ -19,6 +19,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 
+import { WorkspaceSwitcher } from "@/components/dashboard/workspace-switcher";
 import { cn } from "@/lib/utils";
 import { usePrefsStore } from "@/stores/prefs-store";
 import { useUiStore } from "@/stores/ui-store";
@@ -223,6 +224,8 @@ export function AppSidebarBody({
           </button>
         ) : null}
       </div>
+
+      {!collapsed ? <WorkspaceSwitcher /> : null}
 
       <div className="px-3 pb-4 pt-2">
         <button

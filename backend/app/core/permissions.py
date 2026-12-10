@@ -64,6 +64,9 @@ def permission_for(method: str, path: str) -> Permission:
     if reading:
         return Permission.READ
 
+    if path.startswith("/api/workspaces"):
+        return Permission.USER_MANAGE
+
     if path.startswith("/api/forecasts/retention"):
         return Permission.FORECAST_DELETE
 

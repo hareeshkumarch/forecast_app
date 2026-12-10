@@ -15,6 +15,7 @@ from app.database.base import utcnow
 from app.database.session import session_scope
 from app.models.entities import ForecastRun, ForecastScenario
 from app.models.enums import RunStatus
+from app.services import workspace_service
 
 logger = get_logger(__name__)
 
@@ -185,7 +186,7 @@ class Sweeper:
         while True:
             await asyncio.sleep(settings.retention_interval_seconds)
             try:
-                await sweep()
+                await workspace_service.across(sweep)
             except asyncio.CancelledError:
                 raise
             except Exception:

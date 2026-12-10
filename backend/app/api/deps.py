@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import date
 from typing import Annotated
 
@@ -12,6 +12,7 @@ from app.core.auth import ANONYMOUS, AuthenticatedUser, AuthError, ForbiddenErro
 from app.core.config import settings
 from app.core.errors import ValidationError
 from app.core.permissions import Permission, allows, permission_for
+from app.core.workspace import HEADER, QUERY_PARAMETER, enter, leave, parse
 from app.database.session import get_session
 from app.schemas.dashboard import DashboardQuery
 
@@ -39,15 +40,31 @@ def bearer_token(request: Request) -> str | None:
     return token.strip() or None if token else None
 
 
+def requested_workspace(request: Request) -> uuid.UUID | None:
+    named = request.headers.get(HEADER)
+    if named is None and query_token_allowed(request.method, request.url.path):
+        named = request.query_params.get(QUERY_PARAMETER)
+    return parse(named)
+
+
 async def current_user(request: Request) -> AuthenticatedUser:
     if not settings.auth_enabled:
         return ANONYMOUS
+
+    known = getattr(request.state, "user", None)
+    if isinstance(known, AuthenticatedUser):
+        return known
 
     token = bearer_token(request)
     if not token:
         raise AuthError("This request carried no session. Sign in and try again.")
 
-    user = await verify_token(token)
+    from app.services import workspace_service
+
+    if token.startswith(workspace_service.SERVICE_TOKEN_PREFIX):
+        user = await workspace_service.authenticate(token)
+    else:
+        user = await verify_token(token)
     request.state.user = user
     return user
 
@@ -60,7 +77,7 @@ async def approved_user(
     session: AsyncSession = Depends(get_session),
 ) -> AuthenticatedUser:
     user = await current_user(request)
-    if user.is_anonymous or not settings.auth_require_approval:
+    if user.is_anonymous or user.is_service or not settings.auth_require_approval:
         return user
 
     from app.models.enums import AccessStatus
@@ -92,26 +109,24 @@ ApprovedUser = Annotated[AuthenticatedUser, Depends(approved_user)]
 
 async def permitted(
     request: Request, session: AsyncSession = Depends(get_session)
-) -> AuthenticatedUser:
+) -> AsyncIterator[AuthenticatedUser]:
+    from app.services import workspace_service
+
     user = await approved_user(request, session)
-    if user.is_anonymous or not settings.auth_enabled:
-        return user
-
-    from app.services import user_service
-
+    access = await workspace_service.resolve(session, user, requested_workspace(request))
     permission = permission_for(request.method, request.url.path)
-    row = await user_service.status_of(session, user)
-    if allows(
-        permission,
-        row.role if row else None,
-        configured_admin=user_service.is_configured_admin(user.claimed_email),
-    ):
-        return user
+    if permission not in access.grants:
+        raise ForbiddenError(
+            f"This account is not allowed to {_ENGLISH.get(permission, permission.value)}.",
+            detail={"permission": permission.value},
+        )
 
-    raise ForbiddenError(
-        f"This account is not allowed to {_ENGLISH.get(permission, permission.value)}.",
-        detail={"permission": permission.value},
-    )
+    request.state.workspace_id = access.workspace_id
+    token = enter(access.workspace_id)
+    try:
+        yield user
+    finally:
+        leave(token)
 
 
 def require(permission: Permission) -> Callable[..., Awaitable[AuthenticatedUser]]:

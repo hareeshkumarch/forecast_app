@@ -12,8 +12,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core.auth import AuthenticatedUser
 from app.core.config import settings
 from app.core.logging import get_logger, request_id
+from app.core.workspace import DEFAULT_WORKSPACE_ID, active
 from app.database.session import session_scope
 from app.models.entities import DataAudit, ForecastRun
 from app.models.enums import RunStatus
@@ -106,9 +108,11 @@ async def record(
     resource_name: str | None = None,
     status_code: int | None = None,
     detail: dict[str, Any] | None = None,
+    workspace_id: uuid.UUID | None = None,
 ) -> None:
     traced = request_id.get()
     entry = DataAudit(
+        workspace_id=workspace_id or active() or DEFAULT_WORKSPACE_ID,
         workspace=settings.workspace_name,
         actor_email=actor_email or None,
         resource_type=resource_type,
@@ -144,11 +148,14 @@ async def record_request(scope: Scope, status_code: int) -> None:
         resource_type=spec.resource_type,
         action=spec.action,
         outcome=outcome_for(status_code),
-        actor_email=getattr(user, "email", None),
+        actor_email=user.id
+        if isinstance(user, AuthenticatedUser) and user.is_service
+        else getattr(user, "email", None),
         resource_id=resource_id,
         resource_name=held.get("name"),
         status_code=status_code,
         detail=held.get("detail") or None,
+        workspace_id=state.get("workspace_id"),
     )
 
 
@@ -158,6 +165,7 @@ async def record_run_finish(run_id: uuid.UUID) -> None:
         if run is None or run.status not in (RunStatus.COMPLETED, RunStatus.FAILED):
             return
         name, error, finished = run.name, run.error_message, run.status is RunStatus.COMPLETED
+        workspace_id = run.workspace_id
 
     await record(
         resource_type="forecast_run",
@@ -166,6 +174,7 @@ async def record_run_finish(run_id: uuid.UUID) -> None:
         resource_id=str(run_id),
         resource_name=name,
         detail=None if finished or not error else {"error": error},
+        workspace_id=workspace_id,
     )
 
 

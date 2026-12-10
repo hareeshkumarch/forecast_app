@@ -15,6 +15,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, settings
+from app.core.workspace import DEFAULT_WORKSPACE_ID
 from app.database.base import utcnow
 from app.database.sample_data import HEADERS, generate_rows
 from app.database.session import SessionFactory, session_scope
@@ -91,10 +92,13 @@ class Broker:
         self.sent: list[str] = []
         self.up = True
 
-    def apply_async(self, *, args: list[Any], task_id: str) -> SimpleNamespace:
+    def apply_async(
+        self, *, args: list[Any], kwargs: dict[str, Any], task_id: str
+    ) -> SimpleNamespace:
         if not self.up:
             raise ConnectionError("broker down")
         assert args[0] == task_id
+        assert kwargs == {"workspace_id": str(DEFAULT_WORKSPACE_ID)}
         self.sent.append(task_id)
         return SimpleNamespace(id=task_id)
 

@@ -22,6 +22,8 @@ REQUIRED_CALLERS: dict[str, tuple[str, ...]] = {
     "app/core/budget.py": ("admission", "RunTimings"),
     "app/core/provenance.py": ("current",),
     "app/models/append_only.py": ("install",),
+    "app/models/workspace_scope.py": ("install",),
+    "app/services/workspace_service.py": ("resolve", "across", "authenticate"),
 }
 
 

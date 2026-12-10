@@ -13,6 +13,7 @@ from sqlalchemy.pool import NullPool
 from app.core.config import settings
 from app.database.target import connect_args, resolve_target
 from app.models.append_only import install as install_append_only_guard
+from app.models.workspace_scope import install as install_workspace_scope
 
 active_target = resolve_target()
 
@@ -37,6 +38,7 @@ engine = create_async_engine(
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 install_append_only_guard()
+install_workspace_scope()
 
 
 _TIMEOUTS_APPLY = _backend == "postgresql"

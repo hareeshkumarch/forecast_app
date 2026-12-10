@@ -19,14 +19,17 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    event,
     false,
     func,
+    insert,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine.interfaces import Dialect
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
+from app.core.workspace import DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME
 from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, utcnow
 from app.models.enums import (
     AccessRole,
@@ -103,7 +106,74 @@ def _enum(enum_cls: type, name: str) -> RobustEnum:
     return RobustEnum(enum_cls, name)
 
 
-class Connector(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "workspaces"
+
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+
+    __table_args__ = (UniqueConstraint("name", name="uq_workspaces_name"),)
+
+
+@event.listens_for(Workspace.__table__, "after_create")
+def _open_the_default_workspace(target: Any, connection: Any, **_kw: Any) -> None:
+    connection.execute(
+        insert(target).values(
+            id=DEFAULT_WORKSPACE_ID,
+            name=DEFAULT_WORKSPACE_NAME,
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+    )
+
+
+class WorkspaceScoped:
+    @declared_attr
+    def workspace_id(cls) -> Mapped[uuid.UUID]:
+        return mapped_column(ForeignKey("workspaces.id"), nullable=False, index=True)
+
+
+class WorkspaceMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "workspace_members"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("app_users.id", ondelete="CASCADE"), nullable=False
+    )
+    role: Mapped[AccessRole] = mapped_column(
+        _enum(AccessRole, "workspace_role"), default=AccessRole.MEMBER, nullable=False
+    )
+    added_by: Mapped[str | None] = mapped_column(String(320))
+
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "user_id", name="uq_workspace_members_member"),
+        Index("ix_workspace_members_user", "user_id"),
+    )
+
+
+class ServiceAccount(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "service_accounts"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    permissions: Mapped[list] = mapped_column(JSONType, default=list, nullable=False)
+    token_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by: Mapped[str | None] = mapped_column(String(320))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_service_accounts_workspace_name"),
+        UniqueConstraint("token_hash", name="uq_service_accounts_token_hash"),
+    )
+
+
+class Connector(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "connectors"
 
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -126,12 +196,12 @@ class Connector(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     datasets: Mapped[list[Dataset]] = relationship(back_populates="connector")
 
     __table_args__ = (
-        UniqueConstraint("name", name="uq_connectors_name"),
+        UniqueConstraint("workspace_id", "name", name="uq_connectors_workspace_name"),
         Index("ix_connectors_created_by", "created_by_user_id"),
     )
 
 
-class ConnectorSync(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class ConnectorSync(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "connector_syncs"
 
     connector_id: Mapped[uuid.UUID] = mapped_column(
@@ -210,7 +280,7 @@ class ConnectorCredential(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     connector: Mapped[Connector] = relationship(back_populates="credential")
 
 
-class Dataset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class Dataset(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "datasets"
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -325,7 +395,7 @@ class DatasetColumn(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
 
-class ForecastBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class ForecastBatch(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "forecast_batches"
 
     dataset_id: Mapped[uuid.UUID] = mapped_column(
@@ -340,7 +410,7 @@ class ForecastBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (Index("ix_forecast_batches_dataset_created", "dataset_id", "created_at"),)
 
 
-class ForecastPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class ForecastPlan(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "forecast_plans"
 
     dataset_id: Mapped[uuid.UUID] = mapped_column(
@@ -366,7 +436,7 @@ class ForecastPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
 
-class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class ForecastRun(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "forecast_runs"
 
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -497,7 +567,9 @@ class ForecastRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __table_args__ = (
         CheckConstraint("horizon > 0", name="ck_forecast_runs_horizon_positive"),
-        UniqueConstraint("idempotency_key", name="uq_forecast_runs_idempotency_key"),
+        UniqueConstraint(
+            "workspace_id", "idempotency_key", name="uq_forecast_runs_workspace_idempotency_key"
+        ),
         Index("ix_forecast_runs_status_created", "status", "created_at"),
         Index("ix_forecast_runs_dataset_created", "dataset_id", "created_at"),
         Index("ix_forecast_runs_created_by", "created_by_user_id"),
@@ -895,7 +967,7 @@ class Insight(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (Index("ix_insights_run_rank", "run_id", "rank"),)
 
 
-class LlmUsageEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class LlmUsageEvent(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "llm_usage_events"
 
     run_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -928,7 +1000,7 @@ class LlmUsageEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
 
-class ExportJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class ExportJob(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "export_jobs"
 
     run_id: Mapped[uuid.UUID] = mapped_column(
@@ -950,7 +1022,7 @@ class ExportJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (Index("ix_export_jobs_run", "run_id"),)
 
 
-class SchemaMapping(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class SchemaMapping(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "schema_mappings"
 
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -970,7 +1042,9 @@ class SchemaMapping(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("fingerprint", name="uq_schema_mappings_fingerprint"),
+        UniqueConstraint(
+            "workspace_id", "fingerprint", name="uq_schema_mappings_workspace_fingerprint"
+        ),
         Index("ix_schema_mappings_dataset", "accepted_from_dataset_id"),
     )
 
@@ -996,6 +1070,9 @@ class AppUser(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     invited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invited_by: Mapped[str | None] = mapped_column(String(320))
+    confined: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
     __table_args__ = (
         UniqueConstraint("subject", name="uq_app_users_subject"),
         UniqueConstraint("email", name="uq_app_users_email"),
@@ -1050,7 +1127,7 @@ class AccessAudit(UUIDPrimaryKeyMixin, Base):
     )
 
 
-class Alert(UUIDPrimaryKeyMixin, Base):
+class Alert(WorkspaceScoped, UUIDPrimaryKeyMixin, Base):
     __tablename__ = "alerts"
 
     kind: Mapped[AlertKind] = mapped_column(_enum(AlertKind, "alert_kind"), nullable=False)
@@ -1085,7 +1162,7 @@ class Alert(UUIDPrimaryKeyMixin, Base):
     )
 
 
-class DataAudit(UUIDPrimaryKeyMixin, Base):
+class DataAudit(WorkspaceScoped, UUIDPrimaryKeyMixin, Base):
     __tablename__ = "data_audit"
 
     at: Mapped[datetime] = mapped_column(

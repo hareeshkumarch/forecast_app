@@ -19,7 +19,7 @@ from app.core.errors import AppError, NotFoundError
 from app.database.session import session_scope
 from app.models.entities import AppUser
 from app.models.enums import AccessRole, AccessStatus
-from app.schemas.common import StrictModel
+from app.schemas.common import EmailAddress, StrictModel
 from app.services import user_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -73,9 +73,6 @@ class RoleRequest(StrictModel):
     role: AccessRole
 
 
-EMAIL_SHAPE = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
-
-
 UserIds = Annotated[list[uuid.UUID], Field(min_length=1, max_length=200)]
 
 
@@ -96,7 +93,7 @@ class BulkResult(BaseModel):
 
 
 class InviteRequest(StrictModel):
-    email: Annotated[str, Field(min_length=3, max_length=320, pattern=EMAIL_SHAPE)]
+    email: EmailAddress
 
 
 @router.get(

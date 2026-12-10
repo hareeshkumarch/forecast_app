@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import time
+import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
@@ -50,10 +51,17 @@ class AuthenticatedUser:
     name: str | None = None
     picture: str | None = None
     email_verified: bool = False
+    service_account_id: uuid.UUID | None = None
+    workspace_id: uuid.UUID | None = None
+    grants: frozenset[str] = frozenset()
 
     @property
     def is_anonymous(self) -> bool:
         return self.id == ANONYMOUS.id
+
+    @property
+    def is_service(self) -> bool:
+        return self.service_account_id is not None
 
     @property
     def claimed_email(self) -> str:

@@ -21,7 +21,7 @@ from app.database.session import session_scope
 from app.datasets.profiler import profile_frame
 from app.models.entities import Connector, ConnectorSync, Dataset, DatasetVersion, SyncAttempt
 from app.models.enums import ConnectorStatus, SyncMode, SyncOutcome, SyncState
-from app.services import connector_service, dataset_service, lineage_service
+from app.services import connector_service, dataset_service, lineage_service, workspace_service
 from app.services.job_runner import as_utc
 
 logger = get_logger(__name__)
@@ -622,7 +622,7 @@ class SyncScheduler:
     async def _run(self) -> None:
         while True:
             try:
-                ran = await run_due()
+                ran = sum(await workspace_service.across(run_due))
                 if ran:
                     logger.info("Ran %d scheduled connector sync(s).", ran)
             except asyncio.CancelledError:

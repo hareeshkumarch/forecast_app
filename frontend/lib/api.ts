@@ -69,9 +69,11 @@ import type {
   SeriesStatus,
   SyncAttempt,
   SyncSettings,
+  Workspace,
 } from "@/types/api";
 
 import { accessToken, refreshedAccessToken } from "@/lib/supabase";
+import { chosenWorkspace, WORKSPACE_HEADER } from "@/lib/workspace";
 
 export const API_BASE_URL =
   typeof window === "undefined"
@@ -218,6 +220,8 @@ async function send<T>(
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
+  const workspace = chosenWorkspace();
+  if (workspace && !headers.has(WORKSPACE_HEADER)) headers.set(WORKSPACE_HEADER, workspace);
   const hasBody = init?.body !== undefined && init.body !== null;
   if (hasBody && !(init?.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -777,12 +781,17 @@ export const compareForecastRuns = (
   { signal },
 );
 
+export const getWorkspaces = (signal?: AbortSignal) =>
+  request<Workspace[]>("/api/workspaces", { signal });
+
 export const getForecastMonitoring = (signal?: AbortSignal) =>
   request<ForecastMonitoring>("/api/forecasts/monitoring", { signal });
 
 export function forecastEventsUrl(id: string, token?: string | null): string {
-  const base = `${API_BASE_URL}/api/forecasts/${id}/events`;
-  return token ? `${base}?access_token=${encodeURIComponent(token)}` : base;
+  return `${API_BASE_URL}/api/forecasts/${id}/events${buildQuery({
+    access_token: token,
+    workspace_id: chosenWorkspace(),
+  })}`;
 }
 
 export function accessEventsUrl(token?: string | null): string {

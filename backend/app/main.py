@@ -22,6 +22,7 @@ from app.api.routes import (
     health,
     reports,
     usage,
+    workspaces,
 )
 from app.core import broadcast, lifecycle
 from app.core.config import settings
@@ -218,6 +219,7 @@ api.include_router(exports.router, dependencies=guarded)
 api.include_router(reports.router, dependencies=guarded)
 api.include_router(audit.router, dependencies=guarded)
 api.include_router(usage.router, dependencies=guarded)
+api.include_router(workspaces.router, dependencies=guarded)
 
 app.include_router(api)
 

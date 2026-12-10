@@ -12,7 +12,13 @@ from app.core.logging import get_logger
 from app.database.session import session_scope
 from app.models.entities import Dataset, ForecastRun
 from app.models.enums import RunStatus
-from app.services import alert_service, lineage_service, plan_service, scoring_service
+from app.services import (
+    alert_service,
+    lineage_service,
+    plan_service,
+    scoring_service,
+    workspace_service,
+)
 
 logger = get_logger(__name__)
 
@@ -87,18 +93,26 @@ async def evaluate_alerts() -> alert_service.AlertPass:
         return outcome
 
 
-async def run_once() -> None:
+async def _pass() -> tuple[int, int, alert_service.AlertPass]:
     started = await plan_service.run_due()
     scored = await score_new_actuals()
-    outcome = await evaluate_alerts()
-    if started or scored or outcome.opened or outcome.resolved:
+    return started, scored, await evaluate_alerts()
+
+
+async def run_once() -> None:
+    passes = await workspace_service.across(_pass)
+    started = sum(started for started, _scored, _outcome in passes)
+    scored = sum(scored for _started, scored, _outcome in passes)
+    opened = sum(len(outcome.opened) for _started, _scored, outcome in passes)
+    resolved = sum(len(outcome.resolved) for _started, _scored, outcome in passes)
+    if started or scored or opened or resolved:
         logger.info(
             "Automation: started %d planned forecast(s), scored %d run(s), opened %d alert(s), "
             "resolved %d.",
             started,
             scored,
-            len(outcome.opened),
-            len(outcome.resolved),
+            opened,
+            resolved,
         )
 
 
