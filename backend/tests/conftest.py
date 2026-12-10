@@ -19,11 +19,21 @@ if os.environ.get("RUN_AGAINST_POSTGRES") != "1":
     os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_SQLITE_DB.as_posix()}"
 
 from httpx import ASGITransport, AsyncClient  # noqa: E402
+from sqlalchemy import event  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 from app.database.base import Base  # noqa: E402
 from app.database.session import SessionFactory, engine  # noqa: E402
 from app.main import app  # noqa: E402
+
+if _SQLITE_DB is not None:
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _journal_in_memory(dbapi_connection, _record) -> None:
+        # A cancelled connection may still finish on the replaced file and delete its journal by name.
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=MEMORY")
+        cursor.close()
 
 
 @pytest.fixture(autouse=True)
