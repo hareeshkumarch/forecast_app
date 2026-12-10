@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-const CORS = {
+export const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "*",
   "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
@@ -324,6 +324,7 @@ export async function stubApi(page: Page): Promise<void> {
     if (pathname.endsWith("/metrics")) return json(METRICS);
     if (pathname.endsWith("/points")) return json(POINTS);
     if (pathname.endsWith("/series")) return json(SERIES);
+    if (pathname.endsWith("/scenarios")) return json([]);
     if (pathname.endsWith("/api/connectors/types")) return json([]);
     if (pathname.endsWith("/api/connectors")) return json([]);
     if (pathname.endsWith("/api/connector-syncs")) return json([]);

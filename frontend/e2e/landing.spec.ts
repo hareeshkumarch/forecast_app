@@ -3,6 +3,25 @@ import { expect, test, type Page } from "@playwright/test";
 const backgroundOf = (page: Page) =>
   page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
+const artworkOn = (page: Page) =>
+  page.getByRole("img", { name: /three-dimensional demand forecast/i });
+
+const artworkFingerprint = (page: Page) =>
+  artworkOn(page).evaluate((canvas: HTMLCanvasElement) => {
+    const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+    let value = 0;
+    for (let index = 0; index < pixels.length; index += 52) {
+      value = (Math.imul(value, 31) + pixels[index]!) >>> 0;
+    }
+    return value;
+  });
+
+async function movePointerAcrossArtwork(page: Page) {
+  const artwork = artworkOn(page);
+  const bounds = (await artwork.boundingBox())!;
+  await artwork.hover({ position: { x: Math.round(bounds.width * 0.82), y: Math.round(bounds.height * 0.25) } });
+}
+
 test("the landing page is the root and the app has moved to /dashboard", async ({ page }) => {
   await page.goto("/");
 
@@ -22,10 +41,10 @@ test("every call to action opens sign in, on the right tab", async ({ page }) =>
   await expect(page.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/signin");
 });
 
-test("the live workspace remains available as a demo", async ({ page }) => {
+test("the workspace link opens the dashboard route", async ({ page }) => {
   await page.goto("/");
 
-  await page.getByRole("link", { name: "Live workspace" }).click();
+  await page.getByRole("link", { name: "Open workspace" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 });
 
@@ -52,13 +71,33 @@ test("every section is readable once scrolled to", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 3 })).toHaveCount(3);
 });
 
-test("the primary call to action fits on the narrowest phones", async ({ page }) => {
+test("the header and primary call to action fit on the narrowest phones", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
 
   const cta = page.getByRole("link", { name: "Get started free" });
   await expect(cta).toBeVisible();
   expect(await cta.evaluate((node) => node.scrollHeight <= node.clientHeight)).toBe(true);
+
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  const links = nav.getByRole("link");
+  const boxes = await Promise.all([0, 1, 2].map((index) => links.nth(index).boundingBox()));
+  expect(boxes.every((box) => box && box.x >= 0 && box.x + box.width <= 320)).toBe(true);
+  const centers = boxes.flatMap((box) => box ? [box.y + box.height / 2] : []);
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+});
+
+test("the home page draws actuals and forecast ranges in a responsive 3D view", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await expect(artworkOn(page)).toBeVisible();
+  await expect.poll(() => artworkFingerprint(page)).not.toBe(0);
+  const resting = await artworkFingerprint(page);
+  await movePointerAcrossArtwork(page);
+  await expect.poll(() => artworkFingerprint(page)).not.toBe(resting);
+  await expect(artworkOn(page)).toHaveAccessibleName(/Apr actual 106.*May forecast 116, range 101 to 132/);
+  await expect(page.getByText("Actuals", { exact: true })).toBeVisible();
+  await expect(page.getByText("Forecast range", { exact: true })).toBeVisible();
 });
 
 test("the page opens dark whatever the operating system prefers", async ({ browser }) => {
@@ -95,7 +134,7 @@ test("the choice made on the landing page is the one the dashboard opens in", as
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
-test("with reduced motion the page is composed from the first paint", async ({ browser }) => {
+test("reduced motion keeps the hero visible and the 3D forecast still", async ({ browser }) => {
   const context = await browser.newContext({ reducedMotion: "reduce" });
   const page = await context.newPage();
   await page.goto("/");
@@ -104,6 +143,12 @@ test("with reduced motion the page is composed from the first paint", async ({ b
     .getByRole("heading", { level: 1 })
     .evaluate((node) => getComputedStyle(node).opacity);
   expect(opacity).toBe("1");
+
+  await expect.poll(() => artworkFingerprint(page)).not.toBe(0);
+  const resting = await artworkFingerprint(page);
+  await movePointerAcrossArtwork(page);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await artworkFingerprint(page)).toBe(resting);
 
   await context.close();
 });

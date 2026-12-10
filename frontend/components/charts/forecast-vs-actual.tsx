@@ -23,18 +23,22 @@ import {
   tooltipRow,
   tooltipStyle,
 } from "@/lib/chart-theme";
-import { formatCompact, formatDayMonth, formatMonth } from "@/lib/format";
+import { FORECAST_VIEW_LABELS, formatCompact, formatDayMonth, formatMonth } from "@/lib/format";
 import { labelGranularity, periodsPerYear } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { useThemeRevision } from "@/stores/prefs-store";
 import { useUiStore } from "@/stores/ui-store";
-import type { ForecastPointsResponse, ForecastView } from "@/types/api";
+import type { ForecastPoint, ForecastPointsResponse, ForecastView } from "@/types/api";
 
 const VIEW_FIELD: Record<ForecastView, "forecast" | "best_case" | "worst_case"> = {
   base: "forecast",
   best: "best_case",
   worst: "worst_case",
 };
+
+function forecastValue(point: ForecastPoint, view: ForecastView): number | null {
+  return point[VIEW_FIELD[view]] ?? point.forecast;
+}
 
 function displayWindow(
   points: ForecastPointsResponse["points"],
@@ -70,7 +74,6 @@ function buildOption(
   const labels = points.map((point) => period(point.period));
   const actuals = points.map((point) => point.actual);
 
-  const field = VIEW_FIELD[view];
   const boundary = boundaryIndex ?? points.length;
 
   const lastActualIndex = boundary - 1;
@@ -79,7 +82,7 @@ function buildOption(
   const forecasts = points.map((point, index) => {
     if (index === lastActualIndex) return lastActual;
     if (index < boundary) return null;
-    return point[field] ?? point.forecast;
+    return forecastValue(point, view);
   });
 
   const bandBase = points.map((point, index) => {
@@ -158,9 +161,9 @@ function buildOption(
         if (point.actual !== null) {
           html += tooltipRow(colors.navy, "Actual", formatCompact(point.actual), colors);
         }
-        const forecastValue = point[field] ?? point.forecast;
-        if (forecastValue !== null && index >= boundary) {
-          html += tooltipRow(colors.accent, "Forecast", formatCompact(forecastValue), colors);
+        const forecast = forecastValue(point, view);
+        if (forecast !== null && index >= boundary) {
+          html += tooltipRow(colors.accent, "Forecast", formatCompact(forecast), colors);
         }
         if (point.lower_bound !== null && point.upper_bound !== null) {
           html += tooltipRow(
@@ -180,7 +183,7 @@ function buildOption(
       axisLine: axisLine(colors),
       axisTick: { show: false },
 
-      axisLabel: { ...axisLabel(colors), margin: 10, hideOverlap: true },
+      axisLabel: { ...axisLabel(colors), margin: 8, hideOverlap: true },
       splitLine: { show: false },
     },
     yAxis: {
@@ -310,7 +313,7 @@ export function ForecastVsActual({
         data
           ? {
               title,
-              description: summary?.run_name ?? undefined,
+              description: [summary?.run_name, FORECAST_VIEW_LABELS[view]].filter(Boolean).join(" · "),
               content: <Enlarged data={data} view={view} />,
             }
           : undefined
@@ -436,7 +439,7 @@ function Enlarged({ data, view }: { data: ForecastPointsResponse; view: Forecast
         <EChart option={option} ariaLabel="Forecast versus actual, enlarged" fill />
       </div>
 
-      <div className="scroll-thin max-h-[240px] overflow-y-auto rounded-card border border-border">
+      <div className="scroll-thin max-h-[240px] overflow-auto rounded-card border border-border">
         <table className="w-full border-collapse text-meta">
           <thead className="sticky top-0 bg-surface">
             <tr className="border-b border-border text-caption text-text-muted">
@@ -459,7 +462,7 @@ function Enlarged({ data, view }: { data: ForecastPointsResponse; view: Forecast
                   {point.actual === null ? "—" : formatCompact(point.actual)}
                 </td>
                 <td className="px-3 py-1.5 text-right num text-text-secondary">
-                  {point.forecast === null ? "—" : formatCompact(point.forecast)}
+                  {ahead ? formatCompact(forecastValue(point, view)) : "—"}
                 </td>
                 <td className="px-3 py-1.5 text-right num text-text-muted">
                   {point.lower_bound === null || point.upper_bound === null

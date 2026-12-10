@@ -178,13 +178,22 @@ async function request<T>(
   init?: RequestInit,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<T> {
-  const answer = await send<T>(path, init, timeoutMs, false);
+  const response = await requestResponse(path, init, timeoutMs);
+  return response.status === 204 ? undefined as T : (await response.json()) as T;
+}
+
+async function requestResponse(
+  path: string,
+  init?: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<Response> {
+  const answer = await send(path, init, timeoutMs, false);
   if (!(answer instanceof Unauthorised)) return answer;
 
   const refreshed = await refreshedAccessToken().catch(() => null);
   if (!refreshed) throw answer.error;
 
-  const retried = await send<T>(path, init, timeoutMs, true);
+  const retried = await send(path, init, timeoutMs, true);
   if (retried instanceof Unauthorised) throw retried.error;
   return retried;
 }
@@ -193,12 +202,12 @@ class Unauthorised {
   constructor(readonly error: ApiError) {}
 }
 
-async function send<T>(
+async function send(
   path: string,
   init: RequestInit | undefined,
   timeoutMs: number,
   refreshed: boolean,
-): Promise<T | Unauthorised> {
+): Promise<Response | Unauthorised> {
   let response: Response;
   const parentSignal = init?.signal;
   const controller = new AbortController();
@@ -266,10 +275,6 @@ async function send<T>(
     parentSignal?.removeEventListener("abort", abortFromParent);
   }
 
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
   if (!response.ok) {
     let body: ApiErrorBody | null = null;
     try {
@@ -289,7 +294,7 @@ async function send<T>(
     throw failure;
   }
 
-  return (await response.json()) as T;
+  return response;
 }
 
 export const getHealth = (signal?: AbortSignal) =>
@@ -843,8 +848,13 @@ export const checkLlm = (llm: LlmRunFields) =>
 export const getLlmUsage = (days = 30, signal?: AbortSignal) =>
   request<LlmUsageResponse>(`/api/usage/llm${buildQuery({ days })}`, { signal });
 
-export const exportUrl = (runId: string, format: ExportFormat) =>
-  `${API_BASE_URL}/api/exports/${runId}${buildQuery({ format })}`;
+function requestExport(path: string, format: ExportFormat) {
+  const accept = format === "csv" ? "text/csv" : "application/pdf";
+  return requestResponse(path, { headers: { Accept: accept } }, LONG_REQUEST_TIMEOUT_MS);
+}
 
-export const combinedExportUrl = (selection: CombinedSelection, format: ExportFormat) =>
-  `${API_BASE_URL}/api/reports/combined/export${buildQuery({ ...selection, format })}`;
+export const getForecastExport = (runId: string, format: ExportFormat) =>
+  requestExport(`/api/exports/${runId}${buildQuery({ format })}`, format);
+
+export const getCombinedExport = (selection: CombinedSelection, format: ExportFormat) =>
+  requestExport(`/api/reports/combined/export${buildQuery({ ...selection, format })}`, format);

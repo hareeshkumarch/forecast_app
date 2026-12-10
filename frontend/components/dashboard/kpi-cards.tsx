@@ -4,6 +4,7 @@ import {
   Activity,
   ArrowDownRight,
   ArrowUpRight,
+  ChevronDown,
   Gauge,
   Plus,
   Target,
@@ -12,6 +13,7 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
+import { useId, useState } from "react";
 
 import { Button, Card, EmptyState, ErrorState, Skeleton } from "@/components/ui/primitives";
 import { useSummary } from "@/hooks/use-dashboard";
@@ -43,6 +45,8 @@ const TONE_BG = {
 export function KpiCards() {
   const { data, isLoading, isError, error, refetch } = useSummary();
   const openModal = useUiStore((state) => state.openModal);
+  const [expanded, setExpanded] = useState(false);
+  const gridId = useId();
 
   if (isLoading) {
     return (
@@ -85,20 +89,36 @@ export function KpiCards() {
   }
 
   return (
-    <div className="grid-kpi stagger">
-      {data.kpis.map((kpi) => (
-        <KpiTile key={kpi.key} kpi={kpi} />
-      ))}
-    </div>
+    <>
+      <div id={gridId} className="grid-kpi stagger">
+        {data.kpis.map((kpi, index) => (
+          <KpiTile key={kpi.key} kpi={kpi} className={index >= 2 && !expanded ? "hidden sm:flex" : undefined} />
+        ))}
+      </div>
+      {data.kpis.length > 2 ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded}
+          aria-controls={gridId}
+          onClick={() => setExpanded(!expanded)}
+          className="mt-1 sm:hidden"
+        >
+          {expanded ? "Fewer metrics" : "More metrics"}
+          <ChevronDown className={cn("size-3.5", expanded && "rotate-180")} aria-hidden />
+        </Button>
+      ) : null}
+    </>
   );
 }
 
-function KpiTile({ kpi }: { kpi: KpiCardModel }) {
+function KpiTile({ kpi, className }: { kpi: KpiCardModel; className?: string }) {
   const Icon = KPI_ICONS[kpi.key] ?? Activity;
   const Arrow = kpi.direction === "up" ? ArrowUpRight : ArrowDownRight;
 
   return (
-    <Card className={cn("kpi-tile flex min-w-0 flex-col p-3 sm:p-4", kpi.key === "total_forecast" && "kpi-tile--primary")}>
+    <Card className={cn("kpi-tile flex min-w-0 flex-col p-3 sm:p-4", kpi.key === "total_forecast" && "kpi-tile--primary", className)}>
       <div className="flex min-h-9 items-start justify-between gap-2">
         <p className="min-w-0 text-caption font-medium leading-relaxed text-text-secondary">{kpi.label}</p>
         <span

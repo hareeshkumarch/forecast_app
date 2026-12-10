@@ -119,7 +119,7 @@ export function GettingStarted() {
                 type="button"
                 onClick={step.run}
                 className={cn(
-                  "mt-2.5 inline-flex items-center gap-1 self-start text-caption font-medium",
+                  "mt-2.5 inline-flex min-h-11 items-center gap-1 self-start text-caption font-medium fine:min-h-8",
                   "transition-colors duration-fast",
                   step.done ? "text-text-muted hover:text-text-secondary" : "text-accent hover:text-accent-hover",
                 )}

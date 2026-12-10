@@ -79,27 +79,29 @@ export function ConnectorsWorkspace() {
       </div>
 
       {isLoading ? (
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-hidden>
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" aria-hidden>
           {Array.from({ length: 6 }).map((_, index) => <Skeleton key={index} className="h-44 w-full" />)}
         </div>
       ) : isError ? (
         <Card className="mt-4"><ErrorState error={error} onRetry={() => void refetch()} /></Card>
       ) : (
-        <section className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Data connectors">
+        <section className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Data connectors">
           {connectors.map((connector) => {
             const Logo = CONNECTOR_LOGOS[connector.type as ConnectorLogoKey] ?? CONNECTOR_LOGOS.csv;
             const tone = connector.status === "connected" ? "positive" : connector.status === "error" ? "negative" : connector.status === "configured" ? "warning" : "neutral";
             return (
-              <Card key={connector.id} className="flex min-h-[176px] flex-col p-4">
+              <Card key={connector.id} className="flex min-h-[176px] min-w-0 flex-col p-4">
                 <div className="flex items-start gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-input border border-border bg-surface-muted">
                     <Logo className="h-5 w-5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <h2 className="truncate text-subhead font-semibold text-text-primary">{connector.name}</h2>
-                    <p className="mt-0.5 truncate text-caption text-text-muted">{connector.type.replaceAll("_", " ")}</p>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <h2 className="min-w-0 break-words text-subhead font-semibold text-text-primary">{connector.name}</h2>
+                      <Badge tone={tone} className="max-w-full whitespace-normal">{STATUS_LABEL[connector.status]}</Badge>
+                    </div>
+                    <p className="mt-0.5 break-words text-caption text-text-muted">{connector.type.replaceAll("_", " ")}</p>
                   </div>
-                  <Badge tone={tone}>{STATUS_LABEL[connector.status]}</Badge>
                 </div>
 
                 <dl className="mt-4 grid grid-cols-2 gap-2 text-caption">
@@ -208,7 +210,7 @@ function ConnectorActions({
       </div>
 
       {result ? (
-        <p className={cn("text-caption", result.ok ? "text-positive" : "text-warning")}>
+        <p className={cn("break-words text-caption", result.ok ? "text-positive" : "text-warning")}>
           {result.message}
         </p>
       ) : testMutation.isError ? (
