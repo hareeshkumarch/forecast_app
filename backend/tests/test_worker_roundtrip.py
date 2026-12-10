@@ -21,6 +21,7 @@ pytestmark = pytest.mark.skipif(
 WORKER_BOOT_TIMEOUT = 60
 RUN_TIMEOUT = 240
 FRAME_GRACE = 5
+SETTLE_TIMEOUT = 30
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -28,6 +29,19 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 def _one_worker_only() -> None:
     if os.environ.get("PYTEST_XDIST_WORKER"):
         pytest.skip("Run this file with -n 0; parallel workers share one broker.")
+
+
+@pytest.fixture(autouse=True)
+def _worker_settles() -> Iterator[None]:
+    yield
+    from app.workers.celery_app import celery_app
+
+    deadline = time.monotonic() + SETTLE_TIMEOUT
+    while time.monotonic() < deadline:
+        busy = celery_app.control.inspect(timeout=1.0).active() or {}
+        if not any(busy.values()):
+            return
+        time.sleep(0.5)
 
 
 @pytest.fixture(scope="module")

@@ -408,6 +408,24 @@ the interval), a backfill reloads everything after a point so corrections at
 the source come through, and every attempt is recorded
 (`GET /api/connector-syncs`, `GET /api/connector-syncs/{id}/attempts`).
 
+Google Sheets was the first cloud source to be built. Planners keep targets,
+price plans and hand-kept actuals there, and it signs in with a service-account
+key alone: no extra driver, no browser sign-in, and a read-only scope. Paste the
+key file, share the sheet with the service account's address (Viewer is
+enough), and give the spreadsheet's ID or its whole URL. The connection test
+signs in and names the spreadsheet and its worksheets. Discovery lists every
+worksheet that has a header row, with column types read from its first fifty
+rows. An import reads one worksheet: row 1 holds the column names, and only as
+many rows as the row limit are requested from Google. Numbers stay numbers,
+dates arrive as the sheet displays them and are parsed like an upload's, and
+empty rows are dropped. The key is only ever sent to Google's own token
+endpoint, whatever its `token_uri` says. Both Google hosts go through the same
+address checks as every other connector. Each refusal says what to change: the
+address to share the sheet with, a Sheets API to enable, a deleted key, or a
+worksheet name that does not exist. BigQuery, Snowflake and Salesforce stay
+listed as *Configuration only* until each import has been built and checked the
+same way.
+
 A forecast can be saved as a plan that repeats it. Choose a schedule under
 *Repeat* when running a forecast, tick *When this dataset gets new data*, or
 both: the first run starts straight away and also checks the settings, so a

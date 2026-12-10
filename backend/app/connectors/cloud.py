@@ -80,29 +80,6 @@ class SnowflakeAdapter(UnavailableDriverAdapter):
     )
 
 
-class GoogleSheetsAdapter(UnavailableDriverAdapter):
-    type = ConnectorType.GOOGLE_SHEETS
-    display_name = "Google Sheets"
-    required_package = "googleapiclient"
-    install_hint = "Add 'google-api-python-client' to backend/requirements.txt to enable it."
-    form_fields = (
-        FormField(
-            "sheet_id",
-            "Spreadsheet ID",
-            placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
-            help_text="The long identifier in the sheet's URL.",
-        ),
-        FormField("schema_name", "Worksheet name", required=False, placeholder="Sheet1"),
-        FormField(
-            "service_account_json",
-            "Service account JSON",
-            secret=True,
-            kind="textarea",
-            help_text="Share the sheet with this service account's email address.",
-        ),
-    )
-
-
 class SalesforceAdapter(UnavailableDriverAdapter):
     type = ConnectorType.SALESFORCE
     display_name = "Salesforce"

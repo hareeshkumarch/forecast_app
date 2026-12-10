@@ -3,7 +3,6 @@ from __future__ import annotations
 from app.connectors.base import ConnectorAdapter, FormField
 from app.connectors.cloud import (
     BigQueryAdapter,
-    GoogleSheetsAdapter,
     RedshiftAdapter,
     SalesforceAdapter,
     SnowflakeAdapter,
@@ -11,6 +10,7 @@ from app.connectors.cloud import (
 )
 from app.connectors.files import CsvAdapter, ExcelAdapter
 from app.connectors.rest import RestApiAdapter
+from app.connectors.sheets import GoogleSheetsAdapter
 from app.connectors.sql import MySqlAdapter, PostgresAdapter, SqlServerAdapter
 from app.core.errors import ConnectorError
 from app.models.enums import ConnectorType
