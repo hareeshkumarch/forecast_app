@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+from datetime import date
 from itertools import pairwise
 
 import numpy as np
 import pytest
 
+from app.core.config import settings
+from app.forecasting.models import GradientBoostingForecaster, gbm_minimum_rows
 from app.forecasting.selection import INTERMITTENT_METRIC_WEIGHTS
 from app.forecasting.tuning import (
-    MIN_REFINEMENT,
-    MIN_SURVIVORS,
     SearchSpace,
     _neighbours,
     _refine,
@@ -19,6 +20,7 @@ from app.forecasting.tuning import (
     tune,
     validation_splits,
 )
+from app.models.enums import ForecastFrequency
 
 
 def _linear_problem(n_rows: int = 120) -> tuple[np.ndarray, np.ndarray]:
@@ -26,6 +28,16 @@ def _linear_problem(n_rows: int = 120) -> tuple[np.ndarray, np.ndarray]:
     matrix = rng.normal(0, 1, (n_rows, 3))
     target = matrix @ np.array([2.0, -1.0, 0.5]) + rng.normal(0, 0.1, n_rows)
     return matrix, target
+
+
+def _recorded_linear(matrix: np.ndarray, target: np.ndarray, calls: list[tuple]):
+    def fit_predict(params: dict[str, object], start: int, end: int) -> np.ndarray:
+        calls.append((tuple(sorted(params.items())), start, end))
+        coefficients = np.linalg.lstsq(matrix[:start], target[:start], rcond=None)[0]
+        scale = float(params["scale"])  # type: ignore[arg-type]
+        return matrix[start:end] @ coefficients * scale + float(params.get("shift", 0.0))  # type: ignore[arg-type]
+
+    return fit_predict
 
 
 def test_budget_grows_with_history_but_stays_bounded() -> None:
@@ -99,7 +111,7 @@ def test_a_failing_candidate_does_not_sink_the_search() -> None:
 
     result = tune("resilient", matrix, target, space, fit_predict, 6)
     assert result.params["mode"] == "good"
-    assert result.evaluations == 1, "only one of the candidates ever produced a score"
+    assert result.evaluations == 2, "a setting that failed was still tried"
 
 
 def test_a_search_where_nothing_fitted_says_so() -> None:
@@ -111,7 +123,8 @@ def test_a_search_where_nothing_fitted_says_so() -> None:
 
     result = tune("hopeless", matrix, target, space, always_fails, 6)
 
-    assert result.evaluations == 0
+    assert result.evaluations == 2
+    assert result.fits == 2
     assert result.method == "defaults_all_candidates_failed"
     assert not np.isfinite(result.score)
 
@@ -195,7 +208,8 @@ def test_halving_still_finds_the_parameter_that_validates_best() -> None:
 
     assert result.params["scale"] == 1.0
     assert "halving" in result.method
-    assert result.evaluations <= max(MIN_SURVIVORS, 10 // 3) + 1 + MIN_REFINEMENT
+    assert result.evaluations == 10, "every setting was screened"
+    assert result.fits < result.evaluations * result.folds, "screening spared full scoring"
 
 
 def test_a_small_space_is_not_screened() -> None:
@@ -295,7 +309,8 @@ class TestRefinement:
 
         return distance
 
-    def test_it_walks_the_last_steps_to_the_optimum(self) -> None:
+    def test_it_walks_the_last_steps_to_the_optimum(self, monkeypatch) -> None:
+        monkeypatch.setattr(settings, "tuning_max_evaluations", 60)
         space = SearchSpace(
             {
                 "depth": [1, 2, 3, 4, 5, 6, 7, 8],
@@ -333,7 +348,7 @@ class TestRefinement:
             space,
             lambda candidate, _splits: scored[int(candidate["a"])],
             [(0, 1)],
-            budget=8,
+            allowance=4,
         )
 
         assert params == {"a": 3}
@@ -344,15 +359,15 @@ class TestRefinement:
         space = SearchSpace({key: list(range(9)) for key in ("a", "b", "c", "d")})
         calls = {"n": 0}
 
-        def descending(candidate: dict[str, object], _splits: list) -> float:
+        def uphill(candidate: dict[str, object], _splits: list) -> float:
             calls["n"] += 1
-            return -float(sum(int(value) for value in candidate.values()))
+            return float(sum(int(value) for value in candidate.values()))
 
         _params, _score, spent = _refine(
-            dict.fromkeys("abcd", 0), 0.0, space, descending, [(0, 1)], budget=6
+            dict.fromkeys("abcd", 0), 0.0, space, uphill, [(0, 1)], allowance=3
         )
 
-        assert spent <= max(MIN_REFINEMENT, 6 // 2)
+        assert spent == 3
         assert calls["n"] == spent
 
     def test_neighbours_are_one_step_along_each_parameter(self) -> None:
@@ -370,3 +385,151 @@ class TestRefinement:
 
         assert _neighbours(space, {"a": 1}) == [{"a": 2}]
         assert _neighbours(space, {"a": 3}) == [{"a": 2}]
+
+
+@pytest.mark.parametrize("cap", [1, 2, 5])
+def test_the_evaluation_cap_bounds_every_setting_the_search_tries(cap, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "tuning_max_evaluations", cap)
+    matrix, target = _linear_problem(300)
+    space = SearchSpace(
+        {"scale": [0.05, 0.2, 0.5, 0.8, 1.0, 1.3, 2.0, 5.0], "shift": [0.0, 0.1, 0.2, 0.3]}
+    )
+    calls: list[tuple] = []
+
+    result = tune(
+        f"capped_{cap}", matrix, target, space, _recorded_linear(matrix, target, calls), 6
+    )
+
+    tried = {signature for signature, _start, _end in calls}
+    assert result.folds >= 2
+    assert len(tried) == result.evaluations <= cap
+    assert len(calls) == result.fits
+    assert result.as_dict()["tuning_evaluation_cap"] == cap
+    assert result.as_dict()["tuning_fits"] == result.fits
+
+
+def test_each_setting_is_fitted_once_per_validation_window() -> None:
+    matrix, target = _linear_problem(240)
+    space = SearchSpace({"scale": [0.05, 0.2, 0.5, 0.8, 1.0, 1.3, 2.0, 5.0, 10.0, 20.0]})
+    calls: list[tuple] = []
+    fit_predict = _recorded_linear(matrix, target, calls)
+
+    result = tune("reused", matrix, target, space, fit_predict, 6)
+
+    assert result.method == "grid_halving_refined", "screening, scoring and refinement all ran"
+    assert len(calls) == len(set(calls)) == result.fits
+
+    splits = validation_splits(240, 6)
+    rescored = [
+        blended_error(target[start:end], fit_predict(result.params, start, end), None)
+        for start, end in splits
+    ]
+    assert result.params["scale"] == 1.0
+    assert result.score == pytest.approx(float(np.mean(rescored)))
+
+
+def test_reused_fits_stay_inside_their_own_search() -> None:
+    matrix, target = _linear_problem(240)
+    space = SearchSpace({"scale": [0.5, 1.0, 2.0]})
+    calls: list[tuple] = []
+    fit_predict = _recorded_linear(matrix, target, calls)
+
+    tune("earlier_window", matrix[:200], target[:200], space, fit_predict, 6)
+    earlier = set(calls)
+    tune("later_window", matrix, target, space, fit_predict, 6)
+    later = set(calls) - earlier
+
+    assert later, "a search over a different window fits its own folds"
+    assert {(start, end) for _sig, start, end in later}.isdisjoint(
+        {(start, end) for _sig, start, end in earlier}
+    )
+
+
+def test_the_objective_is_part_of_the_search() -> None:
+    matrix, target = _linear_problem()
+    space = SearchSpace({"scale": [0.1, 1.0]})
+
+    def key(weights: dict[str, float] | None, season: int = 1) -> str:
+        return cache_key("gbm", matrix, target, space, 6, weights, season)
+
+    assert key({"mae": 1.0}) != key({"rmse": 1.0})
+    assert key({"mase": 1.0}, season=4) != key({"mase": 1.0}, season=12)
+    assert key(None) != key({"wmape": 0.5, "mase": 0.5})
+    assert key({"mae": 1.0, "rmse": 0.5}) == key({"rmse": 0.5, "mae": 1.0})
+
+
+def test_validation_windows_and_the_cap_are_part_of_the_search(monkeypatch) -> None:
+    matrix, target = _linear_problem()
+    space = SearchSpace({"scale": [0.1, 1.0]})
+    before = cache_key("gbm", matrix, target, space, 6)
+
+    monkeypatch.setattr(settings, "tuning_min_validation_rows", 20)
+    wider_windows = cache_key("gbm", matrix, target, space, 6)
+    monkeypatch.setattr(settings, "tuning_min_validation_rows", 6)
+    monkeypatch.setattr(settings, "tuning_max_evaluations", 3)
+    smaller_cap = cache_key("gbm", matrix, target, space, 6)
+
+    assert len({before, wider_windows, smaller_cap}) == 3
+
+
+def test_a_new_objective_searches_again_and_a_repeat_does_not() -> None:
+    matrix, target = _linear_problem()
+    space = SearchSpace({"scale": [0.1, 1.0, 10.0]})
+    calls: list[tuple] = []
+    fit_predict = _recorded_linear(matrix, target, calls)
+
+    tune("objective", matrix, target, space, fit_predict, 6, metric_weights={"mae": 1.0})
+    after_mae = len(calls)
+    tune("objective", matrix, target, space, fit_predict, 6, metric_weights={"rmse": 1.0})
+    after_rmse = len(calls)
+    tune("objective", matrix, target, space, fit_predict, 6, metric_weights={"rmse": 1.0})
+
+    assert after_rmse > after_mae
+    assert len(calls) == after_rmse
+
+
+def _monthly(n: int) -> tuple[np.ndarray, list[date]]:
+    rng = np.random.default_rng(5)
+    values = 100.0 + np.arange(n) * 1.5 + rng.normal(0, 2.0, n)
+    periods = [date(2020 + (index // 12), index % 12 + 1, 1) for index in range(n)]
+    return values, periods
+
+
+@pytest.mark.parametrize("validation_rows", [6, 2])
+def test_gradient_boosting_is_admitted_exactly_when_it_can_fit_and_tune(
+    validation_rows, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "tuning_min_validation_rows", validation_rows)
+    model = GradientBoostingForecaster(frequency=ForecastFrequency.MONTHLY)
+    needed = model.min_observations
+
+    assert gbm_minimum_rows() == max(settings.min_gbm_rows, validation_rows * 3)
+    assert needed == 3 + gbm_minimum_rows()
+
+    model.fit(*_monthly(needed))
+    assert model.params["tuning_method"] != "defaults_short_history"
+    assert model.params["tuning_folds"] >= 1
+
+    with pytest.raises(ValueError, match=f"at least {gbm_minimum_rows()}"):
+        GradientBoostingForecaster(frequency=ForecastFrequency.MONTHLY).fit(*_monthly(needed - 1))
+
+
+def test_refinement_only_spends_what_the_cap_leaves(monkeypatch) -> None:
+    space = SearchSpace({key: list(range(8)) for key in ("depth", "rate", "window")})
+    rng = np.random.default_rng(1)
+    target = np.cumsum(rng.normal(10, 1, 300)) + 100.0
+    matrix = np.column_stack([target, np.arange(300, dtype=float)])
+
+    def bowl(params: dict[str, object], start: int, end: int) -> np.ndarray:
+        miss = sum(abs(int(params[key]) - 4) for key in space.choices)  # type: ignore[call-overload]
+        return target[start:end] + miss * 3.0
+
+    monkeypatch.setattr(settings, "tuning_max_evaluations", 24)
+    capped = tune("capped_bowl", matrix, target, space, bowl, 12, {"wmape": 1.0})
+    monkeypatch.setattr(settings, "tuning_max_evaluations", 60)
+    roomy = tune("roomy_bowl", matrix, target, space, bowl, 12, {"wmape": 1.0})
+
+    assert capped.evaluations == 24
+    assert not capped.method.endswith("_refined")
+    assert roomy.method.endswith("_refined")
+    assert 24 < roomy.evaluations <= 60

@@ -203,8 +203,12 @@ async def test_an_export_and_its_file_are_reachable_only_from_their_workspace(
 
 
 async def test_an_idempotency_key_never_replays_another_workspaces_run(
-    client: AsyncClient, session: AsyncSession
+    client: AsyncClient, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    async def queued_only(_session: AsyncSession, _run: ForecastRun) -> None:
+        return None
+
+    monkeypatch.setattr(forecast_service, "dispatch_run", queued_only)
     acme = await _acme(session)
     ours = await _upload(client, name="Ours")
     theirs = await _upload(client, _in(acme), name="Theirs")

@@ -15,6 +15,7 @@ from pydantic import (
 )
 from typing_extensions import Self  # noqa: UP035
 
+from app.core.config import MAX_BACKTEST_FOLDS
 from app.datasets.queries import DEFAULT_MAX_SERIES
 from app.models.enums import (
     ForecastFrequency,
@@ -51,7 +52,7 @@ def _accuracy(wmape: float | None) -> float | None:
 
 
 Horizon = Annotated[int, Field(ge=1, le=365)]
-Folds = Annotated[int, Field(ge=1, le=10)]
+Folds = Annotated[int, Field(ge=1, le=MAX_BACKTEST_FOLDS)]
 TreeDepth = Annotated[int, Field(ge=1, le=10)]
 LearningRate = Annotated[float, Field(gt=0.0, le=1.0)]
 SeriesLimit = Annotated[int, Field(ge=1, le=DEFAULT_MAX_SERIES)]

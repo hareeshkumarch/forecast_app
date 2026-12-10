@@ -12,7 +12,6 @@ from app.core.config import settings
 FloatArray = npt.NDArray[np.float64]
 
 SEARCH_SEED = 20260804
-MIN_VALIDATION_ROWS = 6
 MIN_EVALUATIONS = 4
 ROWS_PER_EVALUATION = 12
 CACHE_LIMIT = 64
@@ -78,11 +77,15 @@ class TuningResult:
     evaluations: int
     method: str
     folds: int
+    fits: int
+    cap: int
 
     def as_dict(self) -> dict[str, object]:
         return {
             "tuning_method": self.method,
             "tuning_evaluations": self.evaluations,
+            "tuning_evaluation_cap": self.cap,
+            "tuning_fits": self.fits,
             "tuning_folds": self.folds,
             "tuning_score": None if not np.isfinite(self.score) else round(self.score, 6),
         }
@@ -120,12 +123,16 @@ def search_width(n_rows: int, space_size: int, folds: int) -> int:
 
     fits = budget * folds
     affordable = fits / (1.0 + folds * SURVIVOR_SHARE)
-    return int(min(space_size, max(budget, round(affordable))))
+    return int(min(space_size, settings.tuning_max_evaluations, max(budget, round(affordable))))
+
+
+def rows_to_validate() -> int:
+    return settings.tuning_min_validation_rows * 3
 
 
 def validation_splits(n_rows: int, horizon: int) -> list[tuple[int, int]]:
     min_rows = settings.tuning_min_validation_rows
-    if n_rows < min_rows * 2:
+    if n_rows < rows_to_validate():
         return []
 
     block = max(min_rows, min(horizon, n_rows // 5))
@@ -148,11 +155,17 @@ def cache_key(
     target: FloatArray,
     space: SearchSpace,
     horizon: int,
+    metric_weights: dict[str, float] | None = None,
+    season: int = 1,
 ) -> str:
     digest = hashlib.blake2s(digest_size=16)
     digest.update(name.encode())
     digest.update(repr([(key, list(space.choices[key])) for key in sorted(space.choices)]).encode())
     digest.update(str(horizon).encode())
+    digest.update(repr(sorted((metric_weights or {}).items())).encode())
+    digest.update(str(season).encode())
+    digest.update(repr(validation_splits(int(matrix.shape[0]), horizon)).encode())
+    digest.update(str(settings.tuning_max_evaluations).encode())
     digest.update(np.asarray(matrix.shape, dtype=np.int64).tobytes())
     digest.update(np.ascontiguousarray(matrix, dtype=np.float64).tobytes())
     digest.update(np.ascontiguousarray(target, dtype=np.float64).tobytes())
@@ -214,6 +227,47 @@ def blended_error(
 FitPredict = Callable[[dict[str, object], int, int], FloatArray]
 
 
+@dataclass(slots=True)
+class _Search:
+    target: FloatArray
+    fit_predict: FitPredict
+    metric_weights: dict[str, float] | None
+    season: int
+    fits: int = 0
+    tried: set[tuple] = field(default_factory=set)
+    fold_errors: dict[tuple, float] = field(default_factory=dict)
+
+    def score(self, params: dict[str, object], folds: list[tuple[int, int]]) -> float:
+        signature = _signature(params)
+        self.tried.add(signature)
+        errors: list[float] = []
+        for start, end in folds:
+            key = (signature, start, end)
+            if key not in self.fold_errors:
+                self.fold_errors[key] = self._fold_error(params, start, end)
+            error = self.fold_errors[key]
+            if not np.isfinite(error):
+                return float("nan")
+            errors.append(error)
+
+        return float(np.mean(errors)) if errors else float("nan")
+
+    def _fold_error(self, params: dict[str, object], start: int, end: int) -> float:
+        self.fits += 1
+        try:
+            predictions = self.fit_predict(params, start, end)
+        except Exception:
+            return float("nan")
+
+        actual = self.target[start:end]
+        predictions = np.asarray(predictions, dtype=float).ravel()
+        if predictions.size != actual.size or not np.all(np.isfinite(predictions)):
+            return float("nan")
+        return blended_error(
+            actual, predictions, self.metric_weights, self.target[:start], self.season
+        )
+
+
 def tune(
     name: str,
     matrix: FloatArray,
@@ -227,47 +281,32 @@ def tune(
     n_rows = int(matrix.shape[0])
     splits = validation_splits(n_rows, horizon)
     defaults = {key: values[len(values) // 2] for key, values in space.choices.items()}
+    cap = settings.tuning_max_evaluations
 
     if not splits:
-        return TuningResult(defaults, float("nan"), 0, "defaults_short_history", 0)
+        return TuningResult(defaults, float("nan"), 0, "defaults_short_history", 0, 0, cap)
 
-    key = cache_key(name, matrix, target, space, horizon)
+    key = cache_key(name, matrix, target, space, horizon, metric_weights, season)
     cached = _CACHE.get(key)
     if cached is not None:
         return cached
 
-    budget = search_width(n_rows, space.size(), len(splits))
+    width = search_width(n_rows, space.size(), len(splits))
     rng = np.random.default_rng(SEARCH_SEED)
 
-    if space.size() <= budget:
+    if space.size() <= width:
         candidates = space.grid()
         method = "grid"
     else:
-        candidates = space.stratified(rng, budget)
+        candidates = space.stratified(rng, width)
         method = "random"
 
-    def score_over(params: dict[str, object], folds: list[tuple[int, int]]) -> float:
-        errors: list[float] = []
-        for start, end in folds:
-            try:
-                predictions = fit_predict(params, start, end)
-            except Exception:
-                return float("nan")
-
-            actual = target[start:end]
-            predictions = np.asarray(predictions, dtype=float).ravel()
-            if predictions.size != actual.size or not np.all(np.isfinite(predictions)):
-                return float("nan")
-            errors.append(
-                blended_error(actual, predictions, metric_weights, target[:start], season)
-            )
-
-        return float(np.mean(errors)) if errors else float("nan")
+    search = _Search(target, fit_predict, metric_weights, season)
 
     contenders = candidates
     if len(splits) >= 2 and len(candidates) > MIN_SURVIVORS:
         screened = [
-            (score_over(params, splits[:1]), index) for index, params in enumerate(candidates)
+            (search.score(params, splits[:1]), index) for index, params in enumerate(candidates)
         ]
         alive = sorted((score, index) for score, index in screened if np.isfinite(score))
         keep = max(MIN_SURVIVORS, int(len(candidates) * SURVIVOR_SHARE))
@@ -275,27 +314,25 @@ def tune(
         method = f"{method}_halving"
 
     best_params, best_score = defaults, float("inf")
-    evaluated = 0
 
     for params in contenders:
-        score = score_over(params, splits)
-        if not np.isfinite(score):
-            continue
-
-        evaluated += 1
-        if score < best_score:
+        score = search.score(params, splits)
+        if np.isfinite(score) and score < best_score:
             best_params, best_score = params, score
 
-    if evaluated:
+    if np.isfinite(best_score):
+        allowance = min(max(MIN_REFINEMENT, width // 2), cap - len(search.tried))
         best_params, best_score, refined = _refine(
-            best_params, best_score, space, score_over, splits, budget
+            best_params, best_score, space, search.score, splits, allowance
         )
-        evaluated += refined
         if refined:
             method = f"{method}_refined"
+    else:
+        method = "defaults_all_candidates_failed"
 
-    method = method if evaluated else "defaults_all_candidates_failed"
-    result = TuningResult(best_params, best_score, evaluated, method, len(splits))
+    result = TuningResult(
+        best_params, best_score, len(search.tried), method, len(splits), search.fits, cap
+    )
     _CACHE.put(key, result)
     return result
 
@@ -321,9 +358,8 @@ def _refine(
     space: SearchSpace,
     score_over: Callable[[dict[str, object], list[tuple[int, int]]], float],
     splits: list[tuple[int, int]],
-    budget: int,
+    allowance: int,
 ) -> tuple[dict[str, object], float, int]:
-    allowance = max(MIN_REFINEMENT, budget // 2)
     attempts = 0
     scored = 0
     visited = {_signature(params)}

@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.config import settings
+from app.core.config import MAX_BACKTEST_FOLDS, settings
 from app.core.logging import get_logger
 from app.forecasting.diagnostics import profile_series
 from app.forecasting.engine import LeafFit, fit_leaf
@@ -41,7 +41,7 @@ class FanOutConfig(BaseModel):
     horizon: int = Field(ge=1, le=365)
     max_workers: int = Field(default=settings.forecast_workers, ge=1, le=64)
     confidence_level: float = Field(default=0.8, gt=0.0, lt=1.0)
-    max_folds: int | None = Field(default=None, ge=1, le=20)
+    max_folds: int | None = Field(default=None, ge=1, le=MAX_BACKTEST_FOLDS)
     min_history: int | None = Field(default=None, ge=2)
     gap_fill: GapFill = GapFill.NONE
     winsorise_sigmas: float | None = Field(default=None, gt=0.0)

@@ -939,6 +939,7 @@ def run_forecast(
                 "params": dict(final_model.params),
             },
             "folds": plan.n_folds,
+            "requested_folds": payload.max_folds or settings.forecast_max_folds,
             "fit_budget": _fit_budget_report(results),
             "compared_windows": selection.windows.compared,
             "requested_horizon": horizon,

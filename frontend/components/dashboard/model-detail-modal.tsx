@@ -235,7 +235,9 @@ function TuningNote({ params }: { params: Record<string, unknown> }) {
   if (method.startsWith("defaults")) {
     return (
       <span className="mt-0.5 block pl-5 text-caption text-text-muted">
-        Not enough history to try alternative settings, so the standard ones were used.
+        {method.startsWith("defaults_all")
+          ? `None of the ${evaluations} alternative settings tried could be fitted, so the standard ones were used.`
+          : "Not enough history to try alternative settings, so the standard ones were used."}
       </span>
     );
   }

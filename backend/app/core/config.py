@@ -11,6 +11,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.secrets import hydrate
 
+MAX_BACKTEST_FOLDS = 12
+
 
 def _default_postgres_password(url: str) -> bool:
     parsed = urlparse(url)
@@ -171,7 +173,7 @@ class Settings(BaseSettings):
     alert_stale_periods: int = Field(default=2, ge=1, le=24, alias="ALERT_STALE_PERIODS")
     forecast_dispatch_deadline_seconds: int = Field(default=900, ge=60)
 
-    forecast_max_folds: int = Field(default=5, ge=1, le=20)
+    forecast_max_folds: int = Field(default=5, ge=1, le=MAX_BACKTEST_FOLDS)
     forecast_candidate_budget_seconds: float = Field(default=60.0, gt=0.0, le=3_600.0)
     forecast_fit_budget_seconds: float = Field(default=180.0, gt=0.0, le=3_600.0)
     metric_weight_wmape: float = Field(default=0.50, ge=0.0, le=1.0)

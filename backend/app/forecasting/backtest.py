@@ -9,7 +9,7 @@ from statistics import NormalDist
 import numpy as np
 import numpy.typing as npt
 
-from app.core.config import settings
+from app.core.config import MAX_BACKTEST_FOLDS, settings
 from app.core.logging import get_logger
 from app.forecasting.frequency import future_periods as make_future_periods
 from app.forecasting.metrics import evaluate, mase_scale, winkler
@@ -32,7 +32,6 @@ def normal_quantile(confidence_level: float) -> float:
 
 
 MIN_FOLDS = 1
-MAX_FOLDS_CEILING = 12
 ROLLING_WINDOW_SEASONS = 4
 
 MIN_FOLD_SHARE = 0.5
@@ -166,7 +165,7 @@ def plan_backtest(
 
     affordable = _affordable_folds(n_observations, test_horizon, initial_train)
     folds_limit = max_folds if max_folds is not None else _adaptive_fold_limit(affordable)
-    folds_limit = int(np.clip(folds_limit, MIN_FOLDS, MAX_FOLDS_CEILING))
+    folds_limit = int(np.clip(folds_limit, MIN_FOLDS, MAX_BACKTEST_FOLDS))
 
     seasons_held = n_observations / period if period > 1 else n_observations / 12
     resolved_scheme = scheme or (

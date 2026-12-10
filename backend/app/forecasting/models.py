@@ -17,11 +17,11 @@ from app.forecasting.drivers import DriverPanel
 from app.forecasting.features import FeatureSpec, build_design_matrix, build_future_row
 from app.forecasting.routing import route
 from app.forecasting.tuning import (
-    MIN_VALIDATION_ROWS,
     SearchSpace,
     as_float,
     as_int,
     blended_error,
+    rows_to_validate,
     tune,
     validation_splits,
 )
@@ -490,59 +490,60 @@ class ProphetForecaster:
             for start, end in used_splits
         ]
 
-        best, best_score, evaluated = default, float("inf"), 0
-        for changepoint in self.CHANGEPOINT_PRIORS:
-            for seasonality in self.SEASONALITY_PRIORS:
-                candidate = {
-                    "changepoint_prior_scale": changepoint,
-                    "seasonality_prior_scale": seasonality,
-                }
-                errors: list[float] = []
-                for train, holdout in windows:
-                    actual = np.asarray(holdout["y"].to_numpy(), dtype=np.float64)
-                    try:
-                        with warnings.catch_warnings():
-                            warnings.simplefilter("ignore")
-                            trial = Prophet(
-                                seasonality_mode=mode, interval_width=0.8, **candidate, **flags
-                            )
-                            trial.fit(train)
-                            predicted = trial.predict(pd.DataFrame({"ds": holdout["ds"]}))
-                    except Exception:
-                        errors = []
-                        break
+        cap = settings.tuning_max_evaluations
+        grid = [
+            {"changepoint_prior_scale": changepoint, "seasonality_prior_scale": seasonality}
+            for changepoint in self.CHANGEPOINT_PRIORS
+            for seasonality in self.SEASONALITY_PRIORS
+        ]
+        grid = [default, *(candidate for candidate in grid if candidate != default)][:cap]
 
-                    yhat = np.asarray(predicted["yhat"].to_numpy(), dtype=np.float64)
-                    if yhat.size != actual.size or not np.all(np.isfinite(yhat)):
-                        errors = []
-                        break
-                    errors.append(
-                        blended_error(
-                            actual,
-                            yhat,
-                            self.metric_weights,
-                            np.asarray(train["y"].to_numpy(), dtype=np.float64),
-                            self.profile.seasonal_period if self.profile else 1,
+        best, best_score, fits = default, float("inf"), 0
+        for candidate in grid:
+            errors: list[float] = []
+            for train, holdout in windows:
+                actual = np.asarray(holdout["y"].to_numpy(), dtype=np.float64)
+                fits += 1
+                try:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        trial = Prophet(
+                            seasonality_mode=mode, interval_width=0.8, **candidate, **flags
                         )
+                        trial.fit(train)
+                        predicted = trial.predict(pd.DataFrame({"ds": holdout["ds"]}))
+                except Exception:
+                    errors = []
+                    break
+
+                yhat = np.asarray(predicted["yhat"].to_numpy(), dtype=np.float64)
+                if yhat.size != actual.size or not np.all(np.isfinite(yhat)):
+                    errors = []
+                    break
+                errors.append(
+                    blended_error(
+                        actual,
+                        yhat,
+                        self.metric_weights,
+                        np.asarray(train["y"].to_numpy(), dtype=np.float64),
+                        self.profile.seasonal_period if self.profile else 1,
                     )
+                )
 
-                if not errors:
-                    continue
+            score = float(np.mean(errors)) if errors else float("inf")
+            if score < best_score:
+                best, best_score = candidate, score
 
-                evaluated += 1
-                score = float(np.mean(errors))
-                if score < best_score:
-                    best, best_score = candidate, score
-
-        if evaluated == 0:
-            return default, {"tuning_method": "defaults_all_failed", "tuning_evaluations": 0}
-
-        return best, {
-            "tuning_method": "grid",
-            "tuning_evaluations": evaluated,
+        work = {
+            "tuning_evaluations": len(grid),
+            "tuning_evaluation_cap": cap,
+            "tuning_fits": fits,
             "tuning_folds": len(windows),
-            "tuning_score": round(best_score, 6),
         }
+        if not np.isfinite(best_score):
+            return default, {"tuning_method": "defaults_all_failed", **work}
+
+        return best, {"tuning_method": "grid", **work, "tuning_score": round(best_score, 6)}
 
     def predict(self, horizon: int, future_periods: list[date]) -> FloatArray:
         if self._fitted is None:
@@ -915,7 +916,7 @@ class GradientBoostingForecaster:
         )
         matrix, target, names, rows = build_design_matrix(y, periods, spec, self.frequency)
 
-        min_rows = settings.min_gbm_rows
+        min_rows = gbm_minimum_rows()
         if matrix.shape[0] < min_rows:
             raise ValueError(
                 f"Only {matrix.shape[0]} usable training rows after lag construction; "
@@ -1062,7 +1063,11 @@ class GradientBoostingForecaster:
         period = self.profile.seasonal_period if self.profile else _default_period(self.frequency)
         deepest_lag = min(period, 12) + 1 if seasonal else 3
 
-        return deepest_lag + 2 * MIN_VALIDATION_ROWS
+        return deepest_lag + gbm_minimum_rows()
+
+
+def gbm_minimum_rows() -> int:
+    return max(settings.min_gbm_rows, rows_to_validate())
 
 
 @dataclass

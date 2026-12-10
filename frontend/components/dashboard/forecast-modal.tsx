@@ -1217,7 +1217,7 @@ export function ForecastModal() {
                   <Input
                     type="number"
                     min={1}
-                    max={10}
+                    max={12}
                     value={maxFolds}
                     onChange={(e) => {
                       setRunMode("custom");

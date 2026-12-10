@@ -487,6 +487,15 @@ rather than at the bottom of the dip it sits in. Over sixty random optima in a
 512-point space, the search went from a mean of 1.87 steps away to 0.18, and
 from 3 exact hits to 50, without landing worse in a single trial.
 
+`TUNING_MAX_EVALUATIONS` caps the distinct settings a model tries across all
+three steps, and every result is fitted once per validation window and then
+reused. The walk downhill only spends what screening left under the cap, so on
+long histories, where screening alone can use the default 24, raise the cap to
+keep that last step. Each tuned model reports `tuning_evaluations` (settings
+tried), `tuning_evaluation_cap` and `tuning_fits` (estimator fits). Requests,
+`FORECAST_MAX_FOLDS` and the planner share one ceiling of 12 backtest folds;
+a run records `requested_folds` beside the `folds` its history could hold.
+
 `FORECAST_MODEL_CONCURRENCY` controls that per-run parallelism. Keep
 `FORECAST_WORKERS × FORECAST_MODEL_CONCURRENCY` close to the machine's available
 CPU cores; on a four-core host, `2 × 2` is the practical starting point.
