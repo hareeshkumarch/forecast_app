@@ -1,5 +1,6 @@
 "use client";
 
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   Activity,
@@ -10,6 +11,7 @@ import {
   FlaskConical,
   LayoutDashboard,
   Layers,
+  LogOut,
   Search,
   Settings,
   UserRound,
@@ -20,7 +22,10 @@ import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 
 import { WorkspaceSwitcher } from "@/components/dashboard/workspace-switcher";
+import { MENU_CONTENT, MENU_ITEM } from "@/components/ui/primitives";
+import { signOut } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/stores/auth-store";
 import { usePrefsStore } from "@/stores/prefs-store";
 import { useUiStore } from "@/stores/ui-store";
 
@@ -174,6 +179,78 @@ function NavLink({
   );
 }
 
+function AccountMenu({ collapsed }: { collapsed: boolean }) {
+  const { user, configured } = useAuth();
+  if (!configured || !user) return null;
+
+  const label = user.name || user.email;
+
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          aria-label={`Account: ${label}`}
+          title={user.email}
+          className={cn(
+            "group relative flex h-12 w-full items-center rounded-button px-2.5 text-left",
+            "text-text-secondary transition-colors duration-fast hover:bg-surface-muted/60 hover:text-text-primary",
+          )}
+        >
+          {user.picture ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={user.picture}
+              alt=""
+              className="-ml-0.5 size-5 shrink-0 rounded-full object-cover"
+              referrerPolicy="no-referrer"
+            />
+          ) : (
+            <UserRound className="size-4 shrink-0 text-text-muted" aria-hidden />
+          )}
+
+          <span
+            aria-hidden={collapsed || undefined}
+            className={cn(
+              "absolute left-[40px] right-2.5 top-1/2 -translate-y-1/2",
+              labelFade(collapsed),
+            )}
+          >
+            <span className="block truncate text-body font-medium text-text-primary">{label}</span>
+            {user.name ? (
+              <span className="block truncate text-caption text-text-muted">{user.email}</span>
+            ) : null}
+          </span>
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content side="top" align="start" sideOffset={8} className={MENU_CONTENT}>
+          <div className="px-2 py-1.5">
+            <p className="truncate text-meta text-text-primary">{label}</p>
+            {user.name ? <p className="truncate text-caption text-text-muted">{user.email}</p> : null}
+          </div>
+          <DropdownMenu.Separator className="my-1 h-px bg-border" />
+          <DropdownMenu.Item asChild className={MENU_ITEM}>
+            <Link href="/account">
+              <UserRound className="h-3.5 w-3.5 text-text-muted" aria-hidden />
+              Account
+            </Link>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item
+            className={MENU_ITEM}
+            onSelect={() => {
+              void signOut().then(() => window.location.assign("/signin"));
+            }}
+          >
+            <LogOut className="h-3.5 w-3.5 text-text-muted" aria-hidden />
+            Sign out
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
 export function AppSidebarBody({
   collapsed = false,
   onToggle,
@@ -227,7 +304,7 @@ export function AppSidebarBody({
 
       {!collapsed ? <WorkspaceSwitcher /> : null}
 
-      <div className="px-3 pb-4 pt-2">
+      <div className="px-3 pb-3 pt-2">
         <button
           type="button"
           aria-label="Search commands"
@@ -251,7 +328,7 @@ export function AppSidebarBody({
             />
           ))}
         </ul>
-        <div className="mb-2 mt-6 border-t border-border pt-4">
+        <div className="mb-1.5 mt-4 border-t border-border pt-3">
           {!collapsed ? <p className="eyebrow px-2.5">Manage workspace</p> : null}
         </div>
         <ul className="space-y-1">
@@ -266,6 +343,10 @@ export function AppSidebarBody({
           ))}
         </ul>
       </nav>
+
+      <div className="shrink-0 border-t border-border px-3 pt-2">
+        <AccountMenu collapsed={collapsed} />
+      </div>
     </div>
   );
 }
