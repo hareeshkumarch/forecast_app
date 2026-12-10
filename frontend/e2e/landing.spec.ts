@@ -4,7 +4,7 @@ const backgroundOf = (page: Page) =>
   page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
 const artworkOn = (page: Page) =>
-  page.getByRole("img", { name: /three-dimensional sculpture/i });
+  page.getByRole("img", { name: /three-dimensional demand forecast/i });
 
 const artworkFingerprint = (page: Page) =>
   artworkOn(page).evaluate((canvas: HTMLCanvasElement) => {
@@ -87,7 +87,7 @@ test("the header and primary call to action fit on the narrowest phones", async 
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
 });
 
-test("the home page draws the forecast sculpture and responds to the pointer", async ({ page }) => {
+test("the home page draws actuals and forecast ranges in a responsive 3D view", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   await expect(artworkOn(page)).toBeVisible();
@@ -95,8 +95,9 @@ test("the home page draws the forecast sculpture and responds to the pointer", a
   const resting = await artworkFingerprint(page);
   await movePointerAcrossArtwork(page);
   await expect.poll(() => artworkFingerprint(page)).not.toBe(resting);
-  await expect(page.getByText("Historical demand", { exact: true })).toBeVisible();
-  await expect(page.getByText("Forecast scenarios", { exact: true })).toBeVisible();
+  await expect(artworkOn(page)).toHaveAccessibleName(/Apr actual 106.*May forecast 116, range 101 to 132/);
+  await expect(page.getByText("Actuals", { exact: true })).toBeVisible();
+  await expect(page.getByText("Forecast range", { exact: true })).toBeVisible();
 });
 
 test("the page opens dark whatever the operating system prefers", async ({ browser }) => {
@@ -133,7 +134,7 @@ test("the choice made on the landing page is the one the dashboard opens in", as
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
-test("reduced motion keeps the hero visible and the sculpture still", async ({ browser }) => {
+test("reduced motion keeps the hero visible and the 3D forecast still", async ({ browser }) => {
   const context = await browser.newContext({ reducedMotion: "reduce" });
   const page = await context.newPage();
   await page.goto("/");
