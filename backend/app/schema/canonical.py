@@ -89,6 +89,8 @@ def to_canonical(frame: pl.DataFrame, config: CanonicalConfig) -> pl.DataFrame:
         pl.col(name).cast(pl.Utf8, strict=False).fill_null(MISSING_KEY)
         for name in config.series_keys
     ]
+    if len(keys) > 1:
+        keys = [_escaped(key) for key in keys]
     identity = (
         pl.concat_str(keys, separator=SERIES_KEY_SEPARATOR)
         if keys
@@ -119,6 +121,13 @@ def to_canonical(frame: pl.DataFrame, config: CanonicalConfig) -> pl.DataFrame:
 
     assert_canonical(canonical, covariates=config.covariates)
     return canonical
+
+
+def _escaped(key: pl.Expr) -> pl.Expr:
+    mark = SERIES_KEY_SEPARATOR.strip()
+    return key.str.replace_all("\\", "\\\\", literal=True).str.replace_all(
+        mark, "\\" + mark, literal=True
+    )
 
 
 def assert_canonical(frame: pl.DataFrame, *, covariates: list[str] | None = None) -> None:

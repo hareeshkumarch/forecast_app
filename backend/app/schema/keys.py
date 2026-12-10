@@ -5,8 +5,9 @@ from itertools import combinations, pairwise
 
 import polars as pl
 
+from app.core.config import MAX_GROUPING_DEPTH
+
 MAX_KEY_CANDIDATES = 6
-MAX_KEY_WIDTH = 4
 
 
 @dataclass(slots=True)
@@ -16,6 +17,7 @@ class KeyResolution:
     duplicate_rows: int = 0
     series_count: int = 1
     considered: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
 
     @property
     def needs_aggregation(self) -> bool:
@@ -26,44 +28,47 @@ def resolve_keys(frame: pl.DataFrame, date_column: str, dimensions: list[str]) -
     if date_column not in frame.columns:
         return KeyResolution()
 
-    considered = [name for name in dimensions if name in frame.columns][:MAX_KEY_CANDIDATES]
+    present = [name for name in dimensions if name in frame.columns]
+    considered = present[:MAX_KEY_CANDIDATES]
+    skipped = present[MAX_KEY_CANDIDATES:]
 
     if _duplicate_rows(frame, [date_column]) == 0:
-        return KeyResolution(
-            series_keys=[],
-            duplicate_rows=0,
-            series_count=1,
-            considered=considered,
-        )
+        return KeyResolution(considered=considered, skipped=skipped)
 
-    cardinality = {name: int(frame[name].n_unique()) for name in considered}
+    cardinality = {name: int(frame[name].n_unique()) for name in present}
     dates = int(frame[date_column].n_unique())
     rows = frame.height
 
     best: tuple[str, ...] | None = None
-    for width in range(1, min(MAX_KEY_WIDTH, len(considered)) + 1):
-        exact = [
-            subset
-            for subset in combinations(considered, width)
-            if _could_separate(cardinality, subset, dates, rows)
-            and _duplicate_rows(frame, [date_column, *subset]) == 0
-        ]
+    closest: tuple[int, tuple[str, ...]] | None = None
+    for width in range(1, min(MAX_GROUPING_DEPTH, len(present)) + 1):
+        exact: list[tuple[str, ...]] = []
+        for subset in combinations(present if width == 1 else considered, width):
+            if not _could_separate(cardinality, subset, dates, rows):
+                continue
+            duplicates = _duplicate_rows(frame, [date_column, *subset])
+            if duplicates == 0:
+                exact.append(subset)
+            elif closest is None or duplicates < closest[0]:
+                closest = (duplicates, subset)
         if exact:
             best = min(exact, key=lambda subset: (_series_count(frame, subset), subset))
             break
 
     if best is None:
-        best = tuple(considered)
+        best = closest[1] if closest else tuple(considered[:MAX_GROUPING_DEPTH])
 
     keys = list(best)
     lineage = _lineage(frame, keys, considered)
+    nested = lineage if len(lineage) <= MAX_GROUPING_DEPTH else []
 
     return KeyResolution(
-        series_keys=lineage or keys,
-        hierarchy=lineage,
+        series_keys=nested or keys,
+        hierarchy=nested,
         duplicate_rows=_duplicate_rows(frame, [date_column, *keys]),
         series_count=_series_count(frame, best) if keys else 1,
         considered=considered,
+        skipped=skipped,
     )
 
 

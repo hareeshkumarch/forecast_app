@@ -301,6 +301,7 @@ def fit_chunk(
             preparation,
             chosen,
             payload.get("stocked_out"),
+            key=payload.get("key"),
         ).to_dict()
         for payload in payloads
     ]
@@ -309,6 +310,7 @@ def fit_chunk(
 def _payload(leaf: SegmentInput) -> dict[str, Any]:
     return {
         "label": leaf.label,
+        "key": leaf.key,
         "periods": [period.isoformat() for period in leaf.periods],
         "values": [float(value) for value in leaf.values],
         **({"stocked_out": leaf.stocked_out} if leaf.stocked_out else {}),
@@ -420,7 +422,9 @@ def run_chunk_job(job: dict[str, Any]) -> list[dict[str, Any]]:
 
 def blocked_chunk(job: dict[str, Any], reason: str) -> list[dict[str, Any]]:
     rows = [
-        LeafFit(label=str(leaf["label"]), blocked_reason=reason).to_dict()
+        LeafFit(
+            label=str(leaf["label"]), blocked_reason=reason, key=dict(leaf.get("key") or {})
+        ).to_dict()
         for leaf in job.get("leaves", [])
     ]
 
@@ -503,10 +507,10 @@ async def persist(
     for result in results:
         by_level.setdefault(result.level, []).append(result)
 
-    rows: dict[str, ForecastSeries] = {}
+    rows: dict[tuple[str, ...], ForecastSeries] = {}
     for level in sorted(by_level):
         for result in by_level[level]:
-            parent = rows.get(result.parent_label) if result.parent_label else None
+            parent = rows.get(result.parent_path) if result.parent_path is not None else None
             row = ForecastSeries(
                 run_id=run.id,
                 parent_id=parent.id if parent else None,
@@ -529,7 +533,7 @@ async def persist(
                 share=finite(result.share) or 0.0,
             )
             session.add(row)
-            rows[result.label] = row
+            rows[result.path] = row
         await session.flush()
 
     below_root = [result for result in results if result.level > 0]
@@ -538,7 +542,7 @@ async def persist(
         [
             ForecastPoint(
                 run_id=run.id,
-                series_id=rows[result.label].id,
+                series_id=rows[result.path].id,
                 period=period,
                 kind=PointKind.FORECAST,
                 forecast=finite(point),
@@ -554,7 +558,7 @@ async def persist(
         [
             ForecastPoint(
                 run_id=run.id,
-                series_id=rows[result.label].id,
+                series_id=rows[result.path].id,
                 period=period,
                 kind=PointKind.ACTUAL,
                 actual=finite(value),

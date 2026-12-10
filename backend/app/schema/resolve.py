@@ -5,7 +5,9 @@ from typing import cast
 
 import polars as pl
 
+from app.core.config import MAX_GROUPING_DEPTH
 from app.datasets.profiler import DatasetProfileResult, natural_aggregation, profile_frame
+from app.forecasting.frequency import APPROX_DAYS
 from app.models.enums import ForecastFrequency, MeasureAggregation
 from app.schema.contract import (
     CONFIDENCE_FLOOR,
@@ -22,7 +24,7 @@ from app.schema.contract import (
     RoleCandidate,
     schema_fingerprint,
 )
-from app.schema.keys import resolve_keys
+from app.schema.keys import MAX_KEY_CANDIDATES, KeyResolution, resolve_keys
 from app.schema.layout import LayoutResult, normalise_layout
 from app.schema.recall import Recall
 from app.schema.roles import rank_roles
@@ -86,17 +88,7 @@ def propose(
     series_keys = list(keys.series_keys) if keys else []
 
     if keys is not None and keys.needs_aggregation:
-        warnings.append(
-            MappingWarning(
-                code="duplicate_grain",
-                message=(
-                    f"{keys.duplicate_rows} row(s) still share a period after every dimension "
-                    "column is used as a key. Choose how to combine them — sum, mean or last — "
-                    "or fix the file."
-                ),
-                columns=tuple(series_keys),
-            )
-        )
+        warnings.extend(_duplicate_grain(keys))
 
     covariates = [
         candidate.column
@@ -135,17 +127,50 @@ def propose(
             )
         )
         proposal.confidence = min(proposal.confidence, CONFIDENCE_FLOOR - 0.01)
+    elif profiled.frequency_uncertain:
+        proposal.warnings.append(
+            MappingWarning(
+                code="frequency_from_calendar",
+                message=(
+                    "The dates are not spaced a day, a week, a month or a quarter apart. "
+                    f"{profiled.detected_frequency.value.capitalize()} is proposed because each "
+                    "date falls in a different period, so no rows are combined — confirm or "
+                    "change it."
+                ),
+                columns=(date_col,) if date_col else (),
+            )
+        )
 
     if remembered is not None:
-        _apply_recall(proposal, remembered)
+        _apply_recall(proposal, remembered, profiled.detected_frequency)
     if overrides:
         apply_override(proposal, overrides, source=SOURCE_OVERRIDE)
 
     return proposal, working
 
 
-def _apply_recall(proposal: MappingProposal, remembered: Recall) -> None:
+def _apply_recall(
+    proposal: MappingProposal, remembered: Recall, detected: ForecastFrequency | None
+) -> None:
     apply_override(proposal, remembered.fields, source=SOURCE_REMEMBERED)
+
+    frequency, conflict = recalled_frequency(remembered.fields.get("frequency"), detected)
+    proposal.frequency = frequency or proposal.frequency
+    if conflict is not None:
+        proposal.warnings.append(conflict)
+
+    if len(proposal.series_keys) > MAX_GROUPING_DEPTH:
+        proposal.warnings.append(
+            MappingWarning(
+                code="remembered_keys_too_deep",
+                message=(
+                    f"The saved mapping splits series by {len(proposal.series_keys)} columns, "
+                    f"and a forecast can split by at most {MAX_GROUPING_DEPTH}. Choose which "
+                    "to keep; combining them silently would merge different series."
+                ),
+                columns=tuple(proposal.series_keys),
+            )
+        )
 
     if remembered.exact:
         return
@@ -195,6 +220,32 @@ def _apply_recall(proposal: MappingProposal, remembered: Recall) -> None:
         )
 
 
+def recalled_frequency(
+    saved: object | None, detected: ForecastFrequency | None
+) -> tuple[ForecastFrequency | None, MappingWarning | None]:
+    if not saved:
+        return detected, None
+    chosen = ForecastFrequency(str(saved))
+    if detected is None or chosen is detected:
+        return chosen, None
+    if APPROX_DAYS[chosen] < APPROX_DAYS[detected]:
+        return detected, MappingWarning(
+            code="remembered_frequency_too_fine",
+            message=(
+                f"The saved mapping forecasts {chosen.value}, but the dates in this file are "
+                f"{detected.value}, so {detected.value} is used instead."
+            ),
+        )
+    return chosen, MappingWarning(
+        code="remembered_frequency_coarser",
+        message=(
+            f"The dates in this file are {detected.value}, and the saved mapping forecasts "
+            f"{chosen.value}, which combines the {detected.value} rows into {chosen.value} "
+            f"totals. Keep {chosen.value} if that is intended, or switch to {detected.value}."
+        ),
+    )
+
+
 def apply_override(
     proposal: MappingProposal, override: dict[str, object], *, source: str = SOURCE_OVERRIDE
 ) -> MappingProposal:
@@ -215,6 +266,41 @@ def apply_override(
     proposal.source = source
     proposal.confidence = 1.0 if proposal.complete else proposal.confidence
     return proposal
+
+
+def _duplicate_grain(keys: KeyResolution) -> list[MappingWarning]:
+    tried = (
+        f"after trying up to {MAX_GROUPING_DEPTH} of {_listed(keys.considered)} together as keys"
+        if keys.considered
+        else "and no column reads as a series key"
+    )
+    warnings = [
+        MappingWarning(
+            code="duplicate_grain",
+            message=(
+                f"{keys.duplicate_rows} row(s) still share a period {tried}. Choose how to "
+                "combine them — sum, mean or last — or fix the file."
+            ),
+            columns=tuple(keys.series_keys),
+        )
+    ]
+    if keys.skipped:
+        warnings.append(
+            MappingWarning(
+                code="key_search_limited",
+                message=(
+                    f"{_listed(keys.skipped)} ranked below the {MAX_KEY_CANDIDATES} dimension "
+                    "columns tried in combination, so each was only tried on its own. Choose "
+                    "any that identifies a series as a series key before combining rows."
+                ),
+                columns=tuple(keys.skipped),
+            )
+        )
+    return warnings
+
+
+def _listed(names: list[str]) -> str:
+    return ", ".join(f"'{name}'" for name in names)
 
 
 def _best(candidates: list[RoleCandidate]) -> str | None:

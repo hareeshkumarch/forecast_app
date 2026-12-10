@@ -58,6 +58,7 @@ from app.forecasting.hierarchy import (
     all_non_negative,
     build_tree,
     coherence_gap,
+    path_of,
     reconcile_to_total,
     reconcile_tree,
     walk,
@@ -1374,6 +1375,7 @@ class LeafFit:
     folds: int = 0
     blocked_reason: str | None = None
     selection: dict[str, Any] | None = None
+    key: dict[str, str] = field(default_factory=dict)
 
     @property
     def fitted(self) -> bool:
@@ -1402,6 +1404,7 @@ class LeafFit:
             "folds": self.folds,
             "blocked_reason": self.blocked_reason,
             "selection": self.selection,
+            "key": self.key,
         }
 
     @classmethod
@@ -1425,6 +1428,7 @@ class LeafFit:
             folds=int(payload.get("folds") or 0),
             blocked_reason=payload.get("blocked_reason"),
             selection=payload.get("selection"),
+            key={str(name): str(value) for name, value in (payload.get("key") or {}).items()},
         )
 
 
@@ -1439,9 +1443,10 @@ def fit_leaf(
     preparation: Preparation | None = None,
     settings: LeafSettings | None = None,
     stocked_out: list[bool] | None = None,
+    key: dict[str, str] | None = None,
 ) -> LeafFit:
     try:
-        return _fit_leaf(
+        fitted = _fit_leaf(
             label,
             periods,
             values,
@@ -1455,7 +1460,9 @@ def fit_leaf(
         )
     except Exception as exc:
         logger.warning("Series %s failed to fit: %s", label, exc)
-        return LeafFit(label=label, blocked_reason=f"{type(exc).__name__}: {exc}")
+        fitted = LeafFit(label=label, blocked_reason=f"{type(exc).__name__}: {exc}")
+    fitted.key = dict(key or {})
+    return fitted
 
 
 def _fit_leaf(
@@ -1577,7 +1584,8 @@ class SeriesResult:
     key: dict[str, str]
     label: str
     level: int
-    parent_label: str | None
+    path: tuple[str, ...]
+    parent_path: tuple[str, ...] | None
     forecast: list[float]
     model: ModelKind | None
     wmape: float | None
@@ -1623,6 +1631,7 @@ def forecast_grouped(
             confidence_level,
             preparation,
             stocked_out=leaf.stocked_out,
+            key=leaf.key,
         )
         for leaf in leaves
     ]
@@ -1668,11 +1677,17 @@ def assemble_grouped(
     if shares is None:
         return []
 
-    by_share = dict(zip((leaf.label for leaf in leaves), shares, strict=True))
-    by_label = {leaf.label: leaf for leaf in leaves}
-    expected = dict(zip((leaf.label for leaf in leaves), observations, strict=True))
-    fitted = {fit.label: fit for fit in fits if fit.fitted}
-    blocked = {fit.label: fit.blocked_reason for fit in fits if not fit.fitted}
+    paths = [path_of(leaf.key, group_by) for leaf in leaves]
+    by_share = dict(zip(paths, shares, strict=True))
+    by_path = dict(zip(paths, leaves, strict=True))
+    expected = dict(zip(paths, observations, strict=True))
+    labelled = {leaf.label: path for leaf, path in zip(leaves, paths, strict=True)}
+
+    def placed(fit: LeafFit) -> tuple[str, ...] | None:
+        return path_of(fit.key, group_by) if fit.key else labelled.get(fit.label)
+
+    fitted = {placed(fit): fit for fit in fits if fit.fitted}
+    blocked = {placed(fit): fit.blocked_reason for fit in fits if not fit.fitted}
 
     total = np.asarray(total_path, dtype=float) * (sum(observations) if averaged else 1.0)
     root = build_tree(
@@ -1680,36 +1695,37 @@ def assemble_grouped(
             (
                 leaf.key,
                 leaf.label,
-                np.asarray(fitted[leaf.label].forecast, dtype=float) * expected[leaf.label]
-                if leaf.label in fitted
-                else total * by_share[leaf.label],
-                by_share[leaf.label],
+                np.asarray(fitted[path].forecast, dtype=float) * expected[path]
+                if path in fitted
+                else total * by_share[path],
+                by_share[path],
             )
-            for leaf in leaves
+            for leaf, path in zip(leaves, paths, strict=True)
         ],
         group_by,
     )
     reconcile_tree(root, total, non_negative=all_non_negative([leaf.values for leaf in leaves]))
 
     window = max((len(leaf.series) for leaf in leaves), default=0) or 1
-    actuals = _roll_up_actuals(root, by_label, averaged=averaged, window=window)
+    actuals = _roll_up_actuals(root, by_path, averaged=averaged, window=window)
     scales = _observations_below(root, expected) if averaged else {}
     total_sum = float(np.sum(total))
     results: list[SeriesResult] = []
 
     for node in walk(root):
         amount = node.reconciled if node.reconciled is not None else np.zeros(total.size)
-        path = amount / scales[node.label] if averaged else amount
+        path = amount / scales[node.path] if averaged else amount
         value = float(np.sum(path))
-        past = actuals[node.label]
-        fit = fitted.get(node.label)
+        past = actuals[node.path]
+        fit = fitted.get(node.path)
 
         results.append(
             SeriesResult(
                 key=node.key,
                 label=node.label,
                 level=node.level,
-                parent_label=None,
+                path=node.path,
+                parent_path=None,
                 forecast=[float(v) for v in path],
                 lower=_rescale_band(fit.lower, fit.forecast, path) if fit and fit.banded else [],
                 upper=_rescale_band(fit.upper, fit.forecast, path) if fit and fit.banded else [],
@@ -1726,10 +1742,10 @@ def assemble_grouped(
                 share=round(float(np.sum(amount)) / total_sum * 100.0, 2) if total_sum else None,
                 status=(
                     SeriesStatus.ESTIMATED
-                    if node.is_leaf and node.label in blocked
+                    if node.is_leaf and node.path in blocked
                     else SeriesStatus.FORECAST
                 ),
-                blocked_reason=blocked.get(node.label),
+                blocked_reason=blocked.get(node.path),
                 model_forecast_total=round(float(sum(fit.forecast or ())), 4) if fit else None,
                 selection=fit.selection if fit else None,
             )
@@ -1782,16 +1798,18 @@ def _rescale_band(
     return [float(v) for v in target + offset]
 
 
-def _observations_below(root: Node, expected: dict[str, float]) -> dict[str, float]:
-    below: dict[str, float] = {}
+def _observations_below(
+    root: Node, expected: dict[tuple[str, ...], float]
+) -> dict[tuple[str, ...], float]:
+    below: dict[tuple[str, ...], float] = {}
 
     def visit(node: Node) -> float:
         count = (
-            expected.get(node.label, MIN_EXPECTED_OBSERVATIONS)
+            expected.get(node.path, MIN_EXPECTED_OBSERVATIONS)
             if node.is_leaf
             else sum(visit(child) for child in node.children)
         )
-        below[node.label] = count
+        below[node.path] = count
         return count
 
     visit(root)
@@ -1799,13 +1817,13 @@ def _observations_below(root: Node, expected: dict[str, float]) -> dict[str, flo
 
 
 def _roll_up_actuals(
-    root: Node, leaves: dict[str, SegmentInput], *, averaged: bool, window: int
-) -> dict[str, _Actuals]:
-    totals: dict[str, _Actuals] = {}
+    root: Node, leaves: dict[tuple[str, ...], SegmentInput], *, averaged: bool, window: int
+) -> dict[tuple[str, ...], _Actuals]:
+    totals: dict[tuple[str, ...], _Actuals] = {}
 
     def visit(node: Node) -> _Actuals:
         if node.is_leaf:
-            leaf = leaves.get(node.label)
+            leaf = leaves.get(node.path)
             if leaf is None:
                 measured = _Actuals(0.0, None, np.zeros(0), np.zeros(0))
             else:
@@ -1820,7 +1838,7 @@ def _roll_up_actuals(
             parts = [visit(child) for child in node.children]
             measured = _averaged(parts, window) if averaged else _summed(parts)
 
-        totals[node.label] = measured
+        totals[node.path] = measured
         return measured
 
     visit(root)
@@ -1873,14 +1891,14 @@ def _sum_histories(histories: list[FloatArray]) -> FloatArray:
 
 
 def _attach_parents(root: Node, results: list[SeriesResult]) -> None:
-    by_label = {result.label: result for result in results}
+    by_path = {result.path: result for result in results}
 
-    def visit(node: Node, parent_label: str | None) -> None:
-        row = by_label.get(node.label)
+    def visit(node: Node, parent_path: tuple[str, ...] | None) -> None:
+        row = by_path.get(node.path)
         if row is not None:
-            row.parent_label = parent_label
+            row.parent_path = parent_path
         for child in node.children:
-            visit(child, node.label)
+            visit(child, node.path)
 
     visit(root, None)
 

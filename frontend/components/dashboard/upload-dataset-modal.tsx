@@ -14,7 +14,7 @@ import {
   useDatasetMapping,
   useUploadDataset,
 } from "@/hooks/use-dashboard";
-import type { DateOrder } from "@/lib/api";
+import { MAX_GROUPING_DEPTH, type DateOrder } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatInteger } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -131,6 +131,14 @@ export function UploadDatasetModal() {
     }
     if (timeColumn === targetColumn) {
       setLocalError("The time column and target column must be different.");
+      return;
+    }
+    if (seriesKeys.length > MAX_GROUPING_DEPTH) {
+      setLocalError(
+        `Choose at most ${MAX_GROUPING_DEPTH} columns to make one series per row. Remove ${
+          seriesKeys.length - MAX_GROUPING_DEPTH
+        }.`,
+      );
       return;
     }
 
@@ -438,10 +446,11 @@ export function UploadDatasetModal() {
 
               <ColumnToggles
                 label="One series per"
-                hint="The columns whose combination makes one row per period, outermost first"
+                hint={`The columns whose combination makes one row per period, outermost first — up to ${MAX_GROUPING_DEPTH}`}
                 options={keyChoices}
                 selected={seriesKeys}
                 onChange={setSeriesKeys}
+                limit={MAX_GROUPING_DEPTH}
                 ordered
               />
 
@@ -635,6 +644,7 @@ function ColumnToggles({
   selected,
   onChange,
   ordered = false,
+  limit,
 }: {
   label: string;
   hint: string;
@@ -642,7 +652,10 @@ function ColumnToggles({
   selected: string[];
   onChange: (next: string[]) => void;
   ordered?: boolean;
+  limit?: number;
 }) {
+  const full = limit !== undefined && selected.length >= limit;
+
   return (
     <Field label={label} hint={hint}>
       {options.length === 0 ? (
@@ -657,11 +670,13 @@ function ColumnToggles({
                 key={name}
                 type="button"
                 aria-pressed={chosen}
+                disabled={full && !chosen}
+                title={full && !chosen ? `At most ${limit} — remove one to choose this` : undefined}
                 onClick={() =>
                   onChange(chosen ? selected.filter((item) => item !== name) : [...selected, name])
                 }
                 className={cn(
-                  "rounded-button border px-2 py-1 text-caption transition-colors",
+                  "rounded-button border px-2 py-1 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                   chosen
                     ? "border-accent bg-accent-soft text-accent"
                     : "border-border text-text-secondary hover:border-border-strong",

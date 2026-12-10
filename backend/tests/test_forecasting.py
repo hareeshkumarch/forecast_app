@@ -15,7 +15,7 @@ from app.forecasting.engine import (
     run_forecast,
 )
 from app.forecasting.features import build_design_matrix, build_feature_spec
-from app.forecasting.frequency import add_periods, future_periods, infer_frequency
+from app.forecasting.frequency import add_periods, future_periods, infer_cadence
 from app.forecasting.selection import COMPLEXITY_PENALTY, select_model
 from app.models.enums import ForecastFrequency, ModelKind
 
@@ -49,18 +49,18 @@ def test_future_periods_are_contiguous() -> None:
     assert periods == [date(2026, 1, 1), date(2026, 2, 1), date(2026, 3, 1)]
 
 
-def test_infer_frequency_from_spacing() -> None:
+def test_infer_cadence_from_spacing() -> None:
     monthly = [add_periods(date(2024, 1, 1), i, MONTHLY) for i in range(12)]
-    assert infer_frequency(monthly) is MONTHLY
+    assert infer_cadence(monthly).frequency is MONTHLY
 
     daily = [add_periods(date(2024, 1, 1), i, ForecastFrequency.DAILY) for i in range(30)]
-    assert infer_frequency(daily) is ForecastFrequency.DAILY
+    assert infer_cadence(daily).frequency is ForecastFrequency.DAILY
 
 
-def test_infer_frequency_tolerates_gaps() -> None:
+def test_infer_cadence_tolerates_gaps() -> None:
     periods = [add_periods(date(2024, 1, 1), i, MONTHLY) for i in range(12)]
     del periods[4]
-    assert infer_frequency(periods) is MONTHLY
+    assert infer_cadence(periods).frequency is MONTHLY
 
 
 def test_features_never_leak_the_current_value() -> None:

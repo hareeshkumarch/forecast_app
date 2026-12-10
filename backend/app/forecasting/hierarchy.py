@@ -85,6 +85,7 @@ class Node:
     label: str
     level: int
     children: list[Node] = field(default_factory=list)
+    path: tuple[str, ...] = ()
 
     forecast: FloatArray | None = None
     share: float = 0.0
@@ -103,17 +104,18 @@ def build_tree(
     index: dict[tuple[str, ...], Node] = {(): root}
 
     for key, label, forecast, share in leaves:
-        path: tuple[str, ...] = ()
+        full = path_of(key, group_by)
         parent = root
 
-        for depth, column in enumerate(group_by, start=1):
-            path = (*path, key.get(column, "(none)"))
+        for depth in range(1, len(group_by) + 1):
+            path = full[:depth]
             node = index.get(path)
             if node is None:
                 node = Node(
                     key=dict(zip(group_by[:depth], path, strict=True)),
                     label=SEPARATOR.join(path),
                     level=depth,
+                    path=path,
                 )
                 index[path] = node
                 parent.children.append(node)
@@ -128,6 +130,10 @@ def build_tree(
 
 
 SEPARATOR = " · "
+
+
+def path_of(key: dict[str, str], group_by: list[str]) -> tuple[str, ...]:
+    return tuple(key.get(column, "(none)") for column in group_by)
 
 
 def leaf_depth(group_by: list[str] | None) -> int:

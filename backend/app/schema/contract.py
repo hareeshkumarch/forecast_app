@@ -39,6 +39,15 @@ BLOCKING_WARNINGS = frozenset(
         "no_date_column",
         "no_target_column",
         "frequency_not_inferred",
+        "frequency_from_calendar",
+    }
+)
+
+RECALL_CONFLICTS = frozenset(
+    {
+        "remembered_frequency_coarser",
+        "remembered_frequency_too_fine",
+        "remembered_keys_too_deep",
     }
 )
 
@@ -95,6 +104,10 @@ class MappingProposal:
     @property
     def needs_confirmation(self) -> bool:
         if not self.complete or self.requires_aggregation_choice:
+            return True
+        if self.source == SOURCE_REMEMBERED and any(
+            warning.code in RECALL_CONFLICTS for warning in self.warnings
+        ):
             return True
         if self.source in (SOURCE_REMEMBERED, SOURCE_OVERRIDE):
             return False

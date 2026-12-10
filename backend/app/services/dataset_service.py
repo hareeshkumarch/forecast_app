@@ -40,6 +40,7 @@ from app.models.enums import (
     MeasureAggregation,
     RunStatus,
 )
+from app.schema.resolve import recalled_frequency
 from app.schemas.dataset import ColumnSuggestion, DatasetColumnRead, DatasetProfile
 from app.services import lineage_service
 
@@ -271,6 +272,38 @@ async def create_from_frame(
     return await get_dataset(session, dataset.id), profile
 
 
+KIND_DESCRIPTION: dict[ColumnKind, str] = {
+    ColumnKind.DATE: "dates",
+    ColumnKind.NUMERIC: "numbers",
+    ColumnKind.CATEGORICAL: "categories",
+    ColumnKind.BOOLEAN: "true/false values",
+    ColumnKind.TEXT: "text",
+}
+
+
+def require_kind(
+    kinds: dict[str, ColumnKind], column: str | None, expected: ColumnKind, role: str
+) -> None:
+    if not column:
+        return
+
+    actual = kinds.get(column)
+    if actual is None or actual is expected:
+        return
+
+    raise ValidationError(
+        f"'{column}' holds {KIND_DESCRIPTION.get(actual, actual.value)}, and the {role} "
+        f"column has to hold {KIND_DESCRIPTION[expected]}.",
+        detail={
+            "column": column,
+            "role": role,
+            "found_kind": actual.value,
+            "required_kind": expected.value,
+            "candidates": sorted(name for name, kind in kinds.items() if kind is expected),
+        },
+    )
+
+
 def run_defaults_from(mapping: dict[str, object]) -> dict[str, object]:
     aggregation = mapping.get("aggregation")
     return {
@@ -302,10 +335,11 @@ async def _mapped_columns(
         return inferred
 
     fields = remembered.fields
+    frequency, _ = recalled_frequency(fields.get("frequency"), profile.detected_frequency)
     return (
         str(fields["date_col"]),
         str(fields["target_col"]),
-        fields.get("frequency") or profile.detected_frequency,  # type: ignore[return-value]
+        frequency,
         run_defaults_from(fields),
     )
 

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFoundError, ValidationError
 from app.models.entities import Dataset, SchemaMapping
+from app.models.enums import ColumnKind
 from app.schema.canonical import CanonicalConfig, to_canonical
 from app.schema.contract import SOURCE_OVERRIDE, MappingProposal
 from app.schema.coverage import (
@@ -96,9 +97,11 @@ async def accept(
             detail={"code": "unknown_column", "columns": unknown},
         )
 
+    dataset = await dataset_service.get_dataset(session, dataset_id)
+    _require_roles(proposal, {column.name: column.kind for column in dataset.columns})
+
     await remember(session, proposal, frame, dataset_id=dataset_id)
 
-    dataset = await dataset_service.get_dataset(session, dataset_id)
     dataset.time_column = proposal.date_col
     dataset.target_column = proposal.target_col
     if proposal.frequency is not None:
@@ -108,6 +111,13 @@ async def accept(
     await lineage_service.current_version(session, dataset)
 
     return proposal
+
+
+def _require_roles(proposal: MappingProposal, kinds: dict[str, ColumnKind]) -> None:
+    dataset_service.require_kind(kinds, proposal.date_col, ColumnKind.DATE, "date")
+    dataset_service.require_kind(kinds, proposal.target_col, ColumnKind.NUMERIC, "target")
+    for name in proposal.covariates:
+        dataset_service.require_kind(kinds, name, ColumnKind.NUMERIC, "covariate")
 
 
 async def remember(

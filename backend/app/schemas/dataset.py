@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 from typing_extensions import Self  # noqa: UP035
 
+from app.core.config import MAX_GROUPING_DEPTH
 from app.datasets.profiler import natural_aggregation
 from app.datasets.queries import DEFAULT_MAX_SERIES
 from app.models.enums import (
@@ -268,7 +269,7 @@ class MappingProposalRead(BaseModel):
 class MappingAcceptRequest(StrictModel):
     date_col: Identifier
     target_col: Identifier
-    series_keys: list[Identifier] = Field(default_factory=list, max_length=8)
+    series_keys: list[Identifier] = Field(default_factory=list, max_length=MAX_GROUPING_DEPTH)
     covariates: list[Identifier] = Field(default_factory=list, max_length=16)
     frequency: ForecastFrequency | None = None
     aggregation: MeasureAggregation | None = None
@@ -277,6 +278,12 @@ class MappingAcceptRequest(StrictModel):
     def _roles_do_not_overlap(self) -> Self:
         if self.date_col == self.target_col:
             raise ValueError("The date column and the forecast target must be different columns.")
+        if {self.date_col, self.target_col} & set(self.series_keys):
+            raise ValueError("The date column and the forecast target cannot also be series keys.")
+        if len(set(self.series_keys)) != len(self.series_keys):
+            raise ValueError("The series keys list the same column twice.")
+        if len(set(self.covariates)) != len(self.covariates):
+            raise ValueError("The covariates list the same column twice.")
         claimed = {self.date_col, self.target_col, *self.series_keys}
         if claimed & set(self.covariates):
             raise ValueError("A column cannot be a covariate and a key or role column at once.")

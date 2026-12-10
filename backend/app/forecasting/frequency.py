@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from app.models.enums import ForecastFrequency
@@ -118,18 +119,24 @@ def _in_band(gap: int, low: int, high: int) -> bool:
     return low <= gap <= high
 
 
-def infer_frequency(periods: list[date]) -> ForecastFrequency | None:
+@dataclass(frozen=True, slots=True)
+class Cadence:
+    frequency: ForecastFrequency | None
+    standard: bool = False
+
+
+def infer_cadence(periods: list[date]) -> Cadence:
     if len(periods) < 3:
-        return None
+        return Cadence(None)
 
     ordered = sorted(set(periods))
     if len(ordered) < 3:
-        return None
+        return Cadence(None)
 
     gaps = sorted((ordered[i + 1] - ordered[i]).days for i in range(len(ordered) - 1))
     median_gap = gaps[len(gaps) // 2]
     if median_gap <= 0:
-        return None
+        return Cadence(None)
 
     span_days = (ordered[-1] - ordered[0]).days or 1
 
@@ -143,11 +150,13 @@ def infer_frequency(periods: list[date]) -> ForecastFrequency | None:
 
         expected = max(1, round(span_days / APPROX_DAYS[frequency]) + 1)
         if len(ordered) >= MIN_GRID_COVERAGE * expected:
-            return frequency
+            return Cadence(frequency, standard=True)
 
-    for frequency, _low, _high in reversed(FREQUENCY_BANDS):
+    for frequency, _low, _high in FREQUENCY_BANDS:
         expected = max(1, round(span_days / APPROX_DAYS[frequency]) + 1)
-        if len(ordered) >= MIN_GRID_COVERAGE * expected:
-            return frequency
+        if len(ordered) < MIN_GRID_COVERAGE * expected:
+            continue
+        separate = len({period_start(day, frequency) for day in ordered}) == len(ordered)
+        return Cadence(frequency if separate else None)
 
-    return None
+    return Cadence(None)

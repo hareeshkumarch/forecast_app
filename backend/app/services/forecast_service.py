@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core import budget, cache, metrics
-from app.core.config import settings
+from app.core.config import MAX_GROUPING_DEPTH, settings
 from app.core.errors import ForecastError, NotFoundError, ValidationError
 from app.core.logging import get_logger, request_id
 from app.core.numbers import finite, fit, storable
@@ -397,9 +397,9 @@ async def create_run(
             )
 
     kinds = {column.name: column.kind for column in dataset.columns}
-    _require_kind(kinds, resolved_time, ColumnKind.DATE, "time")
-    _require_kind(kinds, resolved_target, ColumnKind.NUMERIC, "target")
-    _require_kind(kinds, weight_column, ColumnKind.NUMERIC, "weight")
+    dataset_service.require_kind(kinds, resolved_time, ColumnKind.DATE, "time")
+    dataset_service.require_kind(kinds, resolved_target, ColumnKind.NUMERIC, "target")
+    dataset_service.require_kind(kinds, weight_column, ColumnKind.NUMERIC, "weight")
 
     grain = _validated_grain(group_by, available, resolved_time, resolved_target)
     resolved_aggregation = _validated_aggregation(
@@ -549,38 +549,6 @@ async def retry_run(
         batch_id=original.batch_id,
         plan_id=original.plan_id,
         plan_trigger=original.plan_trigger,
-    )
-
-
-KIND_DESCRIPTION: dict[ColumnKind, str] = {
-    ColumnKind.DATE: "dates",
-    ColumnKind.NUMERIC: "numbers",
-    ColumnKind.CATEGORICAL: "categories",
-    ColumnKind.BOOLEAN: "true/false values",
-    ColumnKind.TEXT: "text",
-}
-
-
-def _require_kind(
-    kinds: dict[str, ColumnKind], column: str | None, expected: ColumnKind, role: str
-) -> None:
-    if not column:
-        return
-
-    actual = kinds.get(column)
-    if actual is None or actual is expected:
-        return
-
-    raise ValidationError(
-        f"'{column}' holds {KIND_DESCRIPTION.get(actual, actual.value)}, and the {role} "
-        f"column has to hold {KIND_DESCRIPTION[expected]}.",
-        detail={
-            "column": column,
-            "role": role,
-            "found_kind": actual.value,
-            "required_kind": expected.value,
-            "candidates": sorted(name for name, kind in kinds.items() if kind is expected),
-        },
     )
 
 
@@ -778,6 +746,13 @@ def _validated_grain(
 
     if len(set(grain)) != len(grain):
         raise ValidationError("The forecast grain lists the same column twice.")
+
+    if len(grain) > MAX_GROUPING_DEPTH:
+        raise ValidationError(
+            f"A forecast can split by at most {MAX_GROUPING_DEPTH} columns, and "
+            f"{len(grain)} were given. Choose which to keep.",
+            detail={"columns": grain, "max_grouping_depth": MAX_GROUPING_DEPTH},
+        )
 
     reserved = {column for column in grain if column in (time_column, target_column)}
     if reserved:

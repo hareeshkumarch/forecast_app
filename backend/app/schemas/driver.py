@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
+from app.core.config import MAX_GROUPING_DEPTH
 from app.models.enums import DriverKind
 from app.schemas.common import Identifier, NonNegativeInt, StrictModel
 
@@ -23,7 +24,9 @@ class DriverValueIn(StrictModel):
     value: float
     source: SourceLabel
     published_at: AwareDatetime
-    series: Annotated[dict[Identifier, KeyValue], Field(max_length=4)] | None = None
+    series: Annotated[dict[Identifier, KeyValue], Field(max_length=MAX_GROUPING_DEPTH)] | None = (
+        None
+    )
 
 
 class DriverUpload(StrictModel):

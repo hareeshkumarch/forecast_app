@@ -349,6 +349,19 @@ def assess(
                 options=("daily", "weekly", "monthly", "quarterly"),
             )
         )
+    elif profile.frequency_uncertain:
+        verdict.questions.append(
+            Question(
+                code="uncertain_spacing",
+                column=time_choice.chosen,
+                question=(
+                    "The dates in this file are not spaced a day, a week, a month or a quarter "
+                    f"apart. They read as {profile.detected_frequency.value} because each falls "
+                    "in a different period. Is that the frequency to forecast at?"
+                ),
+                options=("daily", "weekly", "monthly", "quarterly"),
+            )
+        )
 
     for column in (time_choice.chosen, target_choice.chosen):
         held = _unreadable(profiles, column)

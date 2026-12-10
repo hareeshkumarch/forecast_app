@@ -15,7 +15,7 @@ from pydantic import (
 )
 from typing_extensions import Self  # noqa: UP035
 
-from app.core.config import MAX_BACKTEST_FOLDS
+from app.core.config import MAX_BACKTEST_FOLDS, MAX_GROUPING_DEPTH
 from app.datasets.queries import DEFAULT_MAX_SERIES
 from app.models.enums import (
     ForecastFrequency,
@@ -69,7 +69,9 @@ class ForecastRunRequest(StrictModel):
     weight_column: Identifier | None = None
     region_column: Identifier | None = None
     category_column: Identifier | None = None
-    group_by: Annotated[list[Identifier], Field(max_length=4)] = Field(default_factory=list)
+    group_by: Annotated[list[Identifier], Field(max_length=MAX_GROUPING_DEPTH)] = Field(
+        default_factory=list
+    )
     frequency: ForecastFrequency | None = None
     horizon: Horizon | None = None
     confidence_level: Probability = 0.8

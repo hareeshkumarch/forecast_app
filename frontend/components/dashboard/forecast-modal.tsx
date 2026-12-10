@@ -46,7 +46,7 @@ import {
   useElapsed,
   type ForecastProgress,
 } from "@/hooks/use-forecast-progress";
-import type { ForecastBatchPayload } from "@/lib/api";
+import { MAX_GROUPING_DEPTH, type ForecastBatchPayload } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { humanizeModel } from "@/lib/format";
 import { PROVIDERS, llmRunFields, loadLlmConfig } from "@/lib/llm-config";
@@ -63,7 +63,6 @@ import type {
 } from "@/types/api";
 
 const NONE = "__none__";
-const MAX_LEVELS = 4;
 const MAX_PLANS = 4;
 export const NO_REPEAT = "never";
 export const REPEAT_OPTIONS = [
@@ -274,13 +273,14 @@ export function ForecastModal() {
   const maxSeries = profile?.max_series;
   const effectiveSeriesLimit = Math.min(seriesLimit, maxSeries ?? seriesLimit);
 
+  const tooDeep = levels.length > MAX_GROUPING_DEPTH;
   const quality = useDatasetQuality(datasetId || null, {
     time_column: dataset?.time_column ?? null,
     target_column: targetColumn || null,
     frequency,
     aggregation,
     gap_fill: gapFill,
-    group_by: levels,
+    group_by: tooDeep ? [] : levels,
     max_series: effectiveSeriesLimit,
   });
 
@@ -332,8 +332,7 @@ export function ForecastModal() {
     );
     const saved = dataset.run_defaults;
     const savedLevels = (saved?.group_by ?? [])
-      .filter((name) => names.has(name) && name !== dataset.target_column)
-      .slice(0, MAX_LEVELS);
+      .filter((name) => names.has(name) && name !== dataset.target_column);
 
     const first = region?.name ?? dimensions[0]?.name;
     const second = [category, ...dimensions].find((column) => column && column.name !== first)?.name;
@@ -416,6 +415,14 @@ export function ForecastModal() {
   function handleRun() {
     if (!datasetId) {
       setError("Choose a dataset to forecast.");
+      return;
+    }
+    if (forecastEach && tooDeep) {
+      setError(
+        `A run can split by at most ${MAX_GROUPING_DEPTH} columns. Remove ${
+          levels.length - MAX_GROUPING_DEPTH
+        } of the levels below.`,
+      );
       return;
     }
     if (runnableSelection.length === 0) {
@@ -912,7 +919,14 @@ export function ForecastModal() {
                 </li>
               ))}
             </ol>
-            {levels.length < MAX_LEVELS && nextLevel ? (
+            {tooDeep ? (
+              <p className="mt-2 text-caption text-warning">
+                The saved mapping splits by {levels.length} columns, and a run can split by at
+                most {MAX_GROUPING_DEPTH}. Remove {levels.length - MAX_GROUPING_DEPTH} so no
+                series are merged without you choosing which.
+              </p>
+            ) : null}
+            {levels.length < MAX_GROUPING_DEPTH && nextLevel ? (
               <Button
                 size="sm"
                 variant="ghost"

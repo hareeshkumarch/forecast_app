@@ -9,7 +9,7 @@ from itertools import pairwise
 import polars as pl
 
 from app.datasets.coercion import coerce_numeric, parse_dates, unpivot_periods
-from app.forecasting.frequency import infer_frequency
+from app.forecasting.frequency import infer_cadence
 from app.models.enums import ColumnKind, ColumnRole, ForecastFrequency, MeasureAggregation
 
 CURRENCY_NAME_HINTS = (
@@ -305,6 +305,7 @@ class DatasetProfileResult:
     detected_frequency: ForecastFrequency | None
     preview_rows: list[dict]
     warnings: list[str] = field(default_factory=list)
+    frequency_uncertain: bool = False
     normalised: pl.DataFrame | None = field(default=None, repr=False)
 
 
@@ -517,6 +518,7 @@ def profile_frame(
     date_start: date | None = None
     date_end: date | None = None
     detected_frequency: ForecastFrequency | None = None
+    frequency_uncertain = False
 
     time_column = next((p for p in profiles if p.role is ColumnRole.TIME), None)
     if time_column and time_column.name in parsed_date_columns:
@@ -524,11 +526,20 @@ def profile_frame(
         if values.len():
             date_start = _as_date(values.min())
             date_end = _as_date(values.max())
-            detected_frequency = infer_frequency(sorted(set(values.to_list())))
+            cadence = infer_cadence(sorted(set(values.to_list())))
+            detected_frequency = cadence.frequency
+            frequency_uncertain = detected_frequency is not None and not cadence.standard
             if detected_frequency is None:
                 warnings.append(
                     f"Couldn't infer a regular frequency from '{time_column.name}'. "
                     "Pick one manually — the data may have irregular gaps."
+                )
+            elif frequency_uncertain:
+                warnings.append(
+                    f"The dates in '{time_column.name}' are not spaced a day, a week, a month "
+                    f"or a quarter apart. They were read as {detected_frequency.value} because "
+                    "each one falls in a different period, so nothing is combined. Confirm or "
+                    "change the frequency."
                 )
 
     target_column = next((p for p in profiles if p.role is ColumnRole.TARGET), None)
@@ -597,6 +608,7 @@ def profile_frame(
         detected_frequency=detected_frequency,
         preview_rows=preview,
         warnings=warnings,
+        frequency_uncertain=frequency_uncertain,
         normalised=frame.with_columns(**normalised) if normalised else frame,
     )
 

@@ -121,6 +121,7 @@ def test_a_breakdown_of_a_negative_total_still_produces_series() -> None:
             (),
             {
                 "label": leaf.label,
+                "key": leaf.key,
                 "fitted": False,
                 "blocked_reason": "x",
                 "banded": False,
@@ -152,6 +153,7 @@ def test_series_that_are_all_zero_share_the_total_equally() -> None:
             (),
             {
                 "label": leaf.label,
+                "key": leaf.key,
                 "fitted": False,
                 "blocked_reason": "x",
                 "banded": False,

@@ -12,6 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.core.secrets import hydrate
 
 MAX_BACKTEST_FOLDS = 12
+MAX_GROUPING_DEPTH = 4
 
 
 def _default_postgres_password(url: str) -> bool:

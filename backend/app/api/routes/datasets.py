@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 
 from app.api.deps import CurrentUser, SessionDep
-from app.core.config import settings
+from app.core.config import MAX_GROUPING_DEPTH, settings
 from app.core.errors import PayloadTooLargeError, ValidationError
 from app.datasets.queries import DEFAULT_MAX_SERIES
 from app.models.enums import ForecastFrequency, GapFill, MeasureAggregation
@@ -200,7 +200,7 @@ async def dataset_quality(
     gap_fill: GapFill = GapFill.AUTO,
     group_by: list[str] = Query(
         default=[],
-        max_length=4,
+        max_length=MAX_GROUPING_DEPTH,
         description="Grouping columns, outermost first, to count the series a grouped run makes.",
     ),
     max_series: int | None = Query(default=None, ge=1, le=DEFAULT_MAX_SERIES),
