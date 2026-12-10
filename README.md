@@ -481,6 +481,35 @@ section is still static copy — pointing it at a live figure is a decision abou
 exposing one deployment's numbers publicly, and the endpoint is ready for
 whoever makes it.
 
+### Benchmarking a release
+
+`python -m benchmarks.historical` (inside `backend/`) measures the forecasting
+pipeline on recorded history, so a change to selection, preparation or a model
+can be judged before it ships. Each series is cut at rolling origins one
+horizon apart, and its last horizon is held out once as an outer holdout that
+no earlier cutoff or tuning step saw. At every cutoff it runs the incumbent —
+the full model selection a run makes — each forced challenger (`--challengers`,
+theta and ETS by default), and two baselines: the last value carried forward
+and the last season repeated. Every method is scored on the same forecast
+dates.
+
+The report gives, for the rolling cutoffs and the outer holdout separately:
+signed bias, error scaled by the series' own seasonal-naive error (so series of
+any size can be pooled), wMAPE for smooth and erratic demand only, how many of
+the planned forecast dates each method actually produced, the share of actuals
+inside the 80% interval, and seconds per fit — overall, by step ahead and by
+demand type. It ends with the incumbent's skill against the better baseline.
+
+With no arguments it runs on public-domain series shipped with statsmodels
+(US quarterly macro aggregates, Mauna Loa CO2 and El Niño sea temperature by
+month); none were used to tune the engine. That takes about twelve minutes on
+one core, almost all of it the incumbent's model selection. `--corpus
+orders.csv --time order_date --value revenue --series region --frequency
+monthly` runs it on your own history instead. `--json` writes the report as
+JSON, and `--against earlier.json` prints the change in outer-holdout error
+since that report. It refuses the comparison when the protocol, the data (by
+digest) or the settings differ, because those numbers do not compare.
+
 ---
 
 ### Remembering a mapping across a file that moved
