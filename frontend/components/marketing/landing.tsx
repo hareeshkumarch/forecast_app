@@ -54,7 +54,7 @@ export function Landing() {
             </Link>
             <Link
               href={SIGN_UP}
-              className="inline-flex h-8 items-center rounded-none border border-border-strong px-3 text-[12px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
+              className="inline-flex h-8 items-center rounded-button border border-border-strong px-3 text-[12px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
             >
               Sign up
             </Link>
@@ -84,7 +84,7 @@ export function Landing() {
               <div className="rise-in mt-9" style={delay(160)}>
                 <Link
                   href={SIGN_UP}
-                  className="group inline-flex h-[38px] items-center gap-2 rounded-none bg-accent px-5 text-[13px] text-on-accent transition-colors hover:bg-accent-hover"
+                  className="group inline-flex h-[38px] items-center gap-2 rounded-button bg-accent px-5 text-[13px] text-on-accent transition-colors hover:bg-accent-hover"
                 >
                   Get started free
                   <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
@@ -147,7 +147,7 @@ export function Landing() {
             </p>
             <Link
               href={SIGN_UP}
-              className="group mt-10 inline-flex h-[46px] items-center gap-2 rounded-none border border-border-strong px-7 text-[13px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
+              className="group mt-10 inline-flex h-[46px] items-center gap-2 rounded-button border border-border-strong px-7 text-[13px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
             >
               Start forecasting now
               <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />

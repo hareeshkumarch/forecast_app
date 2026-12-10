@@ -125,7 +125,7 @@ function NavLink({
       aria-current={active ? "page" : undefined}
       aria-label={item.label}
       className={cn(
-        "group relative flex h-10 items-center rounded-chip px-2.5",
+        "group relative flex h-10 items-center rounded-button px-2.5",
         "transition-colors duration-fast",
         active
           ? "bg-surface-muted text-text-primary"
@@ -233,7 +233,7 @@ export function AppSidebarBody({
           aria-label="Search commands"
           title="Search commands (Ctrl / ⌘ K)"
           onClick={() => { closeRail(); setCommandOpen(true); }}
-          className={cn("flex h-10 w-full items-center gap-2 rounded-input border border-border bg-canvas text-text-muted transition-colors hover:border-accent-border hover:text-text-primary", collapsed ? "justify-center" : "px-2.5")}
+          className={cn("flex h-10 w-full items-center gap-2 rounded-button border border-border bg-canvas text-text-muted transition-colors hover:border-accent-border hover:text-text-primary", collapsed ? "justify-center" : "px-2.5")}
         >
           <Search className="size-4 shrink-0" aria-hidden />
           {!collapsed ? <><span className="text-meta">Quick search</span><span className="ml-auto text-caption" aria-hidden>⌘ / Ctrl K</span></> : null}

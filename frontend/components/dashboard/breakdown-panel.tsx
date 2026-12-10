@@ -225,7 +225,7 @@ function Enlarged({
               onClick={() => setSort(value)}
               aria-pressed={sort === value}
               className={cn(
-                "rounded-chip border px-2 py-1 text-caption font-medium transition-colors duration-fast",
+                "rounded-button border px-2 py-1 text-caption font-medium transition-colors duration-fast",
                 sort === value
                   ? "border-accent bg-accent-soft text-accent"
                   : "border-border text-text-secondary hover:bg-surface-muted",

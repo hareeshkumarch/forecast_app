@@ -149,7 +149,7 @@ export function ForecastRunPill() {
       <button
         type="button"
         onClick={() => openModal("configure-forecast")}
-        className="flex min-h-9 items-center gap-2 rounded-input px-2 transition-colors duration-fast hover:bg-surface-muted"
+        className="flex min-h-9 items-center gap-2 rounded-button px-2 transition-colors duration-fast hover:bg-surface-muted"
       >
         {done ? (
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-positive" aria-hidden />
@@ -183,7 +183,7 @@ export function ForecastRunPill() {
           type="button"
           aria-label="Dismiss"
           onClick={() => setActiveRun(null)}
-          className="mr-0.5 rounded-input p-1.5 text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary"
+          className="mr-0.5 rounded-button p-1.5 text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary"
         >
           <X className="h-3.5 w-3.5" aria-hidden />
         </button>

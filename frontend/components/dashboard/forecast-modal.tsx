@@ -778,7 +778,7 @@ export function ForecastModal() {
                             aria-pressed={chosen}
                             onClick={() => toggleMeasure(column.name)}
                             className={cn(
-                              "rounded-chip border px-2 py-1 text-caption transition-colors",
+                              "rounded-button border px-2 py-1 text-caption transition-colors",
                               chosen
                                 ? "border-accent bg-accent-soft text-accent"
                                 : "border-border text-text-secondary hover:border-border-strong",
@@ -938,7 +938,7 @@ export function ForecastModal() {
             </div>
 
             {splits.length > 0 ? (
-              <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-card border border-border bg-surface-muted p-3">
+              <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-button border border-border bg-surface-muted p-3">
                 <input
                   type="checkbox"
                   checked={forecastEach}
@@ -1196,7 +1196,7 @@ export function ForecastModal() {
               onClick={() => setShowAdvanced(!showAdvanced)}
               aria-expanded={showAdvanced}
               aria-controls="advanced-model-settings"
-              className="flex min-h-11 items-center gap-1.5 rounded-input text-caption font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary fine:min-h-8"
+              className="flex min-h-11 items-center gap-1.5 rounded-button text-caption font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary fine:min-h-8"
             >
               <ChevronRight
                 className={cn(
@@ -1398,7 +1398,7 @@ function CheckRow({
     <label
       title={hint}
       className={cn(
-        "flex min-w-0 items-center gap-2 rounded-input py-1.5 pl-1.5 pr-2",
+        "flex min-w-0 items-center gap-2 rounded-button py-1.5 pl-1.5 pr-2",
         "text-caption transition-colors duration-fast",
         disabled
           ? "cursor-not-allowed text-text-muted/60"

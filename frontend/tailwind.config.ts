@@ -52,6 +52,7 @@ const config: Config = {
         panel: "6px",
         input: "4px",
         chip: "4px",
+        button: "0px",
       },
       spacing: {
         rail: "var(--rail-width)",

@@ -163,7 +163,7 @@ export function ConnectorImportModal() {
       ) : (
         <div className="space-y-4">
           {supportsQuery ? (
-            <div className="flex gap-1 rounded-input border border-border bg-surface-muted p-0.5">
+            <div className="flex gap-1 rounded-button border border-border bg-surface-muted p-0.5">
               {(["table", "query"] as const).map((value) => (
                 <button
                   key={value}

@@ -525,7 +525,7 @@ svg[role="img"]:focus-visible {
   top: -48px;
   z-index: 60;
   padding: 8px 12px;
-  border-radius: 6px;
+  border-radius: 0;
   background: var(--accent);
   color: var(--on-accent);
 }

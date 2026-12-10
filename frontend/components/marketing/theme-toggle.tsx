@@ -13,7 +13,7 @@ export function ThemeToggle() {
       onClick={toggleTheme}
       title="Switch between light and dark"
       aria-label="Switch between light and dark"
-      className="inline-flex size-9 shrink-0 items-center justify-center rounded-chip text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary"
+      className="inline-flex size-9 shrink-0 items-center justify-center rounded-button text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary"
     >
       <Sun className="theme-icon-light size-4" strokeWidth={1.8} aria-hidden />
       <Moon className="theme-icon-dark size-4" strokeWidth={1.8} aria-hidden />

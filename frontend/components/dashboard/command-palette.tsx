@@ -399,7 +399,7 @@ export function CommandPalette() {
                         onMouseEnter={() => setCursor(index)}
                         onClick={() => runAt(index)}
                         className={cn(
-                          "flex w-full items-center gap-2.5 rounded-chip px-2 py-2 text-left",
+                          "flex w-full items-center gap-2.5 rounded-button px-2 py-2 text-left",
                           "text-meta transition-colors duration-fast",
                           index === cursor
                             ? "bg-accent-soft text-text-primary"

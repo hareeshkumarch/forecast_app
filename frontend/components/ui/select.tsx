@@ -36,7 +36,7 @@ function flatten<T extends string>(items: Items<T>): SelectOption<T>[] {
 }
 
 const TRIGGER = cn(
-  "group flex h-11 w-full items-center gap-2 rounded-input border border-border bg-surface px-2.5 fine:h-8",
+  "group flex h-11 w-full items-center gap-2 rounded-button border border-border bg-surface px-2.5 fine:h-8",
   "text-meta text-text-primary",
   "transition-colors duration-fast",
   "hover:border-border-strong",
@@ -56,7 +56,7 @@ function Option<T extends string>({ option }: { option: SelectOption<T> }) {
       value={option.value}
       disabled={option.disabled}
       className={cn(
-        "relative flex cursor-pointer select-none items-start gap-2 rounded-chip py-1.5 pl-2 pr-7 outline-none",
+        "relative flex cursor-pointer select-none items-start gap-2 rounded-button py-1.5 pl-2 pr-7 outline-none",
         "data-[highlighted]:bg-surface-muted",
         "data-[state=checked]:bg-accent-soft",
         "data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50",

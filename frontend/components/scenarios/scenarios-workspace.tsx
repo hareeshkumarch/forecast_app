@@ -415,7 +415,7 @@ function ScenarioPlanner() {
                     type="button"
                     aria-label={`Delete ${scenario.name}`}
                     onClick={() => void deleteScenario(scenario.id, scenario.name)}
-                    className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-input text-text-muted hover:bg-negative-soft hover:text-negative"
+                    className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-button text-text-muted hover:bg-negative-soft hover:text-negative"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden />
                   </button>
@@ -625,7 +625,7 @@ export function ScenariosWorkspace() {
         <div className="inline-flex min-w-max gap-1 rounded-card border border-border bg-surface p-1">
           {TABS.map((item) => {
             const Icon = item.icon;
-            return <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)} className={cn("flex h-9 items-center gap-2 rounded-input px-3 text-meta font-medium transition-colors duration-fast", tab === item.id ? "bg-accent text-on-accent" : "text-text-secondary hover:bg-surface-muted hover:text-text-primary")}><Icon className="h-3.5 w-3.5" aria-hidden />{item.label}</button>;
+            return <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)} className={cn("flex h-9 items-center gap-2 rounded-button px-3 text-meta font-medium transition-colors duration-fast", tab === item.id ? "bg-accent text-on-accent" : "text-text-secondary hover:bg-surface-muted hover:text-text-primary")}><Icon className="h-3.5 w-3.5" aria-hidden />{item.label}</button>;
           })}
         </div>
       </div>

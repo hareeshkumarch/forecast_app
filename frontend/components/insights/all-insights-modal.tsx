@@ -56,7 +56,7 @@ export function AllInsightsModal() {
                   onClick={() => setFilter(option.value)}
                   disabled={count === 0 && option.value !== "all"}
                   className={cn(
-                    "rounded-chip border px-2 py-1 text-caption font-medium transition-colors duration-fast",
+                    "rounded-button border px-2 py-1 text-caption font-medium transition-colors duration-fast",
                     filter === option.value
                       ? "border-accent-border bg-accent-soft text-accent"
                       : "border-border bg-surface text-text-secondary hover:bg-surface-muted",

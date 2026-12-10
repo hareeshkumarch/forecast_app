@@ -517,7 +517,7 @@ function SeriesRowCells({
             onSelect();
           }}
           aria-pressed={selected}
-          className="flex min-w-0 items-center gap-1.5 rounded-chip text-left"
+          className="flex min-w-0 items-center gap-1.5 rounded-button text-left"
         >
 
           {row.level > 0 ? (

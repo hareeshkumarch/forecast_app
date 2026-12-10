@@ -47,7 +47,7 @@ const EXPORT_FORMATS: { value: ExportFormat; label: string; hint: string }[] = [
 const PRESET_COUNTS = [3, 6, 12] as const;
 
 const TRIGGER = cn(
-  "inline-flex h-11 min-w-11 max-w-[190px] items-center gap-1.5 rounded-input border border-border bg-surface px-2.5 fine:h-8 fine:min-w-0",
+  "inline-flex h-11 min-w-11 max-w-[190px] items-center gap-1.5 rounded-button border border-border bg-surface px-2.5 fine:h-8 fine:min-w-0",
   "text-meta text-text-primary",
   "transition-colors duration-fast hover:border-border-strong hover:bg-surface-muted",
 );
@@ -207,7 +207,7 @@ function RangeFields() {
         <button
           type="button"
           onClick={() => applyPreset(null)}
-          className="w-full rounded-chip px-1.5 py-1.5 text-left text-meta text-text-primary transition-colors duration-fast hover:bg-surface-muted"
+          className="w-full rounded-button px-1.5 py-1.5 text-left text-meta text-text-primary transition-colors duration-fast hover:bg-surface-muted"
         >
           Full forecast horizon
         </button>
@@ -217,7 +217,7 @@ function RangeFields() {
             type="button"
             onClick={() => applyPreset(count)}
             disabled={!summary?.range_start}
-            className="w-full rounded-chip px-1.5 py-1.5 text-left text-meta text-text-primary transition-colors duration-fast hover:bg-surface-muted disabled:text-text-muted"
+            className="w-full rounded-button px-1.5 py-1.5 text-left text-meta text-text-primary transition-colors duration-fast hover:bg-surface-muted disabled:text-text-muted"
           >
             {`Next ${count} ${unit}`}
           </button>

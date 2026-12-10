@@ -62,7 +62,7 @@ export function InsightDrawer() {
                   <button
                     type="button"
                     aria-label="Close"
-                    className="rounded-input p-1.5 text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary"
+                    className="rounded-button p-1.5 text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary"
                   >
                     <X className="h-4 w-4" aria-hidden />
                   </button>

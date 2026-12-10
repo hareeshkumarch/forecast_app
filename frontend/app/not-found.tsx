@@ -14,7 +14,7 @@ export default function NotFound() {
       </p>
       <Link
         href="/dashboard"
-        className="mt-3 inline-flex h-9 items-center rounded-input bg-accent px-4 text-meta font-medium text-on-accent transition-colors duration-fast hover:bg-accent-hover"
+        className="mt-3 inline-flex h-9 items-center rounded-button bg-accent px-4 text-meta font-medium text-on-accent transition-colors duration-fast hover:bg-accent-hover"
       >
         Back to the dashboard
       </Link>

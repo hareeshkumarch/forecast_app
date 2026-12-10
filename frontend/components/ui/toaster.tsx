@@ -114,7 +114,7 @@ export function Toaster() {
                   type="button"
                   aria-label="Dismiss"
                   onClick={() => dismiss(item.id)}
-                  className="-mr-1 -mt-1 shrink-0 rounded-input p-1 text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary"
+                  className="-mr-1 -mt-1 shrink-0 rounded-button p-1 text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden />
                 </button>

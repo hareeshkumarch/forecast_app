@@ -323,7 +323,7 @@ export function ForecastVsActual({
                 type="button"
                 aria-label="Panel actions"
                 className={cn(
-                  "inline-flex h-11 w-11 items-center justify-center rounded-chip sm:h-6 sm:w-6",
+                  "inline-flex h-11 w-11 items-center justify-center rounded-button sm:h-6 sm:w-6",
                   "text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary",
                 )}
               >
@@ -410,7 +410,7 @@ function Enlarged({ data, view }: { data: ForecastPointsResponse; view: Forecast
               onClick={() => setWindow(option_.key)}
               aria-pressed={window === option_.key}
               className={cn(
-                "rounded-chip border px-2 py-1 text-caption font-medium transition-colors duration-fast",
+                "rounded-button border px-2 py-1 text-caption font-medium transition-colors duration-fast",
                 window === option_.key
                   ? "border-accent bg-accent-soft text-accent"
                   : "border-border text-text-secondary hover:bg-surface-muted",

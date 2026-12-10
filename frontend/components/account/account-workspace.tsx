@@ -398,7 +398,7 @@ function Person({
             <button
               type="button"
               aria-label={`Actions for ${row.email}`}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-chip text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-button text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary"
             >
               <MoreHorizontal className="h-4 w-4" aria-hidden />
             </button>
@@ -481,7 +481,7 @@ function Item({
     <DropdownMenu.Item
       onSelect={onSelect}
       className={cn(
-        "flex cursor-pointer select-none items-center gap-2 rounded-input px-2 py-1.5 text-meta outline-none",
+        "flex cursor-pointer select-none items-center gap-2 rounded-button px-2 py-1.5 text-meta outline-none",
         "data-[highlighted]:bg-surface-muted",
         tone === "negative" ? "text-negative" : "text-text-primary",
       )}

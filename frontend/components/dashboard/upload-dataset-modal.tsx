@@ -238,7 +238,7 @@ export function UploadDatasetModal() {
             onClick={() => fileInput.current?.click()}
             disabled={uploadMutation.isPending}
             className={cn(
-              "flex w-full flex-col items-center justify-center gap-2 rounded-card",
+              "flex w-full flex-col items-center justify-center gap-2 rounded-button",
               "border border-dashed border-border-strong bg-surface-muted px-6 py-10",
               "transition-colors duration-fast hover:border-accent hover:bg-accent-soft",
               "disabled:cursor-wait disabled:opacity-70",
@@ -661,7 +661,7 @@ function ColumnToggles({
                   onChange(chosen ? selected.filter((item) => item !== name) : [...selected, name])
                 }
                 className={cn(
-                  "rounded-chip border px-2 py-1 text-caption transition-colors",
+                  "rounded-button border px-2 py-1 text-caption transition-colors",
                   chosen
                     ? "border-accent bg-accent-soft text-accent"
                     : "border-border text-text-secondary hover:border-border-strong",

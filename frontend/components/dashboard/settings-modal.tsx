@@ -64,7 +64,7 @@ function SegmentedControl<T extends string>({
       <div
         role="radiogroup"
         aria-label={label}
-        className="flex gap-1 rounded-input border border-border bg-surface-muted p-0.5"
+        className="flex gap-1 rounded-button border border-border bg-surface-muted p-0.5"
       >
         {options.map((option) => {
           const Icon = option.icon;

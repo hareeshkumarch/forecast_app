@@ -195,7 +195,7 @@ export function InsightsRailBody({ onCollapse }: { onCollapse?: () => void } = {
                 aria-label="Insight wording"
                 disabled={items.length === 0}
                 className={cn(
-                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-chip",
+                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-button",
                   "text-text-muted transition-colors duration-fast",
                   "hover:bg-surface-muted hover:text-text-primary",
                   "disabled:pointer-events-none disabled:opacity-40",

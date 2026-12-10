@@ -58,7 +58,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       disabled={disabled || (loading && !turning)}
       aria-busy={loading || undefined}
       className={cn(
-        "press inline-flex items-center justify-center rounded-input font-medium",
+        "press inline-flex items-center justify-center rounded-button font-medium",
         "disabled:cursor-not-allowed disabled:opacity-70",
         BUTTON_SIZES[size],
         BUTTON_VARIANTS[variant],
@@ -77,7 +77,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 });
 
 export const ICON_BUTTON = cn(
-  "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-input fine:h-8 fine:w-8",
+  "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-button fine:h-8 fine:w-8",
   "border border-transparent text-text-secondary",
   "transition-colors duration-fast hover:border-border hover:bg-surface-muted hover:text-text-primary",
 );
@@ -108,7 +108,7 @@ export const MENU_CONTENT =
   "z-50 min-w-[180px] max-w-[calc(100vw-16px)] rounded-card border border-border bg-surface p-1 shadow-popover";
 
 export const MENU_ITEM = cn(
-  "flex cursor-pointer items-center gap-2 rounded-chip px-2 py-1.5 text-meta text-text-primary outline-none",
+  "flex cursor-pointer items-center gap-2 rounded-button px-2 py-1.5 text-meta text-text-primary outline-none",
   "data-[highlighted]:bg-surface-muted",
   "data-[disabled]:cursor-not-allowed data-[disabled]:text-text-muted",
 );

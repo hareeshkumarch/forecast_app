@@ -192,7 +192,7 @@ function RunCard({
           </Button>
           <label
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-input px-2 text-caption",
+              "inline-flex items-center gap-1.5 rounded-button px-2 text-caption",
               !combined && combineFull
                 ? "cursor-not-allowed text-text-muted/60"
                 : "cursor-pointer text-text-secondary hover:bg-surface-muted",
@@ -351,7 +351,7 @@ export function ReportsWorkspace() {
               aria-pressed={selected}
               onClick={() => change(setState)(count.key)}
               className={cn(
-                "rounded-card border bg-surface p-3.5 text-left transition-colors duration-fast",
+                "rounded-button border bg-surface p-3.5 text-left transition-colors duration-fast",
                 selected
                   ? "border-accent ring-1 ring-accent"
                   : "border-border hover:border-border-strong",

@@ -120,7 +120,7 @@ export function Modal({
               disabled={busy}
               title={busy ? busyHint : undefined}
               className={cn(
-                "-mr-1 shrink-0 rounded-input p-1.5 text-text-muted transition-colors duration-fast",
+                "-mr-1 shrink-0 rounded-button p-1.5 text-text-muted transition-colors duration-fast",
                 "hover:bg-surface-muted hover:text-text-primary",
                 "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent",
               )}

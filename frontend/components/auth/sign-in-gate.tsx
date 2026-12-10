@@ -63,7 +63,7 @@ function requestedMode(): Mode {
 }
 
 const CONTROL = cn(
-  "inline-flex w-full items-center justify-center rounded-input text-[14px] font-medium",
+  "inline-flex w-full items-center justify-center rounded-button text-[14px] font-medium",
   "transition-colors duration-fast focus-visible:outline focus-visible:outline-2",
   "focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-60",
 );
@@ -170,7 +170,7 @@ export function SignInPrompt() {
           <div
             role="group"
             aria-label="Account"
-            className="grid h-11 grid-cols-2 gap-1 rounded-input bg-surface-muted p-1"
+            className="grid h-11 grid-cols-2 gap-1 rounded-button bg-surface-muted p-1"
           >
             {(Object.keys(MODES) as Mode[]).map((option) => (
               <button
@@ -179,7 +179,7 @@ export function SignInPrompt() {
                 aria-pressed={mode === option}
                 onClick={() => choose(option)}
                 className={cn(
-                  "rounded-[3px] text-[14px] font-medium transition-colors duration-fast",
+                  "rounded-button text-[14px] font-medium transition-colors duration-fast",
                   mode === option
                     ? "bg-canvas text-text-primary"
                     : "text-text-secondary hover:text-text-primary",

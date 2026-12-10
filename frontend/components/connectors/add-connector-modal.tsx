@@ -231,7 +231,7 @@ export function AddConnectorModal() {
                     type="button"
                     onClick={() => chooseType(type.type, type.display_name, type.default_port)}
                     className={cn(
-                      "flex flex-col items-center gap-1 rounded-input border px-1.5 py-2",
+                      "flex flex-col items-center gap-1 rounded-button border px-1.5 py-2",
                       "transition-colors duration-fast",
                       isActive
                         ? "border-accent bg-accent-soft"
