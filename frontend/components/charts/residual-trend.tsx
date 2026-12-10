@@ -7,6 +7,7 @@ import {
   axisLabel,
   axisLine,
   chartColors,
+  hatchedBar,
   splitLine,
   tooltipHeader,
   tooltipRow,
@@ -71,7 +72,7 @@ export function ResidualTrend({
           type: "bar",
           name: "Residual",
           data: residuals.map((row) => row.residual),
-          itemStyle: { color: colors.accent, borderRadius: 2 },
+          itemStyle: hatchedBar(colors, colors.textSecondary),
           barMaxWidth: 14,
           markLine: {
             silent: true,

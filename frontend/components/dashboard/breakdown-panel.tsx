@@ -104,12 +104,13 @@ function buildOption(rows: BreakdownRow[], currency: boolean): ChartOption {
       legend: {
         orient: "vertical",
 
-        left: "56%",
+        left: "60%",
         top: "middle",
         textStyle: { ...axisLabel(colors), fontSize: 11, rich: LEGEND_TEXT(colors) },
         itemWidth: 8,
         itemHeight: 8,
         itemGap: 9,
+        itemStyle: { borderWidth: 0 },
 
         formatter: (name: string) => {
           const row = byLabel.get(name);
@@ -120,8 +121,12 @@ function buildOption(rows: BreakdownRow[], currency: boolean): ChartOption {
       series: [
         {
           type: "pie",
-          radius: ["58%", "84%"],
-          center: ["27%", "50%"],
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: "56%",
+          radius: ["61%", "88%"],
+          center: ["50%", "50%"],
           avoidLabelOverlap: true,
           label: { show: false },
           itemStyle: { borderWidth: 2, borderColor: colors.surface },
@@ -155,7 +160,7 @@ function buildOption(rows: BreakdownRow[], currency: boolean): ChartOption {
       {
         type: "bar",
         data: ordered.map((row) => Number(row.forecast.toFixed(2))),
-        itemStyle: { color: colors.accent, borderRadius: [0, 3, 3, 0] },
+        itemStyle: { color: colors.accent },
         barMaxWidth: 14,
       },
     ],

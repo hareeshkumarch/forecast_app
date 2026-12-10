@@ -113,7 +113,7 @@ function Report({ report, currency }: { report: DiagnosticReport; currency: bool
             message={caveats[0] ?? "No period has both a forecast and an outcome against it."}
           />
         ) : (
-          <div className="grid gap-2 px-4 pb-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-2 px-4 pb-4 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
             <MetricTile name={lead} value={scored[lead]} currency={currency} lead />
             {rest.map((name) => (
               <MetricTile

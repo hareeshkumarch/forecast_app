@@ -10,6 +10,9 @@ const CONTROLS = [
   '[role="radio"]',
   '[role="option"]',
   '[role="menuitem"]',
+  "input",
+  "select",
+  "textarea",
 ].join(", ");
 
 function roundedControls(page: Page) {

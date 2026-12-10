@@ -102,6 +102,22 @@ export function tooltipStyle(colors: ChartPalette = chartColors()) {
   };
 }
 
+export function hatchedBar(colors: ChartPalette = chartColors(), ink?: string) {
+  return {
+    color: colors.surface,
+    borderColor: ink ?? colors.textMuted,
+    borderWidth: 1,
+    decal: {
+      symbol: "rect",
+      symbolSize: 1,
+      dashArrayX: [1, 0],
+      dashArrayY: [1, 5],
+      rotation: -Math.PI / 4,
+      color: ink ?? colors.borderStrong,
+    },
+  };
+}
+
 export function splitLine(colors: ChartPalette = chartColors()) {
   return { show: true, lineStyle: { color: colors.border, width: 1, type: "solid" as const } };
 }

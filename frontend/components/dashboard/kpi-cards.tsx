@@ -103,7 +103,7 @@ function KpiTile({ kpi }: { kpi: KpiCardModel }) {
         <p className="min-w-0 text-caption font-medium leading-relaxed text-text-secondary">{kpi.label}</p>
         <span
           className={cn(
-            "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-input",
             TONE_BG[kpi.tone],
           )}
           aria-hidden

@@ -143,7 +143,7 @@ export function CoverageGrid({
           type: "heatmap",
           data: cells,
           progressive: 5000,
-          itemStyle: { borderColor: colors.surface, borderWidth: 1, borderRadius: 1 },
+          itemStyle: { borderColor: colors.surface, borderWidth: 1 },
           emphasis: { itemStyle: { borderColor: colors.textPrimary, borderWidth: 1 } },
         },
       ],

@@ -132,7 +132,7 @@ function buildOption(
       itemGap: 16,
       itemWidth: 14,
       itemHeight: 2,
-      icon: "roundRect",
+      icon: "rect",
       textStyle: { ...axisLabel(colors), fontSize: 11, color: colors.textSecondary },
       data: ["Actual", "Forecast", `${Math.round(confidence * 100)}% confidence`],
     },
@@ -357,7 +357,7 @@ export function ForecastVsActual({
       skeleton={
         <div className="space-y-2 px-1 pt-2" aria-hidden>
           <Skeleton className="h-3 w-40" />
-          <Skeleton className="chart-box w-full rounded-[9px]" />
+          <Skeleton className="chart-box w-full rounded-card" />
         </div>
       }
     >

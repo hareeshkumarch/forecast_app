@@ -59,6 +59,7 @@ function buildTrendOption(data: LlmUsageResponse): ChartOption {
       left: 0,
       itemWidth: 14,
       itemHeight: 2,
+      icon: "rect",
       textStyle: { ...axisLabel(colors), color: colors.textSecondary },
       data: ["Tokens", "Requests"],
     },
@@ -205,7 +206,7 @@ export function UsageWorkspace() {
                 </div>
               </Card>
 
-              <div className="mt-3 grid gap-3 xl:grid-cols-[0.9fr_1.1fr]">
+              <div className="mt-3 grid gap-3 2xl:grid-cols-[0.9fr_1.1fr]">
                 <Card className="overflow-hidden">
                   <SectionTitle title="Provider and model" subtitle="Volume, reliability, latency, and priced cost" />
                   <div className="scroll-thin relative overflow-x-auto">
@@ -234,33 +235,37 @@ export function UsageWorkspace() {
 
                 <Card className="overflow-hidden">
                   <SectionTitle title="Recent requests" subtitle="No prompts or credentials are stored" />
-                  <div className="scroll-thin max-h-[360px] overflow-auto">
-                    <table className="w-full min-w-[620px] border-collapse">
-                      <thead className="sticky top-0 bg-surface-muted"><tr className="border-b border-border">
-                        <th className="table-header px-3 py-2 text-left">Time</th>
-                        <th className="table-header px-3 py-2 text-left">Model</th>
-                        <th className="table-header px-3 py-2 text-left">Outcome</th>
-                        <th className="table-header px-3 py-2 text-right">Tokens</th>
-                        <th className="table-header px-3 py-2 text-right">Latency</th>
-                        <th className="table-header px-3 py-2 text-right">Cost</th>
-                      </tr></thead>
-                      <tbody>
-                        {data.recent.map((row) => {
-                          const tone = row.status === "success" ? "positive" : row.status === "error" ? "negative" : "warning";
-                          return (
-                            <tr key={row.id} className="border-b border-border last:border-0">
-                              <td className="whitespace-nowrap px-3 py-2.5 text-caption text-text-muted">{new Date(row.created_at).toLocaleString()}</td>
-                              <td className="px-3 py-2.5"><span className="block max-w-[180px] truncate text-meta text-text-primary">{row.model}</span><span className="text-caption text-text-muted">{row.purpose.replaceAll("_", " ")}</span></td>
-                              <td className="px-3 py-2.5"><Badge tone={tone}>{row.status}</Badge>{row.error_code ? <span className="ml-1 text-caption text-text-muted">{row.error_code}</span> : null}</td>
-                              <td className="px-3 py-2.5 text-right text-meta text-text-secondary num">{row.total_tokens === null ? "—" : compact(row.total_tokens)}</td>
-                              <td className="px-3 py-2.5 text-right text-meta text-text-secondary num">{latency(row.latency_ms)}</td>
-                              <td className="px-3 py-2.5 text-right text-meta text-text-primary num">{row.cost_usd === null ? "—" : cost(row.cost_usd, 1, 1)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  {data.recent.length === 0 ? (
+                    <EmptyState icon={Clock3} title="No recent requests" message="Requests from the last few runs will be listed here." />
+                  ) : (
+                    <div className="scroll-thin max-h-[360px] overflow-auto">
+                      <table className="w-full min-w-[620px] border-collapse">
+                        <thead className="sticky top-0 bg-surface-muted"><tr className="border-b border-border">
+                          <th className="table-header px-3 py-2 text-left">Time</th>
+                          <th className="table-header px-3 py-2 text-left">Model</th>
+                          <th className="table-header px-3 py-2 text-left">Outcome</th>
+                          <th className="table-header px-3 py-2 text-right">Tokens</th>
+                          <th className="table-header px-3 py-2 text-right">Latency</th>
+                          <th className="table-header px-3 py-2 text-right">Cost</th>
+                        </tr></thead>
+                        <tbody>
+                          {data.recent.map((row) => {
+                            const tone = row.status === "success" ? "positive" : row.status === "error" ? "negative" : "warning";
+                            return (
+                              <tr key={row.id} className="border-b border-border last:border-0">
+                                <td className="whitespace-nowrap px-3 py-2.5 text-caption text-text-muted">{new Date(row.created_at).toLocaleString()}</td>
+                                <td className="px-3 py-2.5"><span className="block max-w-[180px] truncate text-meta text-text-primary">{row.model}</span><span className="text-caption text-text-muted">{row.purpose.replaceAll("_", " ")}</span></td>
+                                <td className="px-3 py-2.5"><Badge tone={tone}>{row.status}</Badge>{row.error_code ? <span className="ml-1 text-caption text-text-muted">{row.error_code}</span> : null}</td>
+                                <td className="px-3 py-2.5 text-right text-meta text-text-secondary num">{row.total_tokens === null ? "—" : compact(row.total_tokens)}</td>
+                                <td className="px-3 py-2.5 text-right text-meta text-text-secondary num">{latency(row.latency_ms)}</td>
+                                <td className="px-3 py-2.5 text-right text-meta text-text-primary num">{row.cost_usd === null ? "—" : cost(row.cost_usd, 1, 1)}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </Card>
               </div>
             </>

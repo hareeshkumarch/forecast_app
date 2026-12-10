@@ -1565,7 +1565,7 @@ function ProgressPanel({
       ) : null}
 
       <div
-        className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted"
+        className="h-1.5 w-full overflow-hidden rounded-none bg-surface-muted"
         role="progressbar"
         aria-valuenow={percent}
         aria-valuemin={0}
@@ -1573,7 +1573,7 @@ function ProgressPanel({
       >
         <div
           className={cn(
-            "h-full rounded-full transition-[width] duration-300",
+            "h-full rounded-none transition-[width] duration-300",
             failed ? "bg-negative" : done ? "bg-positive" : "bg-accent",
             waiting && "animate-queue-stripe bg-queue-stripe bg-stripe",
           )}

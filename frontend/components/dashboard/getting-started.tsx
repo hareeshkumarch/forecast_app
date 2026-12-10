@@ -98,9 +98,9 @@ export function GettingStarted() {
               <div className="flex items-center gap-2">
                 <span
                   className={cn(
-                    "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-caption font-semibold",
+                    "flex h-6 w-6 shrink-0 items-center justify-center rounded-input border text-caption font-semibold",
                     step.done
-                      ? "border-positive-border bg-positive text-white"
+                      ? "border-positive-border bg-positive-soft text-positive"
                       : "border-border bg-surface text-text-secondary",
                   )}
                   aria-hidden

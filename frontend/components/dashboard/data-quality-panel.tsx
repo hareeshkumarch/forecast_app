@@ -101,7 +101,7 @@ export function DataQualityPanel({
       </div>
 
       <div
-        className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface"
+        className="mt-2 h-1.5 w-full overflow-hidden rounded-none bg-surface"
         role="meter"
         aria-valuenow={coverage}
         aria-valuemin={0}
@@ -110,7 +110,7 @@ export function DataQualityPanel({
       >
         <div
           className={cn(
-            "h-full rounded-full transition-[width] duration-300",
+            "h-full rounded-none transition-[width] duration-300",
             coverage >= 95 ? "bg-positive" : coverage >= 70 ? "bg-warning" : "bg-negative",
           )}
           style={{ width: `${Math.max(coverage, 2)}%` }}

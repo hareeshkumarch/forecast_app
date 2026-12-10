@@ -351,10 +351,10 @@ export function ReportsWorkspace() {
               aria-pressed={selected}
               onClick={() => change(setState)(count.key)}
               className={cn(
-                "rounded-button border bg-surface p-3.5 text-left transition-colors duration-fast",
+                "rounded-button border p-3.5 text-left transition-colors duration-fast",
                 selected
-                  ? "border-accent ring-1 ring-accent"
-                  : "border-border hover:border-border-strong",
+                  ? "border-text-muted bg-surface-muted"
+                  : "border-border bg-surface hover:border-border-strong",
               )}
             >
               <p className="text-caption text-text-muted">{count.label}</p>
@@ -365,7 +365,7 @@ export function ReportsWorkspace() {
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1 sm:max-w-sm">
+        <div className="relative min-w-0 basis-full sm:max-w-sm sm:flex-1 sm:basis-auto">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted"
             aria-hidden
@@ -383,7 +383,7 @@ export function ReportsWorkspace() {
           onChange={change(setSort)}
           options={SORT_OPTIONS}
           label="Order runs"
-          className="w-[168px]"
+          className="w-full sm:w-[168px]"
         />
       </div>
 

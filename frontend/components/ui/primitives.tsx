@@ -157,7 +157,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-chip border px-1.5 py-0.5",
+        "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-chip border px-1.5 py-0.5",
         "text-caption font-medium",
         BADGE_TONES[tone],
         className,
@@ -275,7 +275,7 @@ export function EmptyState({
       )}
     >
       {Icon ? (
-        <span className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-muted">
+        <span className="flex h-9 w-9 items-center justify-center rounded-input border border-border bg-surface-muted">
           <Icon className="h-4 w-4 text-text-muted" aria-hidden />
         </span>
       ) : null}
@@ -311,7 +311,7 @@ export function ErrorState({
         className,
       )}
     >
-      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-negative-border bg-negative-soft">
+      <span className="flex h-9 w-9 items-center justify-center rounded-input border border-negative-border bg-negative-soft">
         <AlertTriangle className="h-4 w-4 text-negative" aria-hidden />
       </span>
       <p className="text-body font-medium text-text-primary">{heading}</p>

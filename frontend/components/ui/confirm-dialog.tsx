@@ -38,8 +38,8 @@ export function ConfirmDialog() {
         <span
           className={
             danger
-              ? "flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-negative-border bg-negative-soft"
-              : "flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface-muted"
+              ? "flex h-8 w-8 shrink-0 items-center justify-center rounded-input border border-negative-border bg-negative-soft"
+              : "flex h-8 w-8 shrink-0 items-center justify-center rounded-input border border-border bg-surface-muted"
           }
         >
           <Icon

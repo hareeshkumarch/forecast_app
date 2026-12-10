@@ -329,7 +329,7 @@ function SeriesTable({
             onChange={change(setScope)}
             options={LEVELS}
             label="Which levels to show"
-            className="w-[168px]"
+            className="w-full sm:w-[168px]"
             menuClassName="w-[260px]"
           />
           <Select
@@ -342,7 +342,7 @@ function SeriesTable({
                 ? "How the line was arrived at"
                 : "Filtering by state needs a newer backend than this one"
             }
-            className="w-[168px]"
+            className="w-full sm:w-[168px]"
             menuClassName="w-[300px]"
           />
           {features.seriesStatusFilter ? null : (
@@ -355,7 +355,7 @@ function SeriesTable({
             onChange={change((value: string) => setSort(value as SeriesSort))}
             options={SORTS}
             label="Order the list by"
-            className="w-[168px]"
+            className="w-full sm:w-[168px]"
             menuClassName="w-[280px]"
           />
           {filtered ? (

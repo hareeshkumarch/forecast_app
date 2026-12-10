@@ -50,7 +50,7 @@ const config: Config = {
       borderRadius: {
         card: "6px",
         panel: "6px",
-        input: "4px",
+        input: "0px",
         chip: "4px",
         button: "0px",
       },

@@ -90,7 +90,7 @@ function MeasureRow({ measure }: { measure: BatchMeasureState }) {
       </div>
       {status === "running" || status === "pending" ? (
         <div
-          className="h-1 w-full overflow-hidden rounded-full bg-surface-muted"
+          className="h-1 w-full overflow-hidden rounded-none bg-surface-muted"
           role="progressbar"
           aria-label={`${measure.target_column} progress`}
           aria-valuenow={percent}
@@ -98,7 +98,7 @@ function MeasureRow({ measure }: { measure: BatchMeasureState }) {
           aria-valuemax={100}
         >
           <div
-            className="h-full rounded-full bg-accent transition-[width] duration-300"
+            className="h-full rounded-none bg-accent transition-[width] duration-300"
             style={{ width: `${Math.max(percent, 3)}%` }}
           />
         </div>

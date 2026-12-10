@@ -84,7 +84,7 @@ export function Toaster() {
                     <span className="min-w-0 truncate">{item.title}</span>
                     {item.repeats > 1 ? (
                       <span
-                        className="shrink-0 rounded-full border border-border bg-surface-muted px-1.5 text-caption font-normal tabular-nums text-text-muted"
+                        className="shrink-0 rounded-chip border border-border bg-surface-muted px-1.5 text-caption font-normal tabular-nums text-text-muted"
                         title={`This happened ${item.repeats} times`}
                       >
                         ×{item.repeats}

@@ -121,6 +121,9 @@ function ScenarioChart({ result }: { result: ScenarioSimulation }) {
       legend: {
         top: 0,
         right: 0,
+        icon: "rect",
+        itemWidth: 14,
+        itemHeight: 2,
         textStyle: { color: colors.textSecondary, fontSize: 10 },
       },
       tooltip: {
@@ -524,7 +527,7 @@ function MonitorRow({ row }: { row: ForecastMonitorItem }) {
   return (
     <div className="flex flex-col gap-3 border-b border-border px-4 py-3 last:border-0 sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 items-start gap-3">
-        <span className={cn("mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full", healthy ? "bg-positive-soft text-positive" : row.alert_level === "critical" ? "bg-negative-soft text-negative" : "bg-warning-soft text-warning")}>
+        <span className={cn("mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-input", healthy ? "bg-positive-soft text-positive" : row.alert_level === "critical" ? "bg-negative-soft text-negative" : "bg-warning-soft text-warning")}>
           {healthy ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
         </span>
         <div className="min-w-0">
@@ -621,11 +624,11 @@ export function ScenariosWorkspace() {
         <div><h1 className="text-heading font-semibold tracking-[-0.015em] text-text-primary">Scenarios</h1><p className="mt-0.5 text-meta text-text-secondary">Test assumptions, compare issued runs, and catch forecast drift.</p></div>
         <Badge tone="accent" className="gap-1.5"><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Source forecasts stay locked</Badge>
       </div>
-      <div className="scroll-thin mt-4 overflow-x-auto" role="tablist" aria-label="Scenario tools">
-        <div className="inline-flex min-w-max gap-1 rounded-card border border-border bg-surface p-1">
+      <div className="mt-4" role="tablist" aria-label="Scenario tools">
+        <div className="grid grid-cols-3 gap-1 rounded-button border border-border bg-surface p-1 sm:inline-flex">
           {TABS.map((item) => {
             const Icon = item.icon;
-            return <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)} className={cn("flex h-9 items-center gap-2 rounded-button px-3 text-meta font-medium transition-colors duration-fast", tab === item.id ? "bg-accent text-on-accent" : "text-text-secondary hover:bg-surface-muted hover:text-text-primary")}><Icon className="h-3.5 w-3.5" aria-hidden />{item.label}</button>;
+            return <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)} className={cn("flex h-9 min-w-0 items-center justify-center gap-2 rounded-button px-1.5 text-caption font-medium transition-colors duration-fast sm:px-3 sm:text-meta", tab === item.id ? "bg-accent text-on-accent" : "text-text-secondary hover:bg-surface-muted hover:text-text-primary")}><Icon className="hidden h-3.5 w-3.5 sm:block" aria-hidden /><span className="truncate">{item.label}</span></button>;
           })}
         </div>
       </div>

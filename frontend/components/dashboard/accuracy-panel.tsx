@@ -22,6 +22,7 @@ import {
   axisLabel,
   axisLine,
   chartColors,
+  hatchedBar,
   splitLine,
   tooltipHeader,
   tooltipRow,
@@ -144,8 +145,9 @@ function buildOption(
         type: "bar",
         yAxisIndex: 1,
         barWidth: "36%",
+        barMaxWidth: 40,
         data: bias,
-        itemStyle: { color: colors.gold, opacity: 0.55 },
+        itemStyle: hatchedBar(colors, colors.gold),
       },
     ],
   };
@@ -211,6 +213,7 @@ function buildSpreadOption(
         name: "Range width",
         type: "bar",
         barWidth: "52%",
+        barMaxWidth: 40,
         data: rows.map((row) => ({
           value: row.width,
           itemStyle: {

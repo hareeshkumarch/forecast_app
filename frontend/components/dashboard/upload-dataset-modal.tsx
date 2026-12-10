@@ -319,7 +319,7 @@ export function UploadDatasetModal() {
               )}
             >
               Detailed Column Profiling
-              <span className="rounded-full bg-surface-muted px-1.5 py-0.5 text-micro font-normal">
+              <span className="rounded-chip bg-surface-muted px-1.5 py-0.5 text-micro font-normal">
                 {profile?.columns.length ?? 0}
               </span>
             </button>
@@ -493,23 +493,23 @@ export function UploadDatasetModal() {
                           <td className="px-2.5 py-1.5 font-medium text-text-primary whitespace-nowrap">
                             {col.name}
                             {col.name === timeColumn && (
-                              <span className="ml-1.5 rounded bg-accent-soft text-accent px-1 text-micro font-semibold">
+                              <span className="ml-1.5 rounded-chip bg-accent-soft text-accent px-1 text-micro font-semibold">
                                 Time
                               </span>
                             )}
                             {col.name === targetColumn && (
-                              <span className="ml-1.5 rounded bg-positive-soft text-positive px-1 text-micro font-semibold">
+                              <span className="ml-1.5 rounded-chip bg-positive-soft text-positive px-1 text-micro font-semibold">
                                 Target
                               </span>
                             )}
                           </td>
                           <td className="px-2.5 py-1.5 whitespace-nowrap">
-                            <span className="capitalize text-text-secondary font-mono text-micro bg-surface-muted border border-border px-1.5 py-0.5 rounded">
+                            <span className="capitalize text-text-secondary font-mono text-micro bg-surface-muted border border-border px-1.5 py-0.5 rounded-chip">
                               {col.kind} · {col.role}
                             </span>
                             {col.parsed_as ? (
                               <span
-                                className="ml-1.5 font-mono text-micro text-accent bg-accent-soft border border-accent-border px-1.5 py-0.5 rounded"
+                                className="ml-1.5 font-mono text-micro text-accent bg-accent-soft border border-accent-border px-1.5 py-0.5 rounded-chip"
                                 title={`Read as ${col.parsed_as}`}
                               >
                                 {col.parsed_as}
@@ -688,12 +688,12 @@ function FlowSteps({ current }: { current: 1 | 2 }) {
         const active = step === current;
 
         return (
-          <li key={label} className="flex min-w-0 flex-1 items-center gap-2">
+          <li key={label} className={cn("flex min-w-0 items-center gap-2", active ? "flex-1" : "flex-none sm:flex-1")}>
             <span
               className={cn(
-                "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-micro font-semibold",
+                "flex h-5 w-5 shrink-0 items-center justify-center rounded-input text-micro font-semibold",
                 done
-                  ? "bg-positive text-white"
+                  ? "border border-positive-border bg-positive-soft text-positive"
                   : active
                     ? "bg-accent text-on-accent"
                     : "border border-border bg-surface text-text-muted",
@@ -705,7 +705,7 @@ function FlowSteps({ current }: { current: 1 | 2 }) {
             <span
               className={cn(
                 "truncate text-caption",
-                active ? "font-medium text-text-primary" : "text-text-muted",
+                active ? "font-medium text-text-primary" : "sr-only text-text-muted sm:not-sr-only",
               )}
             >
               {label}

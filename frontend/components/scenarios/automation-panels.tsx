@@ -103,7 +103,7 @@ function AlertRow({
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <span
           className={cn(
-            "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
+            "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-input",
             critical ? "bg-negative-soft text-negative" : "bg-warning-soft text-warning",
           )}
         >

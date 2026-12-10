@@ -253,7 +253,7 @@ function AuthScreen({ children }: { children: ReactNode }) {
 export function AwaitingApproval({ email }: { email: string | null }) {
   return (
     <AuthScreen>
-      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-warning-soft">
+      <span className="inline-flex h-9 w-9 items-center justify-center rounded-input bg-warning-soft">
         <Clock className="h-4 w-4 text-warning" aria-hidden />
       </span>
       <h1 className="mt-5 text-[1.35rem] font-semibold leading-tight tracking-[-0.02em] text-text-primary">
@@ -279,7 +279,7 @@ export function AwaitingApproval({ email }: { email: string | null }) {
 export function AccessRefused({ reason }: { reason?: string }) {
   return (
     <AuthScreen>
-      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-negative-soft">
+      <span className="inline-flex h-9 w-9 items-center justify-center rounded-input bg-negative-soft">
         <ShieldX className="h-4 w-4 text-negative" aria-hidden />
       </span>
       <h1 className="mt-5 text-[1.35rem] font-semibold leading-tight tracking-[-0.02em] text-text-primary">

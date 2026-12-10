@@ -7,6 +7,7 @@ import {
   axisLabel,
   axisLine,
   chartColors,
+  hatchedBar,
   splitLine,
   tooltipHeader,
   tooltipRow,
@@ -72,7 +73,7 @@ export function ErrorDistribution({
           type: "bar",
           name: "Periods",
           data: buckets.map((bucket) => bucket.count),
-          itemStyle: { color: colors.accent, borderRadius: 2 },
+          itemStyle: hatchedBar(colors),
           barCategoryGap: "12%",
           markLine: {
             silent: true,
