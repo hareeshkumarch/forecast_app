@@ -38,23 +38,23 @@ export function Landing() {
       <header className="sticky top-0 z-40 border-b border-border bg-canvas">
         <nav
           aria-label="Primary"
-          className="page-shell flex h-[var(--nav-height)] items-center justify-between gap-4"
+          className="page-shell flex h-[var(--nav-height)] items-center justify-between gap-1.5 sm:gap-4"
         >
-          <Link href="/" className="flex items-center gap-2.5" aria-label="Forecast Hub home">
+          <Link href="/" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2.5" aria-label="Forecast Hub home">
             <Mark size={18} />
-            <span className="text-[13px] font-bold uppercase tracking-[0.06em]">Forecast Hub</span>
+            <span className="text-[11px] font-bold uppercase tracking-[0.06em] sm:text-[13px]">Forecast Hub</span>
           </Link>
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-0.5 whitespace-nowrap sm:gap-3">
             <ThemeToggle />
             <Link
               href="/signin"
-              className="inline-flex h-8 items-center px-2 text-[12px] text-text-secondary transition-colors hover:text-text-primary"
+              className="inline-flex h-11 items-center px-1.5 text-[12px] text-text-secondary transition-colors hover:text-text-primary fine:h-8 sm:px-2"
             >
               Log in
             </Link>
             <Link
               href={SIGN_UP}
-              className="inline-flex h-8 items-center rounded-button border border-border-strong px-3 text-[12px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
+              className="inline-flex h-11 items-center rounded-button border border-border-strong px-2 text-[12px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted fine:h-8 sm:px-3"
             >
               Sign up
             </Link>
@@ -164,7 +164,7 @@ export function Landing() {
               Sign in
             </Link>
             <Link href="/dashboard" className="transition-colors hover:text-text-primary">
-              Live workspace
+              Open workspace
             </Link>
           </div>
         </div>

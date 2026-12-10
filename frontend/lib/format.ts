@@ -1,3 +1,11 @@
+import type { ForecastView } from "@/types/api";
+
+export const FORECAST_VIEW_LABELS: Record<ForecastView, string> = {
+  base: "Base Case",
+  best: "Best Case",
+  worst: "Worst Case",
+};
+
 let currencySymbol = "$";
 
 export function setCurrencySymbol(symbol: string): void {

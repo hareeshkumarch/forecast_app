@@ -1,119 +1,91 @@
-import { cn } from "@/lib/utils";
+"use client";
 
-type Tone = "negative" | "warning" | "sand" | "positive" | "teal";
+import dynamic from "next/dynamic";
+import { useMemo } from "react";
 
-const DOT: Record<Tone, string> = {
-  negative: "bg-negative",
-  warning: "bg-warning",
-  sand: "bg-sand",
-  positive: "bg-positive",
-  teal: "bg-teal",
-};
+import type { ChartOption } from "@/components/charts/echart";
+import { axisLabel, axisLine, chartColors, splitLine, tooltipStyle } from "@/lib/chart-theme";
+import { useThemeRevision } from "@/stores/prefs-store";
 
-const ROWS: { id: string; width: string; kind: Tone; status: Tone; selected?: boolean }[] = [
-  { id: "SKU-142", width: "w-[46%]", kind: "negative", status: "warning" },
-  { id: "SKU-139", width: "w-[56%]", kind: "negative", status: "negative", selected: true },
-  { id: "SKU-138", width: "w-[40%]", kind: "warning", status: "sand" },
-  { id: "SKU-135", width: "w-[50%]", kind: "teal", status: "positive" },
-  { id: "SKU-131", width: "w-[34%]", kind: "sand", status: "sand" },
-  { id: "SKU-127", width: "w-[44%]", kind: "warning", status: "positive" },
-];
+const EChart = dynamic(() => import("@/components/charts/echart").then((module) => module.EChart), { ssr: false });
 
-const PROPERTIES: { label: string; tone: Tone }[] = [
-  { label: "Status", tone: "warning" },
-  { label: "Error", tone: "negative" },
-  { label: "Model", tone: "sand" },
-  { label: "Coverage", tone: "positive" },
-];
-
-const NAVIGATION = ["w-16", "w-14", "w-24", "w-12"];
-const ACTIVE = 2;
-
-function Bar({ className }: { className: string }) {
-  return <span className={cn("block h-[5px] rounded-full bg-border-strong opacity-60", className)} />;
+function previewOption(): ChartOption {
+  const colors = chartColors();
+  return {
+    animation: false,
+    grid: { left: 4, right: 12, top: 12, bottom: 4, containLabel: true },
+    tooltip: { ...tooltipStyle(colors), trigger: "axis", confine: true },
+    xAxis: {
+      type: "category",
+      data: ["Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+      boundaryGap: false,
+      axisLine: axisLine(colors),
+      axisTick: { show: false },
+      axisLabel: { ...axisLabel(colors), hideOverlap: true },
+    },
+    yAxis: {
+      type: "value",
+      min: 800,
+      max: 1_600,
+      interval: 200,
+      axisLabel: { ...axisLabel(colors), formatter: "{value}" },
+      splitLine: splitLine(colors),
+    },
+    series: [
+      {
+        name: "Actual",
+        type: "line",
+        data: [930, 1_080, 1_040, 1_260, null, null, null],
+        symbol: "none",
+        lineStyle: { width: 2, color: colors.navy },
+        itemStyle: { color: colors.navy },
+      },
+      {
+        name: "Forecast",
+        type: "line",
+        data: [null, null, null, 1_260, 1_380, 1_310, 1_500],
+        symbol: "none",
+        lineStyle: { width: 2, color: colors.accent, type: "dashed" },
+        itemStyle: { color: colors.accent },
+      },
+    ],
+  };
 }
 
 export function ProductPreview() {
+  const revision = useThemeRevision();
+  const option = useMemo(previewOption, [revision]);
+
   return (
-    <div
-      className="overflow-hidden rounded-panel border border-border bg-surface"
-      role="img"
-      aria-label="The forecast workspace: series on the left, the one selected open on the right"
-    >
-      <div className="grid grid-cols-1 md:grid-cols-[175px_minmax(0,1fr)] lg:grid-cols-[175px_minmax(0,1fr)_245px]">
-        <div className="hidden border-r border-border p-2.5 md:block">
-          <div className="flex h-[26px] items-center gap-2.5 px-2">
-            <span className="size-3.5 bg-border-strong opacity-70" />
-            <Bar className="w-14" />
+    <figure className="overflow-hidden rounded-panel border border-border bg-surface">
+      <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5 sm:px-5">
+        <span className="text-meta font-semibold text-text-primary">Workspace preview</span>
+        <span className="text-caption text-text-secondary">Sample data</span>
+      </figcaption>
+      <div className="space-y-3 p-3 sm:p-5">
+        <dl className="grid grid-cols-2 gap-2 sm:gap-3">
+          <div className="rounded-card border border-border-strong bg-canvas p-2.5 sm:p-3">
+            <dt className="text-caption text-text-secondary">Forecast · Oct–Dec</dt>
+            <dd className="mt-1 text-title font-semibold text-text-primary num">4,190 <span className="text-caption font-normal text-text-secondary">units</span></dd>
           </div>
-          <div className="mx-0 my-2.5 h-px bg-border-strong opacity-70" />
-          <div className="space-y-1.5">
-            {NAVIGATION.map((width, index) => (
-              <div
-                key={width}
-                className={cn(
-                  "flex h-[22px] items-center gap-2.5 rounded-button px-2",
-                  index === ACTIVE && "bg-surface-muted",
-                )}
-              >
-                <span className="size-2.5 bg-border-strong opacity-70" />
-                <Bar className={cn(width, index === ACTIVE && "bg-text-muted")} />
-              </div>
-            ))}
+          <div className="rounded-card border border-border bg-canvas p-2.5 sm:p-3">
+            <dt className="text-caption text-text-secondary">Actual · Sep</dt>
+            <dd className="mt-1 text-title font-semibold text-text-primary num">1,260 <span className="text-caption font-normal text-text-secondary">units</span></dd>
           </div>
-          <div className="my-2.5 h-px bg-border-strong opacity-70" />
-          <div className="flex h-[22px] items-center px-2">
-            <Bar className="w-12" />
-          </div>
-        </div>
-
-        <div className="min-w-0">
-          <div className="flex h-[35px] items-center gap-3 border-b border-border px-3.5">
-            <Bar className="w-9" />
-            <Bar className="w-7" />
-            <Bar className="w-10" />
-          </div>
-          {ROWS.map((row) => (
-            <div
-              key={row.id}
-              className={cn(
-                "flex h-[31px] items-center gap-2.5 border-b border-border px-3.5 last:border-b-0",
-                row.selected && "hatch",
-              )}
-            >
-              <span className="flex size-2.5 shrink-0 items-center justify-center border border-border-strong bg-canvas">
-                <span className={cn("size-1", DOT[row.kind])} />
-              </span>
-              <span className="w-12 shrink-0 font-mono text-[10px] text-text-secondary">{row.id}</span>
-              <Bar className={row.width} />
-              <span className={cn("ml-auto size-[7px] shrink-0 rounded-full", DOT[row.status])} />
-              <span className="size-[18px] shrink-0 rounded-full bg-surface-muted" />
-            </div>
-          ))}
-        </div>
-
-        <div className="hidden border-l border-border px-3.5 lg:block">
-          <div className="flex h-[35px] items-center justify-between">
-            <Bar className="w-[70px]" />
-            <div className="flex gap-1.5">
-              <span className="size-3.5 bg-surface-muted" />
-              <span className="size-3.5 bg-surface-muted" />
+        </dl>
+        <div className="rounded-card border border-border p-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <p className="text-meta font-semibold text-text-primary">Forecast vs Actual</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-secondary" aria-hidden>
+              <span className="inline-flex items-center gap-1.5"><span className="w-3 border-t-2 border-navy" />Actual</span>
+              <span className="inline-flex items-center gap-1.5"><span className="w-3 border-t-2 border-dashed border-accent" />Forecast</span>
             </div>
           </div>
-          <span className="mt-2 block h-[7px] w-[110px] max-w-full rounded-full bg-border-strong" />
-          <span className="mt-3.5 block h-[5px] w-full rounded-full bg-surface-muted" />
-          <span className="mt-1.5 block h-[5px] w-3/4 rounded-full bg-surface-muted" />
-          <div className="my-4 h-px bg-border-strong opacity-70" />
-          <dl className="space-y-[17px] pb-4">
-            {PROPERTIES.map((property) => (
-              <div key={property.label} className="flex items-center justify-between">
-                <dt className="text-[10.5px] text-text-secondary">{property.label}</dt>
-                <dd className={cn("size-[7px] rounded-full", DOT[property.tone])} />
-              </div>
-            ))}
-          </dl>
+          <div className="mt-1 h-36 sm:h-48">
+            <EChart option={option} ariaLabel="Sample demand in units. Actuals rise from 930 in June to 1,260 in September. Forecasts are 1,380 in October, 1,310 in November, and 1,500 in December." fill />
+          </div>
         </div>
       </div>
-    </div>
+    </figure>
   );
 }

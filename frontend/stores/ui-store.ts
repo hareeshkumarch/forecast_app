@@ -51,10 +51,13 @@ function readWorkspace(): StoredWorkspace | null {
     const raw = window.sessionStorage.getItem(WORKSPACE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredWorkspace>;
+    const rangeStart = storedDate(parsed.rangeStart);
+    const rangeEnd = storedDate(parsed.rangeEnd);
+    const reversed = Boolean(rangeStart && rangeEnd && rangeStart > rangeEnd);
     return {
       view: parsed.view === "best" || parsed.view === "worst" ? parsed.view : "base",
-      rangeStart: storedDate(parsed.rangeStart),
-      rangeEnd: storedDate(parsed.rangeEnd),
+      rangeStart: reversed ? null : rangeStart,
+      rangeEnd: reversed ? null : rangeEnd,
       runId: storedRunId(parsed.runId),
     };
   } catch {
@@ -165,6 +168,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     set({ view });
   },
   setRange: (rangeStart, rangeEnd) => {
+    if (rangeStart && rangeEnd && rangeStart > rangeEnd) return;
     const state = get();
     if (state.rangeStart === rangeStart && state.rangeEnd === rangeEnd) return;
     writeWorkspace({ view: state.view, rangeStart, rangeEnd, runId: state.runId });
@@ -265,4 +269,10 @@ export function useDashboardFilters() {
       runId: state.runId,
     })),
   );
+}
+
+export function useHasDashboardFilters() {
+  return useUiStore((state) => Boolean(
+    state.runId || state.rangeStart || state.rangeEnd || state.view !== DEFAULT_WORKSPACE.view,
+  ));
 }

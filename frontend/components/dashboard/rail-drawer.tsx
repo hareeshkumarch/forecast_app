@@ -7,11 +7,13 @@ import { useEffect } from "react";
 
 import { AppSidebarBody } from "@/components/dashboard/app-sidebar";
 import { InsightsRailBody } from "@/components/insights/insights-rail";
+import { useDialogFocus } from "@/hooks/use-dialog-focus";
 import { RAIL_MEDIA, useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 
 export function RailDrawer() {
+  const focus = useDialogFocus();
   const rail = useUiStore((state) => state.mobileRail);
   const closeRail = useUiStore((state) => state.closeRail);
 
@@ -30,6 +32,7 @@ export function RailDrawer() {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-overlay backdrop-blur-[1px]" />
         <Dialog.Content
+          {...focus}
           className={cn(
             "fixed inset-y-0 z-50 flex w-[86vw] max-w-[320px] flex-col bg-surface shadow-popover focus:outline-none",
             isNavigation ? "left-0 border-r border-border" : "right-0 border-l border-border",

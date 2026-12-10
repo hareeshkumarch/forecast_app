@@ -4,6 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 
+import { useDialogFocus } from "@/hooks/use-dialog-focus";
 import { confirm } from "@/stores/confirm-store";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +42,7 @@ export function Modal({
   dirty?: boolean;
 }) {
   const asking = useRef(false);
+  const focus = useDialogFocus();
 
   async function requestClose() {
     if (busy || asking.current) return;
@@ -80,6 +82,7 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-overlay backdrop-blur-[1px]" />
         <Dialog.Content
+          {...focus}
           aria-busy={busy || undefined}
           onEscapeKeyDown={hold}
           onPointerDownOutside={hold}

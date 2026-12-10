@@ -22,10 +22,10 @@ test("every call to action opens sign in, on the right tab", async ({ page }) =>
   await expect(page.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/signin");
 });
 
-test("the live workspace remains available as a demo", async ({ page }) => {
+test("the workspace link opens the dashboard route", async ({ page }) => {
   await page.goto("/");
 
-  await page.getByRole("link", { name: "Live workspace" }).click();
+  await page.getByRole("link", { name: "Open workspace" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 });
 
@@ -52,13 +52,27 @@ test("every section is readable once scrolled to", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 3 })).toHaveCount(3);
 });
 
-test("the primary call to action fits on the narrowest phones", async ({ page }) => {
+test("the header and primary call to action fit on the narrowest phones", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
 
   const cta = page.getByRole("link", { name: "Get started free" });
   await expect(cta).toBeVisible();
   expect(await cta.evaluate((node) => node.scrollHeight <= node.clientHeight)).toBe(true);
+
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  const links = nav.getByRole("link");
+  const boxes = await Promise.all([0, 1, 2].map((index) => links.nth(index).boundingBox()));
+  expect(boxes.every((box) => box && box.x >= 0 && box.x + box.width <= 320)).toBe(true);
+  const centers = boxes.flatMap((box) => box ? [box.y + box.height / 2] : []);
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+});
+
+test("the workspace preview pairs real sample metrics with the forecast chart", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("4,190 units")).toBeVisible();
+  await expect(page.getByText("1,260 units")).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Sample demand in units/ })).toBeVisible();
 });
 
 test("the page opens dark whatever the operating system prefers", async ({ browser }) => {

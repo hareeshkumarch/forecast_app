@@ -79,22 +79,24 @@ export function Workspace() {
             </button>
           ) : null}
 
-          <Button
-            variant="secondary"
-            icon={Upload}
-            onClick={() => openModal("upload-dataset")}
-            className="min-h-10 flex-1 sm:flex-none"
-          >
-            Upload data
-          </Button>
-          <Button
-            variant="primary"
-            icon={Plus}
-            onClick={() => openModal("configure-forecast")}
-            className="min-h-10 flex-1 sm:flex-none"
-          >
-            New forecast
-          </Button>
+          <div className="flex w-full gap-2 sm:contents">
+            <Button
+              variant="secondary"
+              icon={Upload}
+              onClick={() => openModal("upload-dataset")}
+              className="min-h-10 flex-1 whitespace-nowrap sm:flex-none"
+            >
+              Upload data
+            </Button>
+            <Button
+              variant="primary"
+              icon={Plus}
+              onClick={() => openModal("configure-forecast")}
+              className="min-h-10 flex-1 whitespace-nowrap sm:flex-none"
+            >
+              New forecast
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -126,14 +128,6 @@ export function Workspace() {
             </ErrorBoundary>
           </div>
 
-          <ErrorBoundary label="the model health strip">
-            <ModelHealthStrip />
-          </ErrorBoundary>
-
-          <ErrorBoundary label="the decision panel">
-            <DecisionPanel className="mt-3" />
-          </ErrorBoundary>
-
           <div className="grid-charts stagger mt-3">
             <ErrorBoundary label="the forecast chart">
               <ForecastVsActual />
@@ -151,6 +145,14 @@ export function Workspace() {
               </ErrorBoundary>
             )}
           </div>
+
+          <ErrorBoundary label="the model health strip">
+            <ModelHealthStrip />
+          </ErrorBoundary>
+
+          <ErrorBoundary label="the decision panel">
+            <DecisionPanel className="mt-3" />
+          </ErrorBoundary>
 
           {breakdowns.length > 0 ? (
             <div className="grid-panels stagger mt-3">

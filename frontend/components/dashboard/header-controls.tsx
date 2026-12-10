@@ -3,8 +3,9 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
 import { Calendar, ChevronDown, Download, History, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { useId, useState } from "react";
 
-import { Field, MENU_CONTENT, MENU_ITEM } from "@/components/ui/primitives";
+import { Button, Field, Input, MENU_CONTENT, MENU_ITEM } from "@/components/ui/primitives";
 import { Select } from "@/components/ui/select";
 import {
   downloadExport,
@@ -13,10 +14,10 @@ import {
   useHealth,
   useSummary,
 } from "@/hooks/use-dashboard";
-import { formatDateRange, formatRelativeTime, humanizeModel } from "@/lib/format";
+import { FORECAST_VIEW_LABELS, formatDateRange, formatDayMonth, formatMonth, formatRelativeTime, humanizeModel } from "@/lib/format";
 import { labelGranularity, periodWindowEnd } from "@/lib/periods";
 import { cn } from "@/lib/utils";
-import { useDashboardFilters, useUiStore } from "@/stores/ui-store";
+import { useDashboardFilters, useHasDashboardFilters, useUiStore } from "@/stores/ui-store";
 import type { ExportFormat, ForecastRun, ForecastView } from "@/types/api";
 
 const LATEST_RUN = "__latest__";
@@ -29,14 +30,14 @@ interface ViewOption {
 
 const DEFAULT_VIEW: ViewOption = {
   value: "base",
-  label: "Base Case",
+  label: FORECAST_VIEW_LABELS.base,
   description: "Most likely outcome",
 };
 
 const VIEWS: ViewOption[] = [
   DEFAULT_VIEW,
-  { value: "best", label: "Best Case", description: "Upper 95% scenario" },
-  { value: "worst", label: "Worst Case", description: "Lower 95% scenario" },
+  { value: "best", label: FORECAST_VIEW_LABELS.best, description: "Upper 95% scenario" },
+  { value: "worst", label: FORECAST_VIEW_LABELS.worst, description: "Lower 95% scenario" },
 ];
 
 const EXPORT_FORMATS: { value: ExportFormat; label: string; hint: string }[] = [
@@ -47,13 +48,15 @@ const EXPORT_FORMATS: { value: ExportFormat; label: string; hint: string }[] = [
 const PRESET_COUNTS = [3, 6, 12] as const;
 
 const TRIGGER = cn(
-  "inline-flex h-11 min-w-11 max-w-[190px] items-center gap-1.5 rounded-button border border-border bg-surface px-2.5 fine:h-8 fine:min-w-0",
+  "inline-flex h-11 min-w-11 max-w-[190px] items-center gap-1.5 whitespace-nowrap rounded-button border border-border bg-surface px-2.5 fine:h-8 fine:min-w-0",
   "text-meta text-text-primary",
   "transition-colors duration-fast hover:border-border-strong hover:bg-surface-muted",
 );
 
+const FILTER_POPOVER = "scroll-thin z-50 max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-card border border-border bg-surface shadow-popover";
+
 function useActiveRun(): ForecastRun | null {
-  const { data: summary } = useSummary();
+  const { data: summary } = useSummary({ retainData: true });
   const { data: runs } = useForecastRuns({ limit: PICKER_LIMIT });
   return runs?.rows.find((run) => run.id === summary?.run_id) ?? null;
 }
@@ -150,19 +153,20 @@ export function ScenarioControl({ className }: { className?: string }) {
 export function RangeControl({ className }: { className?: string }) {
   const rangeStart = useUiStore((state) => state.rangeStart);
   const rangeEnd = useUiStore((state) => state.rangeEnd);
-  const { data: summary } = useSummary();
+  const { data: summary } = useSummary({ retainData: true });
   const run = useActiveRun();
 
   const granularity = labelGranularity(run?.frequency);
-  const label =
-    rangeStart || rangeEnd
-      ? formatDateRange(rangeStart, rangeEnd, granularity)
-      : formatDateRange(summary?.range_start ?? null, summary?.range_end ?? null, granularity);
+  const formatDate = granularity === "day" ? formatDayMonth : formatMonth;
+  let label = formatDateRange(summary?.range_start ?? null, summary?.range_end ?? null, granularity);
+  if (rangeStart && rangeEnd) label = formatDateRange(rangeStart, rangeEnd, granularity);
+  else if (rangeStart) label = `From ${formatDate(rangeStart)}`;
+  else if (rangeEnd) label = `To ${formatDate(rangeEnd)}`;
 
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button type="button" className={cn(TRIGGER, className)}>
+        <button type="button" aria-label={`Forecast window, ${label}`} className={cn(TRIGGER, className)}>
           <Calendar className="h-3.5 w-3.5 shrink-0 text-text-muted" aria-hidden />
           <span className="truncate">{label}</span>
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-muted" aria-hidden />
@@ -173,7 +177,7 @@ export function RangeControl({ className }: { className?: string }) {
           align="end"
           sideOffset={6}
           collisionPadding={8}
-          className="z-50 w-[260px] max-w-[calc(100vw-16px)] rounded-card border border-border bg-surface p-2 shadow-popover"
+          className={cn(FILTER_POPOVER, "w-[290px] p-2")}
         >
           <RangeFields />
         </Popover.Content>
@@ -182,32 +186,40 @@ export function RangeControl({ className }: { className?: string }) {
   );
 }
 
-function RangeFields() {
+function RangeFields({ showReset = false }: { showReset?: boolean }) {
   const rangeStart = useUiStore((state) => state.rangeStart);
   const rangeEnd = useUiStore((state) => state.rangeEnd);
   const setRange = useUiStore((state) => state.setRange);
+  const resetFilters = useUiStore((state) => state.resetDashboardFilters);
+  const dirty = useHasDashboardFilters();
   const { data: summary } = useSummary();
   const run = useActiveRun();
+  const [draft, setDraft] = useState<{ start: string; end: string } | null>(null);
+  const errorId = useId();
+  const start = draft?.start ?? rangeStart ?? "";
+  const end = draft?.end ?? rangeEnd ?? "";
+  const reversed = Boolean(start && end && start > end);
+  const edited = start !== (rangeStart ?? "") || end !== (rangeEnd ?? "");
 
   const frequency = run?.frequency ?? "monthly";
   const unit = frequency === "monthly" ? "months" : frequency === "daily" ? "days" : frequency === "weekly" ? "weeks" : "quarters";
+  const presetStart = summary?.range_start;
 
-  function applyPreset(count: number | null) {
-    if (count === null || !summary?.range_start) {
-      setRange(null, null);
-      return;
-    }
-    setRange(summary.range_start, periodWindowEnd(summary.range_start, count, frequency));
+  function applyRange(start: string | null, end: string | null) {
+    setDraft(null);
+    setRange(start, end);
   }
+  const fieldClass = "min-w-0 px-1.5 text-caption";
+  const presetClass = "min-h-11 rounded-button px-1.5 py-1 text-meta text-text-primary transition-colors duration-fast hover:bg-surface-muted disabled:text-text-muted fine:min-h-8";
 
   return (
     <>
       <p className="px-1.5 pb-1.5 text-caption font-medium text-text-muted">Forecast window</p>
-      <div className="space-y-0.5">
+      <div className="grid grid-cols-2 gap-1">
         <button
           type="button"
-          onClick={() => applyPreset(null)}
-          className="w-full rounded-button px-1.5 py-1.5 text-left text-meta text-text-primary transition-colors duration-fast hover:bg-surface-muted"
+          onClick={() => applyRange(null, null)}
+          className={presetClass}
         >
           Full forecast horizon
         </button>
@@ -215,34 +227,60 @@ function RangeFields() {
           <button
             key={count}
             type="button"
-            onClick={() => applyPreset(count)}
-            disabled={!summary?.range_start}
-            className="w-full rounded-button px-1.5 py-1.5 text-left text-meta text-text-primary transition-colors duration-fast hover:bg-surface-muted disabled:text-text-muted"
+            onClick={() => presetStart && applyRange(presetStart, periodWindowEnd(presetStart, count, frequency))}
+            disabled={!presetStart}
+            className={presetClass}
           >
             {`Next ${count} ${unit}`}
           </button>
         ))}
       </div>
-      <div className="mt-2 grid grid-cols-2 gap-2 border-t border-border pt-2">
-        <label className="block">
-          <span className="mb-1 block text-caption text-text-muted">From</span>
-          <input
-            type="date"
-            value={rangeStart ?? ""}
-            onChange={(event) => setRange(event.target.value || null, rangeEnd)}
-            className="h-7 w-full rounded-input border border-border bg-surface px-1.5 text-caption text-text-primary focus:border-accent focus:outline-none"
-          />
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-caption text-text-muted">To</span>
-          <input
-            type="date"
-            value={rangeEnd ?? ""}
-            onChange={(event) => setRange(rangeStart, event.target.value || null)}
-            className="h-7 w-full rounded-input border border-border bg-surface px-1.5 text-caption text-text-primary focus:border-accent focus:outline-none"
-          />
-        </label>
-      </div>
+      <form
+        className="mt-2 space-y-2 border-t border-border pt-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!reversed && edited) applyRange(start || null, end || null);
+        }}
+      >
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="From">
+            <Input
+              type="date"
+              value={start}
+              onChange={(event) => setDraft({ start: event.target.value, end })}
+              aria-invalid={reversed || undefined}
+              aria-describedby={reversed ? errorId : undefined}
+              className={fieldClass}
+            />
+          </Field>
+          <Field label="To">
+            <Input
+              type="date"
+              value={end}
+              onChange={(event) => setDraft({ start, end: event.target.value })}
+              aria-invalid={reversed || undefined}
+              aria-describedby={reversed ? errorId : undefined}
+              className={fieldClass}
+            />
+          </Field>
+        </div>
+        {reversed ? <p id={errorId} role="alert" className="text-caption text-negative">From must be on or before To.</p> : null}
+        <Button type="submit" variant="primary" size="sm" disabled={reversed || !edited} className="w-full">
+          Apply dates
+        </Button>
+        {showReset ? (
+          <Button
+            type="button"
+            size="sm"
+            icon={RotateCcw}
+            onClick={() => { setDraft(null); resetFilters(); }}
+            disabled={!dirty && !edited}
+            className="w-full"
+          >
+            Reset dashboard filters
+          </Button>
+        ) : null}
+      </form>
     </>
   );
 }
@@ -253,19 +291,22 @@ export function CompactFilters() {
   const setView = useUiStore((state) => state.setView);
   const pinnedRunId = filters.runId;
   const setRunId = useUiStore((state) => state.setRunId);
-  const resetFilters = useUiStore((state) => state.resetDashboardFilters);
   const { data: runs } = useForecastRuns({ limit: PICKER_LIMIT });
 
   const completed = (runs?.rows ?? []).filter((run) => run.status === "completed");
-  const dirty = Boolean(
-    filters.runId || filters.start || filters.end || filters.view !== DEFAULT_VIEW.value,
-  );
+  const dirty = useHasDashboardFilters();
 
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button type="button" aria-label="Filters" title="Filters" className={cn(TRIGGER, "px-2")}>
+        <button
+          type="button"
+          aria-label={dirty ? "Filters (active)" : "Filters"}
+          className={cn(TRIGGER, "px-2", dirty && "border-accent bg-accent-soft")}
+        >
           <SlidersHorizontal className="h-4 w-4 text-text-secondary" aria-hidden />
+          Filters
+          {dirty ? <span className="size-1.5 rounded-full bg-accent" aria-hidden /> : null}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -273,7 +314,7 @@ export function CompactFilters() {
           align="end"
           sideOffset={6}
           collisionPadding={8}
-          className="z-50 w-[290px] max-w-[calc(100vw-16px)] space-y-3 rounded-card border border-border bg-surface p-3 shadow-popover"
+          className={cn(FILTER_POPOVER, "w-[290px] space-y-3 p-3")}
         >
           <Field label="Forecast run">
             <Select
@@ -299,18 +340,8 @@ export function CompactFilters() {
           </Field>
 
           <div className="border-t border-border pt-1">
-            <RangeFields />
+            <RangeFields showReset />
           </div>
-
-          <button
-            type="button"
-            onClick={resetFilters}
-            disabled={!dirty}
-            className="flex h-9 w-full items-center justify-center gap-2 border border-border bg-surface text-caption font-medium text-text-secondary transition-colors duration-fast hover:border-border-strong hover:bg-surface-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-            Reset dashboard filters
-          </button>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -318,22 +349,20 @@ export function CompactFilters() {
 }
 
 export function ResetFiltersControl() {
-  const filters = useDashboardFilters();
   const resetFilters = useUiStore((state) => state.resetDashboardFilters);
-  const dirty = Boolean(
-    filters.runId || filters.start || filters.end || filters.view !== DEFAULT_VIEW.value,
-  );
+  const dirty = useHasDashboardFilters();
 
-  if (!dirty) return null;
   return (
     <button
       type="button"
       onClick={resetFilters}
       aria-label="Reset dashboard filters"
       title="Reset dashboard filters"
-      className={cn(TRIGGER, "px-2")}
+      disabled={!dirty}
+      className={cn(TRIGGER, "px-2 disabled:cursor-not-allowed disabled:opacity-45")}
     >
       <RotateCcw className="h-3.5 w-3.5 text-text-muted" aria-hidden />
+      Reset
     </button>
   );
 }
@@ -397,7 +426,7 @@ export function StatusControl() {
           className={cn(TRIGGER, "gap-1.5 px-2 sm:px-2.5")}
         >
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", tone.dot)} aria-hidden />
-          <span className="hidden sm:inline">{tone.label}</span>
+          <span className="hidden md:inline">{tone.label}</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>

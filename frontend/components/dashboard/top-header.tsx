@@ -34,7 +34,7 @@ import { signOut } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth-store";
 import { usePrefsStore } from "@/stores/prefs-store";
-import { useUiStore } from "@/stores/ui-store";
+import { useHasDashboardFilters, useUiStore } from "@/stores/ui-store";
 
 const DOCS_URL = `${API_BASE_URL}/docs`;
 
@@ -53,12 +53,13 @@ const SECTION_LABEL: Record<AppSection, string> = {
 export function TopHeader({ section }: { section: AppSection }) {
   const openRail = useUiStore((state) => state.openRail);
   const { data: insights } = useInsights();
-  const { data: summary } = useSummary();
+  const { data: summary } = useSummary({ retainData: true });
+  const filtersActive = useHasDashboardFilters();
   const theme = usePrefsStore((state) => state.theme);
   const resolvedTheme = usePrefsStore((state) => state.resolvedTheme);
   const toggleTheme = usePrefsStore((state) => state.toggleTheme);
 
-  const isDashboard = section === "dashboard" && (summary?.has_data ?? false);
+  const isDashboard = section === "dashboard" && (summary?.has_data || filtersActive);
   const insightCount = insights?.items.length ?? 0;
   const ThemeIcon = theme === "system" ? Monitor : resolvedTheme === "dark" ? Moon : Sun;
 
@@ -81,25 +82,24 @@ export function TopHeader({ section }: { section: AppSection }) {
         href="/"
         aria-label="Forecast Hub, back to the home page"
         className={cn(
-          "group -ml-0.5 flex min-h-11 items-center gap-2.5 px-1",
+          "group -ml-0.5 flex min-h-11 min-w-0 items-center gap-2.5 px-1",
           "fine:min-h-0 fine:py-1",
         )}
       >
         <Mark size={18} />
-        <span className="hidden truncate text-[13px] font-bold uppercase tracking-[0.06em] text-text-primary sm:block">
+        <span className="hidden truncate text-[13px] font-bold uppercase tracking-[0.06em] text-text-primary md:block">
           Forecast Hub
         </span>
       </Link>
 
-      <span className="hidden h-5 w-px bg-border sm:block" aria-hidden />
-      <span className="hidden truncate text-meta font-medium text-text-secondary sm:block">
+      <span className="hidden h-5 w-px shrink-0 bg-border md:block" aria-hidden />
+      <span className="hidden truncate text-meta font-medium text-text-secondary md:block">
         {SECTION_LABEL[section]}
       </span>
 
-      <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
         {isDashboard ? (
           <>
-
             <div className="hidden min-w-0 items-center gap-2 xl:flex">
               <RunControl />
               <ScenarioControl />
@@ -109,7 +109,7 @@ export function TopHeader({ section }: { section: AppSection }) {
             <div className="xl:hidden">
               <CompactFilters />
             </div>
-            <span className="mx-0.5 hidden h-5 w-px bg-border sm:block" aria-hidden />
+            <span className="mx-0.5 hidden h-5 w-px bg-border md:block" aria-hidden />
           </>
         ) : null}
 
@@ -122,7 +122,7 @@ export function TopHeader({ section }: { section: AppSection }) {
           label={`Theme: ${theme}. Switch to ${resolvedTheme === "dark" ? "light" : "dark"}`}
           icon={ThemeIcon}
           onClick={toggleTheme}
-          className="hidden sm:inline-flex"
+          className="hidden lg:inline-flex"
         />
 
         <a
@@ -131,7 +131,7 @@ export function TopHeader({ section }: { section: AppSection }) {
           rel="noreferrer"
           aria-label="API documentation"
           title="API documentation"
-          className={cn(ICON_BUTTON, "hidden sm:inline-flex")}
+          className={cn(ICON_BUTTON, "hidden lg:inline-flex")}
         >
           <BookOpen className="h-4 w-4" aria-hidden />
         </a>
@@ -140,7 +140,7 @@ export function TopHeader({ section }: { section: AppSection }) {
           href="/settings"
           aria-label="Settings"
           title="Settings"
-          className={cn(ICON_BUTTON, "hidden sm:inline-flex")}
+          className={cn(ICON_BUTTON, "hidden lg:inline-flex")}
         >
           <Settings className="h-4 w-4" aria-hidden />
         </Link>
@@ -149,7 +149,7 @@ export function TopHeader({ section }: { section: AppSection }) {
 
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button type="button" aria-label="More" className={cn(ICON_BUTTON, "sm:hidden")}>
+            <button type="button" aria-label="More" className={cn(ICON_BUTTON, "lg:hidden")}>
               <MoreVertical className="h-4 w-4" aria-hidden />
             </button>
           </DropdownMenu.Trigger>
@@ -246,7 +246,7 @@ function AccountMenu() {
           type="button"
           aria-label={`Account: ${label}`}
           title={user.email}
-          className={cn(ICON_BUTTON, "hidden sm:inline-flex")}
+          className={cn(ICON_BUTTON, "hidden lg:inline-flex")}
         >
           {user.picture ? (
             // eslint-disable-next-line @next/next/no-img-element

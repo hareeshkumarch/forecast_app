@@ -1,5 +1,6 @@
 "use client";
 
+import * as Tabs from "@radix-ui/react-tabs";
 import {
   Activity,
   AlertTriangle,
@@ -13,7 +14,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import { EChart, type ChartOption } from "@/components/charts/echart";
 import { metricName } from "@/components/diagnostics/metric-labels";
@@ -75,22 +76,54 @@ function SliderField({
   onChange,
 }: {
   label: string;
-  hint: string;
+  hint?: string;
   value: number;
   min: number;
   max: number;
   onChange: (value: number) => void;
 }) {
+  const hintId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+
+  function commit() {
+    if (draft !== null && draft.trim()) {
+      const next = Number(draft);
+      if (Number.isFinite(next)) {
+        const bounded = Math.max(min, Math.min(max, Math.round(next)));
+        if (bounded !== value) onChange(bounded);
+      }
+    }
+    setDraft(null);
+  }
+
   return (
     <div>
-      <div className="flex items-baseline justify-between gap-3">
-        <div>
-          <p className="text-meta font-medium text-text-primary">{label}</p>
-          <p className="text-caption text-text-muted">{hint}</p>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="break-words text-meta font-medium text-text-primary">{label}</p>
+          {hint ? <p id={hintId} className="text-caption text-text-muted">{hint}</p> : null}
         </div>
-        <span className="rounded-chip bg-surface-muted px-2 py-1 text-meta font-semibold text-text-primary num">
-          {value}%
-        </span>
+        <div className="flex shrink-0 items-center gap-1 text-caption text-text-secondary">
+          <Input
+            type="number"
+            min={min}
+            max={max}
+            step={1}
+            aria-label={`${label} percentage`}
+            aria-describedby={hint ? hintId : undefined}
+            value={draft ?? value}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commit}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commit();
+              }
+            }}
+            className="w-[4.5rem] px-1.5 text-right num"
+          />
+          <span aria-hidden>%</span>
+        </div>
       </div>
       <input
         type="range"
@@ -99,10 +132,11 @@ function SliderField({
         step={1}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="mt-3 h-2 w-full cursor-pointer accent-accent"
+        className="mt-1 block h-11 w-full cursor-pointer accent-accent fine:h-7"
         aria-label={label}
+        aria-describedby={hint ? hintId : undefined}
       />
-      <div className="mt-1 flex justify-between text-caption text-text-muted num">
+      <div className="flex justify-between text-caption text-text-muted num">
         <span>{min}%</span>
         <span>{max}%</span>
       </div>
@@ -258,7 +292,7 @@ function ScenarioPlanner() {
   }
 
   if (runs.isLoading) {
-    return <div className="grid gap-3 lg:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.4fr)]"><Skeleton className="h-[34rem]" /><Skeleton className="h-[34rem]" /></div>;
+    return <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(320px,0.78fr)_minmax(0,1.35fr)]"><Skeleton className="h-[34rem]" /><Skeleton className="h-[34rem]" /></div>;
   }
   if (runs.isError) return <Card><ErrorState error={runs.error} onRetry={() => void runs.refetch()} /></Card>;
   if (completedRuns.length === 0) {
@@ -281,11 +315,11 @@ function ScenarioPlanner() {
   }));
 
   return (
-    <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(320px,0.78fr)_minmax(0,1.35fr)]">
-      <div className="space-y-3">
+    <div className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-[minmax(320px,0.78fr)_minmax(0,1.35fr)]">
+      <div className="min-w-0 space-y-3">
         <Card className="p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
               <h2 className="panel-title">Assumptions</h2>
               <p className="mt-0.5 text-caption text-text-muted">Re-price an issued forecast. The model itself is never rewritten.</p>
             </div>
@@ -305,23 +339,17 @@ function ScenarioPlanner() {
                 <p className="text-caption text-text-muted">Only measured drivers from this run are available.</p>
                 <div className="mt-3 space-y-3">
                   {drivers.data.rows.slice(0, 6).map((driver) => (
-                    <div key={driver.driver} className="flex items-center gap-3">
-                      <span className="min-w-0 flex-1 truncate text-caption text-text-secondary">{humanizeKey(driver.driver)}</span>
-                      <input
-                        type="range"
-                        min={50}
-                        max={150}
-                        value={driverPcts[driver.driver] ?? 100}
-                        onChange={(event) => {
-                          const value = Number(event.target.value);
-                          setDriverPcts((current) => ({ ...current, [driver.driver]: value }));
-                          editAssumptions();
-                        }}
-                        className="h-2 w-28 accent-accent sm:w-36"
-                        aria-label={`${driver.driver} multiplier`}
-                      />
-                      <span className="w-11 text-right text-caption font-medium text-text-primary num">{driverPcts[driver.driver] ?? 100}%</span>
-                    </div>
+                    <SliderField
+                      key={driver.driver}
+                      label={humanizeKey(driver.driver)}
+                      min={50}
+                      max={150}
+                      value={driverPcts[driver.driver] ?? 100}
+                      onChange={(value) => {
+                        setDriverPcts((current) => ({ ...current, [driver.driver]: value }));
+                        editAssumptions();
+                      }}
+                    />
                   ))}
                 </div>
               </div>
@@ -629,24 +657,32 @@ function MonitoringPanel() {
 }
 
 export function ScenariosWorkspace() {
-  const [tab, setTab] = useState<WorkspaceTab>("planner");
   return (
     <main id="main-content" className="scroll-thin min-w-0 flex-1 overflow-y-auto bg-canvas px-4 py-4 sm:px-6 sm:py-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><h1 className="text-heading font-semibold tracking-[-0.015em] text-text-primary">Scenarios</h1><p className="mt-0.5 text-meta text-text-secondary">Test assumptions, compare issued runs, and catch forecast drift.</p></div>
         <Badge tone="accent" className="gap-1.5"><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Source forecasts stay locked</Badge>
       </div>
-      <div className="mt-4" role="tablist" aria-label="Scenario tools">
-        <div className="grid grid-cols-3 gap-1 rounded-button border border-border bg-surface p-1 sm:inline-flex">
+      <Tabs.Root defaultValue="planner" className="mt-4">
+        <Tabs.List aria-label="Scenario tools" className="grid grid-cols-3 gap-1 rounded-button border border-border bg-surface p-1 sm:inline-flex">
           {TABS.map((item) => {
             const Icon = item.icon;
-            return <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)} className={cn("flex h-9 min-w-0 items-center justify-center gap-2 rounded-button px-1.5 text-caption font-medium transition-colors duration-fast sm:px-3 sm:text-meta", tab === item.id ? "bg-accent text-on-accent" : "text-text-secondary hover:bg-surface-muted hover:text-text-primary")}><Icon className="hidden h-3.5 w-3.5 sm:block" aria-hidden /><span className="truncate">{item.label}</span></button>;
+            return (
+              <Tabs.Trigger
+                key={item.id}
+                value={item.id}
+                className="flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-button px-1.5 py-1 text-caption font-medium text-text-secondary transition-colors duration-fast hover:bg-surface-muted data-[state=active]:bg-accent data-[state=active]:text-on-accent fine:min-h-9 sm:px-3 sm:text-meta"
+              >
+                <Icon className="hidden h-3.5 w-3.5 sm:block" aria-hidden />
+                <span>{item.label}</span>
+              </Tabs.Trigger>
+            );
           })}
-        </div>
-      </div>
-      <section className="mt-3" role="tabpanel">
-        {tab === "planner" ? <ScenarioPlanner /> : tab === "compare" ? <RunComparisonPanel /> : <MonitoringPanel />}
-      </section>
+        </Tabs.List>
+        <Tabs.Content value="planner" className="mt-3"><ScenarioPlanner /></Tabs.Content>
+        <Tabs.Content value="compare" className="mt-3"><RunComparisonPanel /></Tabs.Content>
+        <Tabs.Content value="monitor" className="mt-3"><MonitoringPanel /></Tabs.Content>
+      </Tabs.Root>
     </main>
   );
 }
