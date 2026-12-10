@@ -48,8 +48,8 @@ const config: Config = {
         overlay: "var(--overlay)",
       },
       borderRadius: {
-        card: "6px",
-        panel: "6px",
+        card: "0px",
+        panel: "0px",
         input: "0px",
         chip: "4px",
         button: "0px",

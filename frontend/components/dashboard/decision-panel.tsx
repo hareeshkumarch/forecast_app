@@ -133,7 +133,7 @@ function PlanRange({
       </dl>
 
       <div className="relative mt-2 h-2.5" aria-hidden>
-        <div className="absolute inset-0 flex overflow-hidden rounded-chip">
+        <div className="absolute inset-0 flex overflow-hidden">
           <span
             className="bg-positive-soft"
             style={{ width: `${at * 100}%` }}

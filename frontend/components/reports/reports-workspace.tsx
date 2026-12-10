@@ -156,7 +156,7 @@ function RunCard({
       </dl>
 
       {run.error_message ? (
-        <p className="mt-3 rounded-chip bg-negative-soft px-2 py-1.5 text-caption text-negative">
+        <p className="mt-3 rounded-panel bg-negative-soft px-2 py-1.5 text-caption text-negative">
           {run.error_message}
         </p>
       ) : null}

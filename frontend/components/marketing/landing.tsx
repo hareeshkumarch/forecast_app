@@ -121,7 +121,7 @@ export function Landing() {
                     index > 0 && "border-t border-border md:border-l md:border-t-0",
                   )}
                 >
-                  <div className="flex h-28 items-center justify-center rounded-chip border border-border bg-surface/40 px-6">
+                  <div className="flex h-28 items-center justify-center rounded-card border border-border bg-surface/40 px-6">
                     {feature.figure}
                   </div>
                   <h3 className="mt-7 text-[14px] font-medium">{feature.title}</h3>
@@ -207,7 +207,7 @@ function HatchedColumns() {
       {[38, 62, 46, 82, 58, 70, 92].map((height) => (
         <span
           key={height}
-          className="hatch flex-1 rounded-[2px] border border-border-strong"
+          className="hatch flex-1 border border-border-strong"
           style={{ height: `${height}%` }}
         />
       ))}

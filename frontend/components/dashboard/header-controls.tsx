@@ -431,7 +431,7 @@ export function StatusControl() {
           )}
 
           {data?.using_default_credential_key ? (
-            <p className="mt-2 rounded-chip border border-warning-border bg-warning-soft px-2 py-1.5 text-caption text-warning">
+            <p className="mt-2 rounded-panel border border-warning-border bg-warning-soft px-2 py-1.5 text-caption text-warning">
               Connector credentials are encrypted with the default development
               key. Set CREDENTIAL_SECRET_KEY before storing anything real.
             </p>

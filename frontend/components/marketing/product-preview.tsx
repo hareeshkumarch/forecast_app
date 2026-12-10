@@ -43,7 +43,7 @@ export function ProductPreview() {
       <div className="grid grid-cols-1 md:grid-cols-[175px_minmax(0,1fr)] lg:grid-cols-[175px_minmax(0,1fr)_245px]">
         <div className="hidden border-r border-border p-2.5 md:block">
           <div className="flex h-[26px] items-center gap-2.5 px-2">
-            <span className="size-3.5 rounded-[3px] bg-border-strong opacity-70" />
+            <span className="size-3.5 bg-border-strong opacity-70" />
             <Bar className="w-14" />
           </div>
           <div className="mx-0 my-2.5 h-px bg-border-strong opacity-70" />
@@ -52,11 +52,11 @@ export function ProductPreview() {
               <div
                 key={width}
                 className={cn(
-                  "flex h-[22px] items-center gap-2.5 rounded-chip px-2",
+                  "flex h-[22px] items-center gap-2.5 rounded-button px-2",
                   index === ACTIVE && "bg-surface-muted",
                 )}
               >
-                <span className="size-2.5 rounded-[2px] bg-border-strong opacity-70" />
+                <span className="size-2.5 bg-border-strong opacity-70" />
                 <Bar className={cn(width, index === ACTIVE && "bg-text-muted")} />
               </div>
             ))}
@@ -81,8 +81,8 @@ export function ProductPreview() {
                 row.selected && "hatch",
               )}
             >
-              <span className="flex size-2.5 shrink-0 items-center justify-center rounded-[2px] border border-border-strong bg-canvas">
-                <span className={cn("size-1 rounded-[1px]", DOT[row.kind])} />
+              <span className="flex size-2.5 shrink-0 items-center justify-center border border-border-strong bg-canvas">
+                <span className={cn("size-1", DOT[row.kind])} />
               </span>
               <span className="w-12 shrink-0 font-mono text-[10px] text-text-secondary">{row.id}</span>
               <Bar className={row.width} />
@@ -96,8 +96,8 @@ export function ProductPreview() {
           <div className="flex h-[35px] items-center justify-between">
             <Bar className="w-[70px]" />
             <div className="flex gap-1.5">
-              <span className="size-3.5 rounded-[3px] bg-surface-muted" />
-              <span className="size-3.5 rounded-[3px] bg-surface-muted" />
+              <span className="size-3.5 bg-surface-muted" />
+              <span className="size-3.5 bg-surface-muted" />
             </div>
           </div>
           <span className="mt-2 block h-[7px] w-[110px] max-w-full rounded-full bg-border-strong" />

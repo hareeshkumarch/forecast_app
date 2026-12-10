@@ -180,7 +180,7 @@ function CoverageLegend() {
           {sequentialRampVars().map((color) => (
             <span
               key={color}
-              className="h-2.5 w-3.5 first:rounded-l-[2px] last:rounded-r-[2px]"
+              className="h-2.5 w-3.5"
               style={{ background: color }}
             />
           ))}
@@ -203,7 +203,7 @@ function Swatch({
   return (
     <span className="flex items-center gap-1.5">
       <span
-        className="h-2.5 w-2.5 rounded-[2px]"
+        className="h-2.5 w-2.5"
         style={{ background: color, boxShadow: `inset 0 0 0 1px ${border}` }}
       />
       <span>{label}</span>

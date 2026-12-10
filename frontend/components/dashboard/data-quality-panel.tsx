@@ -33,7 +33,7 @@ const SEVERITY = {
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
-    <div className="rounded-chip border border-border bg-surface px-2 py-1.5">
+    <div className="rounded-panel border border-border bg-surface px-2 py-1.5">
       <p className="truncate text-caption text-text-muted">{label}</p>
       <p className={cn("mt-0.5 text-meta font-semibold num", tone ?? "text-text-primary")}>
         {value}

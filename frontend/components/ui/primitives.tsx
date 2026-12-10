@@ -343,7 +343,7 @@ export function InlineError({
     <p
       role="alert"
       className={cn(
-        "flex items-start gap-1.5 rounded-chip px-2 py-1.5 text-caption",
+        "flex items-start gap-1.5 rounded-panel px-2 py-1.5 text-caption",
         tone === "negative"
           ? "bg-negative-soft text-negative"
           : "bg-warning-soft text-warning",

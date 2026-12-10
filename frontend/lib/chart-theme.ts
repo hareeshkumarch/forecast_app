@@ -97,7 +97,7 @@ export function tooltipStyle(colors: ChartPalette = chartColors()) {
     borderColor: colors.border,
     borderWidth: 1,
     padding: [8, 10] as [number, number],
-    extraCssText: "border-radius:6px;box-shadow:var(--shadow-popover);",
+    extraCssText: "border-radius:0;box-shadow:var(--shadow-popover);",
     textStyle: { fontFamily: FONT_FAMILY, fontSize: 11, color: colors.textPrimary },
   };
 }
