@@ -3,8 +3,8 @@ import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 
 import { Crates } from "@/components/marketing/crates";
+import { ForecastArtwork } from "@/components/marketing/forecast-artwork";
 import { Mark } from "@/components/marketing/mark";
-import { ProductPreview } from "@/components/marketing/product-preview";
 import { ThemeToggle } from "@/components/marketing/theme-toggle";
 import { cn } from "@/lib/utils";
 
@@ -64,12 +64,12 @@ export function Landing() {
 
       <main id="main-content">
         <section className="relative overflow-hidden">
-          <Crates className="pointer-events-none absolute right-[max(74px,calc(50%-526px))] top-[-157px] hidden w-[380px] lg:block xl:top-[-174px] xl:w-[420px]" />
+          <Crates className="pointer-events-none absolute right-[max(74px,calc(50%-526px))] top-[-260px] hidden w-[380px] opacity-20 lg:block xl:w-[420px]" />
 
-          <div className="page-shell relative pb-14 pt-12 lg:pb-14">
-            <div className="max-w-[34rem]">
+          <div className="page-shell relative grid items-center gap-9 pb-14 pt-12 sm:gap-12 sm:py-16 lg:grid-cols-[minmax(0,3fr)_minmax(0,4fr)] lg:gap-10 lg:py-20 xl:gap-16">
+            <div className="min-w-0 max-w-[34rem]">
               <h1
-                className="rise-in text-balance text-[clamp(2.25rem,4vw,3rem)] font-medium leading-[1.12] tracking-[-0.03em]"
+                className="rise-in text-balance text-[clamp(2.25rem,3.3vw,3rem)] font-medium leading-[1.1] tracking-[-0.035em]"
                 style={delay(0)}
               >
                 Demand forecasting for teams that plan ahead
@@ -81,22 +81,17 @@ export function Landing() {
                 Purpose-built for demand planners. Forecast, compare, and order against demand
                 without living in spreadsheets.
               </p>
-              <div className="rise-in mt-9" style={delay(160)}>
+              <div className="rise-in mt-8" style={delay(160)}>
                 <Link
                   href={SIGN_UP}
-                  className="group inline-flex h-[38px] items-center gap-2 rounded-button bg-accent px-5 text-[13px] text-on-accent transition-colors hover:bg-accent-hover"
+                  className="group inline-flex min-h-11 items-center gap-2 rounded-button bg-accent px-5 text-[13px] text-on-accent transition-colors hover:bg-accent-hover fine:min-h-[38px]"
                 >
                   Get started free
                   <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
                 </Link>
               </div>
             </div>
-          </div>
-
-          <div className="page-shell relative pb-24">
-            <div className="rise-in" style={delay(240)}>
-              <ProductPreview />
-            </div>
+            <ForecastArtwork />
           </div>
         </section>
 

@@ -3,6 +3,25 @@ import { expect, test, type Page } from "@playwright/test";
 const backgroundOf = (page: Page) =>
   page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
+const artworkOn = (page: Page) =>
+  page.getByRole("img", { name: /three-dimensional sculpture/i });
+
+const artworkFingerprint = (page: Page) =>
+  artworkOn(page).evaluate((canvas: HTMLCanvasElement) => {
+    const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+    let value = 0;
+    for (let index = 0; index < pixels.length; index += 52) {
+      value = (Math.imul(value, 31) + pixels[index]!) >>> 0;
+    }
+    return value;
+  });
+
+async function movePointerAcrossArtwork(page: Page) {
+  const artwork = artworkOn(page);
+  const bounds = (await artwork.boundingBox())!;
+  await artwork.hover({ position: { x: Math.round(bounds.width * 0.82), y: Math.round(bounds.height * 0.25) } });
+}
+
 test("the landing page is the root and the app has moved to /dashboard", async ({ page }) => {
   await page.goto("/");
 
@@ -68,11 +87,16 @@ test("the header and primary call to action fit on the narrowest phones", async 
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
 });
 
-test("the workspace preview pairs real sample metrics with the forecast chart", async ({ page }) => {
+test("the home page draws the forecast sculpture and responds to the pointer", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
-  await expect(page.getByText("4,190 units")).toBeVisible();
-  await expect(page.getByText("1,260 units")).toBeVisible();
-  await expect(page.getByRole("img", { name: /^Sample demand in units/ })).toBeVisible();
+  await expect(artworkOn(page)).toBeVisible();
+  await expect.poll(() => artworkFingerprint(page)).not.toBe(0);
+  const resting = await artworkFingerprint(page);
+  await movePointerAcrossArtwork(page);
+  await expect.poll(() => artworkFingerprint(page)).not.toBe(resting);
+  await expect(page.getByText("Historical demand", { exact: true })).toBeVisible();
+  await expect(page.getByText("Forecast scenarios", { exact: true })).toBeVisible();
 });
 
 test("the page opens dark whatever the operating system prefers", async ({ browser }) => {
@@ -109,7 +133,7 @@ test("the choice made on the landing page is the one the dashboard opens in", as
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
-test("with reduced motion the page is composed from the first paint", async ({ browser }) => {
+test("reduced motion keeps the hero visible and the sculpture still", async ({ browser }) => {
   const context = await browser.newContext({ reducedMotion: "reduce" });
   const page = await context.newPage();
   await page.goto("/");
@@ -118,6 +142,12 @@ test("with reduced motion the page is composed from the first paint", async ({ b
     .getByRole("heading", { level: 1 })
     .evaluate((node) => getComputedStyle(node).opacity);
   expect(opacity).toBe("1");
+
+  await expect.poll(() => artworkFingerprint(page)).not.toBe(0);
+  const resting = await artworkFingerprint(page);
+  await movePointerAcrossArtwork(page);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await artworkFingerprint(page)).toBe(resting);
 
   await context.close();
 });
