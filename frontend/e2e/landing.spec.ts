@@ -87,17 +87,17 @@ test("the header and primary call to action fit on the narrowest phones", async 
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
 });
 
-test("the home page draws actuals and forecast ranges in a responsive 3D view", async ({ page }) => {
+test("the home page draws actuals and forecast ranges in a responsive 3D view that keeps moving", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   await expect(artworkOn(page)).toBeVisible();
   await expect.poll(() => artworkFingerprint(page)).not.toBe(0);
-  const resting = await artworkFingerprint(page);
-  await movePointerAcrossArtwork(page);
-  await expect.poll(() => artworkFingerprint(page)).not.toBe(resting);
+  await page.waitForTimeout(2200);
+  const settled = await artworkFingerprint(page);
+  await expect.poll(() => artworkFingerprint(page)).not.toBe(settled);
   await expect(artworkOn(page)).toHaveAccessibleName(/Apr actual 106.*May forecast 116, range 101 to 132/);
-  await expect(page.getByText("Actuals", { exact: true })).toBeVisible();
-  await expect(page.getByText("Forecast range", { exact: true })).toBeVisible();
+  await expect(page.getByText("Illustrative monthly units")).toHaveCount(0);
+  await expect(page.getByText("Forecast range", { exact: true })).toHaveCount(0);
 });
 
 test("the page opens dark whatever the operating system prefers", async ({ browser }) => {

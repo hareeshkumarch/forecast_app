@@ -64,7 +64,7 @@ export function Landing() {
 
       <main id="main-content">
         <section className="relative overflow-hidden">
-          <Crates className="pointer-events-none absolute right-[max(74px,calc(50%-526px))] top-[-260px] hidden w-[380px] opacity-20 lg:block xl:w-[420px]" />
+          <Crates className="pointer-events-none absolute right-[max(74px,calc(50%-526px))] top-[-350px] hidden w-[380px] opacity-20 lg:block xl:w-[420px]" />
 
           <div className="page-shell relative grid items-center gap-9 pb-14 pt-12 sm:gap-12 sm:py-16 lg:grid-cols-[minmax(0,3fr)_minmax(0,4fr)] lg:gap-10 lg:py-20 xl:gap-16">
             <div className="min-w-0 max-w-[34rem]">
