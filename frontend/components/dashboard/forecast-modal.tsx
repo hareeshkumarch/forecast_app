@@ -262,7 +262,6 @@ export function ForecastModal() {
   const [plannedDrivers, setPlannedDrivers] = useState<string[]>([]);
   const [availabilityDriver, setAvailabilityDriver] = useState<string>(NONE);
   const [prophetCps, setProphetCps] = useState(0.05);
-  const [prophetIw, setProphetIw] = useState(0.8);
   const [outlierMad, setOutlierMad] = useState(6.0);
   const [penaltyScale, setPenaltyScale] = useState(1.0);
   const [error, setError] = useState<string | null>(null);
@@ -467,7 +466,6 @@ export function ForecastModal() {
       known_future_drivers: plannedDrivers.length > 0 ? plannedDrivers : undefined,
       availability_driver: availabilityDriver === NONE ? undefined : availabilityDriver,
       prophet_changepoint_prior_scale: prophetCps !== 0.05 ? prophetCps : undefined,
-      prophet_interval_width: prophetIw !== 0.8 ? prophetIw : undefined,
       outlier_mad_threshold: outlierMad !== 6.0 ? outlierMad : undefined,
       complexity_penalty_scale: penaltyScale !== 1.0 ? penaltyScale : undefined,
 
@@ -1262,35 +1260,19 @@ export function ForecastModal() {
                 </Field>
 
                 {prophetSelected ? (
-                  <>
-                    <Field
-                      label="Prophet prior scale"
-                      hint="Changepoint prior scale (0.001 - 1.0)"
-                    >
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min={0.001}
-                        max={1.0}
-                        value={prophetCps}
-                        onChange={(e) => setProphetCps(Number(e.target.value) || 0.05)}
-                      />
-                    </Field>
-
-                    <Field
-                      label="Prophet interval width"
-                      hint="Uncertainty interval (0.50 - 0.99)"
-                    >
-                      <Input
-                        type="number"
-                        step="0.05"
-                        min={0.5}
-                        max={0.99}
-                        value={prophetIw}
-                        onChange={(e) => setProphetIw(Number(e.target.value) || 0.8)}
-                      />
-                    </Field>
-                  </>
+                  <Field
+                    label="Prophet prior scale"
+                    hint="Changepoint prior scale (0.001 - 1.0)"
+                  >
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min={0.001}
+                      max={1.0}
+                      value={prophetCps}
+                      onChange={(e) => setProphetCps(Number(e.target.value) || 0.05)}
+                    />
+                  </Field>
                 ) : null}
 
                 <Field label="Outlier MAD threshold" hint="Multiples of median absolute deviation (1 - 20)">

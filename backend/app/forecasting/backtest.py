@@ -238,6 +238,10 @@ def _diverged(predictions: FloatArray, y_train: FloatArray) -> str | None:
     return None
 
 
+def nonnegative_target(y: FloatArray) -> bool:
+    return bool(np.all(y[np.isfinite(y)] >= 0))
+
+
 def run_backtest(
     factory: ModelFactory,
     model_kind: ModelKind,
@@ -270,6 +274,7 @@ def run_backtest(
         return result
 
     preparation = prepare or Preparation()
+    floored = nonnegative_target(y)
     started = time.perf_counter()
     last_params: dict[str, object] = {}
 
@@ -357,6 +362,8 @@ def run_backtest(
             )
             continue
 
+        if floored:
+            predictions = np.maximum(predictions, 0.0)
         diverged = _diverged(predictions, y_train)
         if diverged is not None:
             result.folds_failed += 1

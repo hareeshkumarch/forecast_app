@@ -614,6 +614,9 @@ export interface ForecastMetricsResponse {
   leading_columns: LeadingColumn[];
   frequency: ForecastFrequency;
   scoring_rule: string;
+  horizon: number;
+  validated_horizon: number | null;
+  validation_scope: string | null;
   metrics: ForecastMetric[];
   candidates: ModelCandidate[];
 }
@@ -876,6 +879,7 @@ export interface KpiCard {
   delta_display: string | null;
   direction: "up" | "down" | "flat";
   tone: "positive" | "negative" | "neutral";
+  scope?: string | null;
 }
 
 export interface BreakdownRef {

@@ -165,6 +165,9 @@ const METRICS = {
   leading_columns: [],
   frequency: "monthly",
   scoring_rule: "balanced",
+  horizon: 6,
+  validated_horizon: 6,
+  validation_scope: null,
   metrics: [
     { name: "wmape", value: 8.6, unit: "percent", previous_value: 10.4 },
     { name: "smape", value: 9.1, unit: "percent", previous_value: 10.9 },

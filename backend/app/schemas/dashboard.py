@@ -21,6 +21,7 @@ class KpiCard(BaseModel):
     delta_display: str | None = None
     direction: str = "flat"
     tone: str = "neutral"
+    scope: str | None = None
 
 
 class BreakdownRef(BaseModel):

@@ -85,7 +85,6 @@ class ForecastRunRequest(StrictModel):
     gbm_learning_rate: LearningRate | None = None
     candidate_models: list[ModelKind] | None = None
     prophet_changepoint_prior_scale: float | None = Field(default=None, ge=0.001, le=1.0)
-    prophet_interval_width: float | None = Field(default=None, ge=0.5, le=0.99)
     outlier_mad_threshold: float | None = Field(default=None, ge=1.0, le=20.0)
     complexity_penalty_scale: float | None = Field(default=None, ge=0.0, le=10.0)
     driver_columns: list[Identifier] | None = None
@@ -120,7 +119,6 @@ class ForecastRunRequest(StrictModel):
             if self.candidate_models
             else None,
             "prophet_changepoint_prior_scale": self.prophet_changepoint_prior_scale,
-            "prophet_interval_width": self.prophet_interval_width,
             "outlier_mad_threshold": self.outlier_mad_threshold,
             "complexity_penalty_scale": self.complexity_penalty_scale,
             "driver_columns": self.driver_columns,
@@ -641,6 +639,9 @@ class ForecastMetricsResponse(BaseModel):
     leading_columns: list[LeadingColumn] = Field(default_factory=list)
     frequency: ForecastFrequency
     scoring_rule: str
+    horizon: Horizon
+    validated_horizon: NonNegativeInt | None
+    validation_scope: str | None
     metrics: list[ForecastMetricRead]
     candidates: list[ModelCandidateRead]
 

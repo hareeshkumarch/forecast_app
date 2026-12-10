@@ -15,7 +15,7 @@ from app.database.sample_data import generate_csv_bytes
 from app.forecasting.backtest import FitBudget, plan_backtest, run_backtest
 from app.forecasting.engine import ForecastInput, SeriesInput, run_forecast
 from app.forecasting.frequency import add_periods
-from app.forecasting.models import HoltWintersForecaster, converged
+from app.forecasting.models import HoltWintersForecaster, ThetaForecaster, converged
 from app.models.entities import ModelCandidate
 from app.models.enums import ForecastFrequency, ModelKind, RunStatus
 from app.services import dataset_service, forecast_service
@@ -188,3 +188,69 @@ async def test_a_stored_run_keeps_each_candidate_fit_report(session: AsyncSessio
     assert rows[ModelKind.HOLT_WINTERS].budget_seconds is not None
     assert rows[ModelKind.HOLT_WINTERS].folds_planned == 2
     assert not rows[ModelKind.HOLT_WINTERS].stopped_by_budget
+
+
+def test_a_single_slow_fold_finishes_and_is_reported_as_an_overrun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "forecast_candidate_budget_seconds", 0.05)
+    real_fit = HoltWintersForecaster.fit
+
+    def slow_fit(self, y, periods):
+        time.sleep(0.15)
+        real_fit(self, y, periods)
+
+    monkeypatch.setattr(HoltWintersForecaster, "fit", slow_fit)
+    periods, values = _series()
+    output = run_forecast(
+        ForecastInput(
+            series=SeriesInput(periods=periods, values=[float(v) for v in values]),
+            frequency=MONTHLY,
+            horizon=3,
+            max_folds=1,
+            model_options={"candidate_models": ["holt_winters", "naive"]},
+        )
+    )
+    row = next(row for row in output.candidates if row["model"] == "holt_winters")
+    report = output.diagnostics["fit_budget"]
+
+    assert not row["stopped_by_budget"], "a budget is checked between folds, not inside one"
+    assert row["fit_seconds"] > row["budget_seconds"] == pytest.approx(0.05, abs=0.01)
+    assert report["enforcement"] == "advisory"
+    assert report["overran"]["holt_winters"] > 0.05
+
+
+def test_a_slow_final_fit_is_reported_against_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "forecast_candidate_budget_seconds", 0.3)
+    periods, values = _series()
+    real_fit = ThetaForecaster.fit
+
+    def slow_when_final(self, y, fitted_periods):
+        if y.size == values.size:
+            time.sleep(0.5)
+        real_fit(self, y, fitted_periods)
+
+    monkeypatch.setattr(ThetaForecaster, "fit", slow_when_final)
+    output = run_forecast(
+        ForecastInput(
+            series=SeriesInput(periods=periods, values=[float(v) for v in values]),
+            frequency=MONTHLY,
+            horizon=3,
+            max_folds=2,
+            model_options={"candidate_models": ["theta"]},
+        )
+    )
+    final = output.diagnostics["fit_budget"]["final_fit"]
+
+    assert output.selected_model is ModelKind.THETA
+    assert final["model"] == "theta"
+    assert final["budget_seconds"] == 0.3
+    assert final["seconds"] >= 0.5 and final["overran"] is True
+
+
+def test_a_baseline_final_fit_has_no_budget_to_overrun() -> None:
+    output = _forecast(candidate_models=["naive"])
+    final = output.diagnostics["fit_budget"]["final_fit"]
+
+    assert final["model"] == "naive"
+    assert final["budget_seconds"] is None and final["overran"] is False

@@ -77,7 +77,6 @@ TOTAL_ONLY_OPTIONS = (
     "gbm_max_depth",
     "gbm_learning_rate",
     "prophet_changepoint_prior_scale",
-    "prophet_interval_width",
     "driver_columns",
 )
 

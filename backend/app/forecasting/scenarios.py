@@ -246,6 +246,8 @@ def build_intervals(
     non_negative: bool = False,
 ) -> IntervalBands:
     point_forecast = np.asarray(point_forecast, dtype=float).ravel()
+    if non_negative:
+        point_forecast = np.maximum(point_forecast, 0.0)
     horizon = point_forecast.size
     past = (
         np.asarray(history, dtype=float).ravel()
@@ -295,10 +297,10 @@ def build_intervals(
         worst = np.clip(worst, 0.0, lower)
         best = np.maximum(best, upper)
 
-    lower = _finite_band(lower, point_forecast)
-    upper = _finite_band(upper, point_forecast)
-    worst = _finite_band(worst, lower)
-    best = _finite_band(best, upper)
+    lower = np.minimum(_finite_band(lower, point_forecast), point_forecast)
+    upper = np.maximum(_finite_band(upper, point_forecast), point_forecast)
+    worst = np.minimum(_finite_band(worst, lower), lower)
+    best = np.maximum(_finite_band(best, upper), upper)
     sigmas = _finite_band(sigmas, np.zeros_like(sigmas))
 
     return IntervalBands(

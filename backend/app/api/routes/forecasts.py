@@ -60,6 +60,7 @@ from app.services import (
     series_service,
     user_service,
 )
+from app.services.accuracy_service import validated_horizon, validation_scope
 from app.services.job_runner import ProgressEvent, as_utc, progress_bus, scheduler
 from app.services.progress_relay import latest_from_store
 
@@ -377,6 +378,7 @@ async def get_metrics(run_id: uuid.UUID, session: SessionDep) -> ForecastMetrics
     candidates = await session.execute(
         select(ModelCandidate).where(ModelCandidate.run_id == run.id).order_by(ModelCandidate.rank)
     )
+    validated = validated_horizon(run.options)
 
     return ForecastMetricsResponse(
         run_id=run.id,
@@ -385,6 +387,9 @@ async def get_metrics(run_id: uuid.UUID, session: SessionDep) -> ForecastMetrics
         leading_columns=list(run.leading_columns or []),
         frequency=run.frequency,
         scoring_rule=scoring_rule(),
+        horizon=run.horizon,
+        validated_horizon=validated,
+        validation_scope=validation_scope(run.horizon, validated),
         metrics=[ForecastMetricRead.model_validate(m) for m in run.metrics],
         candidates=[ModelCandidateRead.model_validate(c) for c in candidates.scalars().all()],
     )

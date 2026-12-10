@@ -140,6 +140,11 @@ function KpiTile({ kpi }: { kpi: KpiCardModel }) {
             {kpi.comparison_label}
           </span>
         ) : null}
+        {kpi.scope ? (
+          <span className="block truncate text-caption text-warning" title={kpi.scope}>
+            {kpi.scope}
+          </span>
+        ) : null}
       </div>
     </Card>
   );

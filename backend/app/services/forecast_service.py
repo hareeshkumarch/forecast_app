@@ -102,7 +102,6 @@ class RunOverrides:
     gbm_learning_rate: float | None = None
     candidate_models: list[str] | None = None
     prophet_changepoint_prior_scale: float | None = None
-    prophet_interval_width: float | None = None
     outlier_mad_threshold: float | None = None
     complexity_penalty_scale: float | None = None
     driver_columns: list[str] | None = None
@@ -346,7 +345,6 @@ async def create_run(
     gbm_learning_rate: float | None = None,
     candidate_models: list[str] | None = None,
     prophet_changepoint_prior_scale: float | None = None,
-    prophet_interval_width: float | None = None,
     outlier_mad_threshold: float | None = None,
     complexity_penalty_scale: float | None = None,
     driver_columns: list[str] | None = None,
@@ -435,7 +433,6 @@ async def create_run(
         gbm_learning_rate=gbm_learning_rate,
         candidate_models=candidate_models,
         prophet_changepoint_prior_scale=prophet_changepoint_prior_scale,
-        prophet_interval_width=prophet_interval_width,
         outlier_mad_threshold=outlier_mad_threshold,
         complexity_penalty_scale=complexity_penalty_scale,
         driver_columns=driver_columns,
@@ -535,7 +532,6 @@ async def retry_run(
         gbm_learning_rate=overrides.gbm_learning_rate,
         candidate_models=overrides.candidate_models,
         prophet_changepoint_prior_scale=overrides.prophet_changepoint_prior_scale,
-        prophet_interval_width=overrides.prophet_interval_width,
         outlier_mad_threshold=overrides.outlier_mad_threshold,
         complexity_penalty_scale=overrides.complexity_penalty_scale,
         driver_columns=overrides.driver_columns,
@@ -1765,7 +1761,6 @@ def _build_payload(
             "gbm_learning_rate": overrides.gbm_learning_rate,
             "candidate_models": overrides.candidate_models,
             "prophet_changepoint_prior_scale": overrides.prophet_changepoint_prior_scale,
-            "prophet_interval_width": overrides.prophet_interval_width,
             "complexity_penalty_scale": overrides.complexity_penalty_scale,
             "outlier_mad_threshold": overrides.outlier_mad_threshold,
         },

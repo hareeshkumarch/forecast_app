@@ -35,6 +35,9 @@ class PlanState:
     runs: list[ForecastRun] = field(default_factory=list)
 
 
+RETIRED_SETTINGS = frozenset({"prophet_interval_width"})
+
+
 def stored_settings(request: ForecastRunRequest) -> dict[str, Any]:
     stored = request.model_dump(mode="json", exclude=set(SECRET_FIELDS))
     secrets = {name: getattr(request, name) for name in SECRET_FIELDS if getattr(request, name)}
@@ -44,7 +47,9 @@ def stored_settings(request: ForecastRunRequest) -> dict[str, Any]:
 
 
 def request_of(plan: ForecastPlan) -> ForecastRunRequest:
-    stored = dict(plan.settings or {})
+    stored = {
+        key: value for key, value in (plan.settings or {}).items() if key not in RETIRED_SETTINGS
+    }
     ciphertext = stored.pop("_secrets", None)
     if isinstance(ciphertext, str):
         stored.update(decrypt_credentials(ciphertext))

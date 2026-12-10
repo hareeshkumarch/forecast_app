@@ -39,6 +39,7 @@ from app.schemas.dashboard import (
     KpiCard,
 )
 from app.services import breakdown_service, forecast_service
+from app.services.accuracy_service import validated_horizon, validation_scope
 
 VIEW_COLUMN: dict[str, str] = {
     "base": "forecast",
@@ -297,7 +298,7 @@ def _error_card(run: ForecastRun, backtest: ForecastMetric | None) -> KpiCard:
         comparison=backtest.previous_value if backtest else None,
         comparison_label="vs previous run",
         higher_is_better=False,
-    )
+    ).model_copy(update={"scope": _scope(run)})
 
 
 def _accuracy_card(run: ForecastRun, backtest: ForecastMetric | None) -> KpiCard:
@@ -322,7 +323,11 @@ def _accuracy_card(run: ForecastRun, backtest: ForecastMetric | None) -> KpiCard
         comparison=backtest.previous_value if backtest else None,
         comparison_label="vs previous run",
         higher_is_better=True,
-    )
+    ).model_copy(update={"scope": _scope(run)})
+
+
+def _scope(run: ForecastRun) -> str | None:
+    return validation_scope(run.horizon, validated_horizon(run.options), brief=True)
 
 
 def _card(

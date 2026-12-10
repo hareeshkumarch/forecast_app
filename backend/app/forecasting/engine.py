@@ -23,6 +23,7 @@ from app.forecasting.backtest import (
     ModelFactory,
     _diverged,
     mase_baseline,
+    nonnegative_target,
     plan_backtest,
     run_backtest,
     training_start,
@@ -75,6 +76,7 @@ from app.forecasting.routing import BASELINE_MODELS, route
 from app.forecasting.scenarios import IntervalBands, build_intervals
 from app.forecasting.selection import (
     ScoredCandidate,
+    Selection,
     compare_on_common_windows,
     metric_weights_for,
     select_model,
@@ -703,19 +705,76 @@ def run_forecast(
             feature_cache,
         )(train_values, train_periods)
 
+    forecast_index = future_periods(periods[-1], horizon, frequency)
+    non_negative = nonnegative_target(values)
+
+    def serve(model: Forecaster) -> FloatArray:
+        model.fit(train_values, train_periods)
+        with timings.measure(Stage.PREDICT):
+            predicted = np.asarray(model.predict(horizon, forecast_index), dtype=float).ravel()
+        if predicted.size != horizon:
+            raise ValueError(f"it returned {predicted.size} of the {horizon} periods asked for")
+        if not np.all(np.isfinite(predicted)):
+            raise ValueError("it returned values that are not finite numbers")
+        return np.maximum(predicted, 0.0) if non_negative else predicted
+
+    final_started = time.perf_counter()
     try:
-        final_model.fit(train_values, train_periods)
+        point_forecast = serve(final_model)
+        divergence = (
+            None if winner_kind is ModelKind.NAIVE else _diverged(point_forecast, train_values)
+        )
+        problem = (
+            None
+            if divergence is None
+            else f"its forecast over the full history was not plausible. {divergence}"
+        )
     except Exception as exc:
-        logger.warning("Winner %s failed final refit (%s); using naive.", winner_kind, exc)
+        problem = f"could not forecast from its training window ({type(exc).__name__}: {exc})."
+
+    served_fallback: dict[str, object] | None = None
+    if problem is not None:
+        if winner_kind is ModelKind.NAIVE:
+            raise InsufficientDataError(f"The naive baseline {problem}")
+        logger.warning("Winner %s could not be served (%s); using naive.", winner_kind, problem)
         used_fallback = True
         fallback_reason = (
-            f"{winner_kind.value} won the backtest but failed to fit its training window "
-            f"({type(exc).__name__}: {exc}). Fell back to a naive baseline."
+            f"{winner_kind.value} won the backtest but {problem} Fell back to a naive baseline."
         )
+        backtest_winner = winner_kind
         winner_kind = ModelKind.NAIVE
         final_model = build_candidate(winner_kind, frequency, model_options, profile)
-        final_model.fit(train_values, train_periods)
+        try:
+            point_forecast = serve(final_model)
+        except Exception as exc:
+            raise InsufficientDataError(
+                f"{backtest_winner.value} won the backtest but {problem} The naive baseline "
+                f"could not forecast either ({type(exc).__name__}: {exc})."
+            ) from exc
 
+        measured = next(
+            (r for r in results if r.model is ModelKind.NAIVE and not r.failed and r.folds),
+            None,
+        ) or run_backtest(
+            _make_factory(ModelKind.NAIVE, frequency, model_options, source, feature_cache),
+            ModelKind.NAIVE,
+            observed,
+            periods,
+            plan,
+            frequency,
+            weights,
+            payload.confidence_level,
+            prepare=payload.preparation,
+            censored=censored,
+        )
+        _serve_instead(selection, measured)
+        served_fallback = {
+            "won_backtest": backtest_winner.value,
+            "served": winner_kind.value,
+            "measured": not measured.failed,
+        }
+
+    final_seconds = time.perf_counter() - final_started
     winner_params = dict(final_model.params)
     if winner_params:
         selection.winner.result.params = winner_params
@@ -726,40 +785,7 @@ def run_forecast(
     if progress_callback is not None:
         progress_callback("building_outputs", 0, 1, "Building intervals and segment forecasts...")
 
-    forecast_index = future_periods(periods[-1], horizon, frequency)
-    with timings.measure(Stage.PREDICT):
-        point_forecast = np.asarray(
-            final_model.predict(horizon, forecast_index), dtype=float
-        ).ravel()[:horizon]
-
-    divergence = _diverged(point_forecast, train_values)
-    if divergence is not None and winner_kind is not ModelKind.NAIVE:
-        logger.warning(
-            "Winner %s diverged on the full history (%s); using naive.", winner_kind, divergence
-        )
-        used_fallback = True
-        fallback_reason = (
-            f"{winner_kind.value} won the backtest but its forecast over the full history "
-            f"was not plausible. {divergence} Fell back to a naive baseline."
-        )
-        winner_kind = ModelKind.NAIVE
-        final_model = build_candidate(winner_kind, frequency, model_options, profile)
-        final_model.fit(train_values, train_periods)
-        naive_params = dict(final_model.params)
-        if naive_params:
-            selection.winner.result.params = naive_params
-        with timings.measure(Stage.PREDICT):
-            point_forecast = np.asarray(
-                final_model.predict(horizon, forecast_index), dtype=float
-            ).ravel()[:horizon]
-
-    if not np.all(np.isfinite(point_forecast)):
-        last_finite = values[np.isfinite(values)]
-        filler = float(last_finite[-1]) if last_finite.size else 0.0
-        point_forecast = np.where(np.isfinite(point_forecast), point_forecast, filler)
-
     winner_result = selection.winner.result
-    non_negative = bool(np.all(values[np.isfinite(values)] >= 0))
     with timings.measure(Stage.CALIBRATE):
         bands: IntervalBands = build_intervals(
             point_forecast,
@@ -940,7 +966,8 @@ def run_forecast(
             },
             "folds": plan.n_folds,
             "requested_folds": payload.max_folds or settings.forecast_max_folds,
-            "fit_budget": _fit_budget_report(results),
+            "served_fallback": served_fallback,
+            "fit_budget": _fit_budget_report(results, winner_kind, final_seconds),
             "compared_windows": selection.windows.compared,
             "requested_horizon": horizon,
             "validated_horizon": plan.horizon,
@@ -1183,6 +1210,18 @@ def _candidate_row(scored: ScoredCandidate) -> CandidateRow:
     }
 
 
+def _serve_instead(selection: Selection, served: BacktestResult) -> None:
+    for candidate in selection.candidates:
+        candidate.selected = candidate.result is served
+    chosen = next((candidate for candidate in selection.candidates if candidate.selected), None)
+    if chosen is None:
+        chosen = ScoredCandidate(
+            result=served, score=float("inf"), rank=len(selection.candidates) + 1, selected=True
+        )
+        selection.candidates.append(chosen)
+    selection.winner = chosen
+
+
 def _validation_excluded(plan: BacktestPlan, censored: npt.NDArray[np.bool_]) -> int:
     scored = np.zeros(censored.size, dtype=bool)
     for cut in plan.cut_points:
@@ -1190,12 +1229,28 @@ def _validation_excluded(plan: BacktestPlan, censored: npt.NDArray[np.bool_]) ->
     return int(np.sum(scored & censored))
 
 
-def _fit_budget_report(results: list[BacktestResult]) -> dict[str, object]:
+def _fit_budget_report(
+    results: list[BacktestResult], served: ModelKind, final_seconds: float
+) -> dict[str, object]:
+    allowance = None if served in BASELINE_MODELS else settings.forecast_candidate_budget_seconds
     return {
+        "enforcement": "advisory",
+        "checked": "before each candidate and each fold starts; work already running finishes",
         "candidate_seconds": settings.forecast_candidate_budget_seconds,
         "run_seconds": settings.forecast_fit_budget_seconds,
         "exempt": sorted(kind.value for kind in BASELINE_MODELS),
         "stopped": [r.model.value for r in results if r.stopped_by_budget],
+        "overran": {
+            r.model.value: round(r.fit_seconds, 3)
+            for r in results
+            if r.budget_seconds is not None and r.fit_seconds > r.budget_seconds
+        },
+        "final_fit": {
+            "model": served.value,
+            "seconds": round(final_seconds, 3),
+            "budget_seconds": allowance,
+            "overran": allowance is not None and final_seconds > allowance,
+        },
         "unconverged_folds": {
             r.model.value: r.folds_unconverged for r in results if r.folds_unconverged
         },
@@ -1488,13 +1543,16 @@ def _fit_leaf(
         return LeafFit(label=label, blocked_reason=FINAL_FIT_FAILED)
 
     winning = selection.winner.result
+    non_negative = nonnegative_target(history)
+    if non_negative:
+        forecast = np.maximum(forecast, 0.0)
 
     bands = build_intervals(
         forecast,
         winning,
         confidence_level,
         history=history,
-        non_negative=bool(np.all(history >= 0)),
+        non_negative=non_negative,
     )
 
     return LeafFit(

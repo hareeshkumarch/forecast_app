@@ -367,7 +367,7 @@ async def build(session: AsyncSession, run_id: UUID) -> AccuracyReport | None:
             "scheme": diagnostics.get("backtest_scheme", "expanding"),
             "origins": max((c.folds for c in candidates), default=0),
             "horizon": run.horizon,
-            "validated_horizon": diagnostics.get("validated_horizon"),
+            "validated_horizon": validated_horizon(diagnostics),
             "confidence_level": run.confidence_level,
         },
         grain=grain,
@@ -390,19 +390,34 @@ async def build(session: AsyncSession, run_id: UUID) -> AccuracyReport | None:
     if not report.by_horizon:
         report.caveats.append("No period of this run has finished yet, so nothing is scored.")
 
-    validated = diagnostics.get("validated_horizon")
-    if isinstance(validated, int) and validated < run.horizon:
-        report.caveats.append(
-            f"There was only enough history to validate {validated} step(s) ahead, so the "
-            f"backtest figures do not cover the full {run.horizon} this run forecast. "
-            "Error at the later steps is likely to be worse than shown."
-        )
+    scope = validation_scope(run.horizon, validated_horizon(diagnostics))
+    if scope is not None:
+        report.caveats.append(scope)
 
     report.caveats.extend(_coverage_caveats(measured, run.confidence_level))
     report.caveats.extend(_backtest_interval_caveats(diagnostics, run.confidence_level))
     report.caveats.extend(_planned_driver_caveats(diagnostics))
 
     return report
+
+
+def validated_horizon(diagnostics: object) -> int | None:
+    value = diagnostics.get("validated_horizon") if isinstance(diagnostics, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return int(value)
+
+
+def validation_scope(requested: int, validated: int | None, *, brief: bool = False) -> str | None:
+    if validated is None or validated >= requested:
+        return None
+    if brief:
+        return f"Backtested {validated} of {requested} steps ahead"
+    return (
+        f"There was only enough history to validate {validated} step(s) ahead, so the "
+        f"backtest figures do not cover the full {requested} this run forecast. "
+        "Error at the later steps is likely to be worse than shown."
+    )
 
 
 def _planned_driver_caveats(diagnostics: dict[str, object]) -> list[str]:

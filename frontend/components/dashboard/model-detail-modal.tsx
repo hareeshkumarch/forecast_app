@@ -61,6 +61,12 @@ export function ModelDetailModal() {
           {data.metrics.length > 0 ? (
             <section>
               <h3 className="eyebrow">Accuracy of the selected model</h3>
+              {data.validation_scope || data.validated_horizon ? (
+                <p className="mt-1 text-caption text-text-muted">
+                  {data.validation_scope ??
+                    `Backtested over all ${data.horizon} steps this run forecasts.`}
+                </p>
+              ) : null}
               <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {data.metrics.map((metric) => (
                   <div
@@ -201,17 +207,31 @@ function CandidateRow({ candidate }: { candidate: ModelCandidate }) {
       <td
         className={cn(
           "px-3 py-2 text-right text-meta num",
-          candidate.stopped_by_budget ? "text-negative" : "text-text-muted",
+          candidate.stopped_by_budget
+            ? "text-negative"
+            : overran(candidate)
+              ? "text-warning"
+              : "text-text-muted",
         )}
         title={
           candidate.budget_seconds == null
             ? "A baseline: never stopped for time"
-            : `Allowed ${candidate.budget_seconds.toFixed(0)}s`
+            : overran(candidate)
+              ? `Allowed ${candidate.budget_seconds.toFixed(0)}s, checked before each fold; the last fold was already running and finished past it`
+              : `Allowed ${candidate.budget_seconds.toFixed(0)}s, checked before each fold`
         }
       >
         {candidate.fit_seconds == null ? "—" : `${candidate.fit_seconds.toFixed(1)}s`}
       </td>
     </tr>
+  );
+}
+
+function overran(candidate: ModelCandidate): boolean {
+  return (
+    candidate.budget_seconds != null &&
+    candidate.fit_seconds != null &&
+    candidate.fit_seconds > candidate.budget_seconds
   );
 }
 

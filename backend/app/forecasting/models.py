@@ -394,7 +394,6 @@ class ProphetForecaster:
     frequency: ForecastFrequency
     profile: SeriesProfile | None = None
     changepoint_prior_scale: float | None = None
-    interval_width: float = 0.8
     metric_weights: dict[str, float] | None = None
     kind: ModelKind = field(default=ModelKind.PROPHET, init=False)
     _fitted: FittedModel = field(default=None, init=False)
@@ -444,7 +443,6 @@ class ProphetForecaster:
             warnings.simplefilter("ignore")
             model = Prophet(
                 seasonality_mode=mode,
-                interval_width=self.interval_width,
                 **priors,
                 **flags,
             )
@@ -453,7 +451,6 @@ class ProphetForecaster:
         self._fitted = model
         self._config = {
             "seasonality_mode": mode,
-            "interval_width": self.interval_width,
             **{key: float(value) for key, value in priors.items()},
             **{key: bool(value) for key, value in flags.items()},
             **search,
@@ -1205,7 +1202,6 @@ def build_candidates(
     gbm_depth = opts.get("gbm_max_depth")
     gbm_lr = opts.get("gbm_learning_rate")
     prophet_cps = opts.get("prophet_changepoint_prior_scale")
-    prophet_iw = opts.get("prophet_interval_width")
     allowed_models = opts.get("candidate_models")
 
     order_tuple = (
@@ -1241,7 +1237,6 @@ def build_candidates(
                 changepoint_prior_scale=(
                     as_float(prophet_cps, 0.05) if prophet_cps is not None else None
                 ),
-                interval_width=as_float(prophet_iw, 0.8) if prophet_iw is not None else 0.8,
                 metric_weights=_metric_weights(opts, profile),
             )
         )
