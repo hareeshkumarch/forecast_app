@@ -56,9 +56,9 @@ const BREAKDOWN = {
   currency: true,
   total: 4800,
   rows: [
-    { label: "EMEA", forecast: 2400, share: 0.5, prior: 2000, actual: 2300 },
-    { label: "AMER", forecast: 1600, share: 0.33, prior: 1500, actual: 1550 },
-    { label: "APAC", forecast: 800, share: 0.17, prior: 900, actual: 850 },
+    { label: "EMEA", forecast: 2400, share: 50, prior: 2000, actual: 2300 },
+    { label: "AMER", forecast: 1600, share: 33.3, prior: 1500, actual: 1550 },
+    { label: "APAC", forecast: 800, share: 16.7, prior: 900, actual: 850 },
   ],
 };
 
@@ -325,6 +325,16 @@ export async function stubApi(page: Page): Promise<void> {
     if (pathname.endsWith("/api/connectors")) return json([]);
     if (pathname.endsWith("/api/connector-syncs")) return json([]);
     if (pathname.endsWith("/api/forecast-plans")) return json([]);
+    if (pathname.endsWith("/api/forecasts")) {
+      return json({
+        total: 0,
+        limit: 20,
+        offset: 0,
+        sort: "newest",
+        counts: { all: 0, completed: 0, active: 0, failed: 0 },
+        rows: [],
+      });
+    }
     if (pathname.endsWith("/api/alerts")) return json([]);
     if (pathname.endsWith("/api/workspaces")) {
       return json(workspacesFor(route.request().headers()["x-workspace-id"]));

@@ -76,7 +76,7 @@ export function KpiCards() {
           message="Upload a dataset and run a forecast to populate these metrics."
           action={
             <Button variant="primary" icon={Plus} onClick={() => openModal("configure-forecast")}>
-              New Forecast
+              New forecast
             </Button>
           }
         />

@@ -172,7 +172,7 @@ export function SeriesWorkspace() {
   );
 }
 
-function NewForecastButton({ label = "New Forecast" }: { label?: string }) {
+function NewForecastButton({ label = "New forecast" }: { label?: string }) {
   const openModal = useUiStore((state) => state.openModal);
   return (
     <Button

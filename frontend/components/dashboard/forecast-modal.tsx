@@ -601,7 +601,7 @@ export function ForecastModal() {
     <Modal
       open={open}
       onClose={handleClose}
-      title="Run Forecast"
+      title="Run forecast"
       description="Fits every eligible candidate model, backtests them, and selects a winner."
       size="md"
       busy={startMutation.isPending || batchMutation.isPending || planMutation.isPending}
@@ -692,7 +692,7 @@ export function ForecastModal() {
                 ? `Run ${batchMeasures.length} forecasts`
                 : repeating
                   ? "Run and repeat"
-                  : "Run Forecast"}
+                  : "Run forecast"}
             </Button>
           </>
         )

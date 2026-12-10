@@ -85,7 +85,7 @@ export function Workspace() {
             onClick={() => openModal("upload-dataset")}
             className="min-h-10 flex-1 sm:flex-none"
           >
-            Upload Data
+            Upload data
           </Button>
           <Button
             variant="primary"
@@ -93,7 +93,7 @@ export function Workspace() {
             onClick={() => openModal("configure-forecast")}
             className="min-h-10 flex-1 sm:flex-none"
           >
-            New Forecast
+            New forecast
           </Button>
         </div>
       </div>

@@ -204,7 +204,7 @@ export function UploadDatasetModal() {
     <Modal
       open={open}
       onClose={closeModal}
-      title="Upload Dataset"
+      title="Upload dataset"
       description={`CSV or XLSX, up to ${MAX_MB} MB.`}
       size="lg"
       busy={uploadMutation.isPending || configureMutation.isPending || acceptMutation.isPending}
@@ -475,13 +475,13 @@ export function UploadDatasetModal() {
                 <table className="w-full border-collapse text-left text-caption">
                   <thead className="sticky top-0 bg-surface-muted text-text-muted font-medium border-b border-border">
                     <tr>
-                      <th className="px-2.5 py-1.5">Column Name</th>
+                      <th className="px-2.5 py-1.5">Column name</th>
                       <th className="px-2.5 py-1.5">Kind & Role</th>
                       <th className="px-2.5 py-1.5">Nulls / Missing</th>
                       <th className="px-2.5 py-1.5">Distinct</th>
                       <th className="px-2.5 py-1.5">Min – Max Range</th>
-                      <th className="px-2.5 py-1.5">Detection Reason</th>
-                      <th className="px-2.5 py-1.5">Sample Values</th>
+                      <th className="px-2.5 py-1.5">Detection reason</th>
+                      <th className="px-2.5 py-1.5">Sample values</th>
                     </tr>
                   </thead>
                   <tbody>

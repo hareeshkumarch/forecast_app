@@ -63,7 +63,7 @@ test("menus and dialogs and everything in them are square", async ({ page }) => 
   expect(await roundedCorners(page)).toEqual([]);
   await page.keyboard.press("Escape");
 
-  for (const name of ["New Forecast", "Upload Data"]) {
+  for (const name of ["New forecast", "Upload data"]) {
     await page.getByRole("button", { name }).first().click();
     await expect(page.getByRole("dialog")).toBeVisible();
     expect(await roundedCorners(page), name).toEqual([]);
