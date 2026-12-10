@@ -26,10 +26,12 @@ from app.schemas.dataset import (
     MappingAcceptRequest,
     MappingProposalRead,
 )
+from app.schemas.driver import DriverRecordedRead, DriverSummaryRead, DriverUpload
 from app.schemas.lineage import ActualsFeedRead, DatasetVersionRead
 from app.services import (
     audit_service,
     dataset_service,
+    driver_service,
     forecast_service,
     lineage_service,
     mapping_service,
@@ -391,3 +393,66 @@ async def dataset_actuals_feeds(
     await dataset_service.get_dataset(session, dataset_id)
     feeds = await lineage_service.feeds_of(session, dataset_id)
     return [read for read in map(ActualsFeedRead.of, feeds) if read is not None]
+
+
+@router.get(
+    "/{dataset_id}/drivers",
+    response_model=list[DriverSummaryRead],
+    summary="Dated drivers published to this dataset",
+    description=(
+        "One row per driver: whether it is known ahead (a planned price, promotion or event "
+        "calendar) or records availability, how many series and dates it covers, and how "
+        "many versions have been published."
+    ),
+)
+async def dataset_drivers(dataset_id: uuid.UUID, session: SessionDep) -> list[DriverSummaryRead]:
+    await dataset_service.get_dataset(session, dataset_id)
+    return [
+        DriverSummaryRead.of(row) for row in await driver_service.summaries(session, dataset_id)
+    ]
+
+
+@router.post(
+    "/{dataset_id}/drivers",
+    response_model=DriverRecordedRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Publish dated driver values",
+    description=(
+        "Each value is for one date and, optionally, one series (keyed by the columns a run "
+        "groups by), and carries its source and the moment it was published. Values are "
+        "appended, never rewritten: a correction is a new value with a later published_at, "
+        "so a backtest at any cutoff reads only what had been published by then. A "
+        "known-future driver holds its value until the next date that has one. Availability "
+        "is the share of the period the item was in stock, from 0 to 1."
+    ),
+)
+@audit_service.audited("driver", "publish", key="dataset_id")
+async def publish_drivers(
+    dataset_id: uuid.UUID, payload: DriverUpload, session: SessionDep, request: Request
+) -> DriverRecordedRead:
+    dataset = await dataset_service.get_dataset(session, dataset_id)
+    recorded = await driver_service.record(
+        session,
+        dataset.id,
+        payload.kind,
+        [
+            driver_service.Published(
+                name=value.name,
+                target_date=value.target_date,
+                value=value.value,
+                source=value.source,
+                published_at=value.published_at,
+                series=value.series,
+            )
+            for value in payload.values
+        ],
+    )
+    await session.commit()
+    audit_service.note(
+        request,
+        name=dataset.name,
+        kind=payload.kind.value,
+        drivers=sorted({value.name for value in payload.values}),
+        added=recorded.added,
+    )
+    return DriverRecordedRead.of(recorded)

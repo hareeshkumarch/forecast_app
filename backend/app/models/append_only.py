@@ -41,6 +41,7 @@ FROZEN_COLUMNS: dict[str, frozenset[str]] = {
     "model_candidates": frozenset({"*"}),
     "forecast_metrics": frozenset({"*"}),
     "actual_observations": frozenset({"*"}),
+    "driver_values": frozenset({"*"}),
     "dataset_versions": frozenset({"*"}),
 }
 

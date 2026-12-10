@@ -43,7 +43,14 @@ from app.forecasting.diagnostics import (
     minimum_history,
     profile_series,
 )
-from app.forecasting.drivers import DriverLink, DriverPanel, DriverSource, describe
+from app.forecasting.drivers import (
+    STOCKED_OUT_BELOW,
+    DriverLink,
+    DriverPanel,
+    DriverSource,
+    KnownFuture,
+    describe,
+)
 from app.forecasting.frequency import future_periods
 from app.forecasting.hierarchy import (
     Node,
@@ -63,7 +70,7 @@ from app.forecasting.models import (
     build_candidates,
     unavailable_models,
 )
-from app.forecasting.preparation import Preparation
+from app.forecasting.preparation import Preparation, impute_censored
 from app.forecasting.routing import BASELINE_MODELS, route
 from app.forecasting.scenarios import IntervalBands, build_intervals
 from app.forecasting.selection import (
@@ -104,6 +111,7 @@ class SegmentInput:
     values: list[float] = field(default_factory=list)
     key: dict[str, str] = field(default_factory=dict)
     counts: list[int] = field(default_factory=list)
+    stocked_out: list[bool] | None = None
 
 
 @dataclass(slots=True)
@@ -120,6 +128,8 @@ class ForecastInput:
     model_options: dict[str, object] | None = None
     quality: dict[str, object] = field(default_factory=dict)
     drivers: dict[str, list[float]] = field(default_factory=dict)
+    known_future: KnownFuture | None = None
+    stocked_out: list[bool] | None = None
     target_label: str = "the total"
     preparation: Preparation = field(default_factory=Preparation)
     aggregation: MeasureAggregation = MeasureAggregation.SUM
@@ -328,11 +338,23 @@ def _backtest_candidate(
         float,
         Preparation | None,
         FitBudget | None,
+        npt.NDArray[np.bool_] | None,
     ],
 ) -> BacktestResult:
-    kind, frequency, options, source, observed, periods, plan, weights, level, prepare, budget = (
-        args
-    )
+    (
+        kind,
+        frequency,
+        options,
+        source,
+        observed,
+        periods,
+        plan,
+        weights,
+        level,
+        prepare,
+        budget,
+        censored,
+    ) = args
     return run_backtest(
         _make_factory(kind, frequency, options, source),
         kind,
@@ -344,7 +366,18 @@ def _backtest_candidate(
         level,
         prepare=prepare,
         budget=budget,
+        censored=censored,
     )
+
+
+def censored_mask(stocked_out: list[bool] | None, size: int) -> npt.NDArray[np.bool_] | None:
+    if not stocked_out or len(stocked_out) != size or not any(stocked_out):
+        return None
+    return np.asarray(stocked_out, dtype=bool)
+
+
+def _scores(result: BacktestResult) -> dict[str, object]:
+    return {"wmape": _finite(result.wmape), "mase": _finite(result.mase), "folds": result.n_folds}
 
 
 def _columns_used(model: Forecaster, panel: DriverPanel) -> list[DriverLink]:
@@ -366,7 +399,13 @@ def run_forecast(
     payload: ForecastInput, progress_callback: ProgressCallback | None = None
 ) -> ForecastOutput:
     observed = np.asarray(payload.series.values, dtype=float)
-    values = payload.preparation.apply(observed)
+    censored = censored_mask(payload.stocked_out, observed.size)
+    recorded = payload.preparation.apply(observed)
+    values = (
+        payload.preparation.apply(impute_censored(observed, censored))
+        if censored is not None
+        else recorded
+    )
     periods = list(payload.series.periods)
     weights = (
         np.asarray(payload.series.weights, dtype=float)
@@ -395,6 +434,7 @@ def run_forecast(
         columns={name: np.asarray(column, dtype=float) for name, column in payload.drivers.items()},
         horizon=horizon,
         frequency=frequency,
+        known=payload.known_future,
     )
     with timings.measure(Stage.FEATURES):
         panel = source.panel_for(values, periods)
@@ -449,6 +489,7 @@ def run_forecast(
             payload.confidence_level,
             prepare=payload.preparation,
             budget=budget_for(kind),
+            censored=censored,
         )
 
     work = [
@@ -464,6 +505,7 @@ def run_forecast(
             payload.confidence_level,
             payload.preparation,
             budget_for(candidate.kind),
+            censored,
         )
         for candidate in candidates
     ]
@@ -549,6 +591,7 @@ def run_forecast(
                 weights,
                 payload.confidence_level,
                 prepare=payload.preparation,
+                censored=censored,
             )
         )
 
@@ -607,6 +650,7 @@ def run_forecast(
             payload.confidence_level,
             prepare=payload.preparation,
             budget=budget_for(winner_kind),
+            censored=censored,
         )
         if not challenger.failed:
             policies.append(challenger_plan.scheme)
@@ -616,7 +660,13 @@ def run_forecast(
                 training = challenger_plan
 
     start = training_start(training, values.size)
-    train_values = payload.preparation.apply(observed[start:]) if start else values
+    train_values = (
+        payload.preparation.apply(
+            impute_censored(observed[start:], None if censored is None else censored[start:])
+        )
+        if start
+        else values
+    )
     train_periods = periods[start:]
 
     if progress_callback is not None:
@@ -737,7 +787,7 @@ def run_forecast(
         "forecast_total": float(np.sum(point_forecast)),
         "best_case_total": float(np.sum(bands.best_case)),
         "worst_case_total": float(np.sum(bands.worst_case)),
-        "history_total": float(np.nansum(values)),
+        "history_total": float(np.nansum(recorded)),
         "backtest_folds": float(winner_result.n_folds),
         "seasonal_period": float(profile.seasonal_period),
         "seasonal_strength": round(profile.seasonal_strength * 100.0, 2),
@@ -791,12 +841,63 @@ def run_forecast(
         progress_callback("building_outputs", 1, 1, "Forecast outputs are ready to store.")
 
     leading = _columns_used(final_model, panel)
+    comparable = not used_fallback and winner_kind is not ModelKind.ENSEMBLE
+
+    def rerun(drivers: DriverSource, *, impute: bool = True) -> dict[str, object]:
+        return _scores(
+            run_backtest(
+                _make_factory(winner_kind, frequency, model_options, drivers, WindowFeatureCache()),
+                winner_kind,
+                observed,
+                periods,
+                training,
+                frequency,
+                weights,
+                payload.confidence_level,
+                prepare=payload.preparation,
+                censored=censored,
+                impute=impute,
+            )
+        )
+
+    planned_used = [link.name for link in leading if link.lag == 0]
+    planned_report = (
+        {
+            "requested": sorted(payload.known_future.vintages),
+            "offered": [link.name for link in panel.links if link.lag == 0],
+            "used": planned_used,
+            "versions": payload.known_future.versions,
+            "with": _scores(winner_result),
+            "without": rerun(source.without_known()) if planned_used and comparable else None,
+        }
+        if payload.known_future is not None
+        else None
+    )
+    stockout_report = (
+        {
+            "periods": int(censored.sum()),
+            "first": periods[int(np.flatnonzero(censored)[0])].isoformat(),
+            "last": periods[int(np.flatnonzero(censored)[-1])].isoformat(),
+            "below_availability": STOCKED_OUT_BELOW,
+            "imputed": _scores(winner_result),
+            "as_recorded": rerun(source, impute=False) if comparable else None,
+        }
+        if censored is not None
+        else None
+    )
+
     rationale = (
         selection.rationale if not used_fallback else f"{fallback_reason} {selection.rationale}"
     )
     lead_sentence = describe(leading, frequency, payload.target_label)
     if lead_sentence:
         rationale = f"{rationale} {lead_sentence}"
+    if censored is not None:
+        rationale = (
+            f"{rationale} {int(censored.sum())} period(s) were out of stock, so their sales "
+            "were read as a floor on demand rather than as demand, and no backtest was scored "
+            "on them."
+        )
     if changepoint_note:
         rationale = f"{rationale} {changepoint_note}"
     rationale = f"{rationale} {_training_note(training, policies, train_values.size, start)}"
@@ -809,7 +910,7 @@ def run_forecast(
         used_fallback=used_fallback,
         fallback_reason=fallback_reason,
         history_periods=periods,
-        history_values=[float(v) for v in values],
+        history_values=[float(v) for v in recorded],
         fitted_values=fitted,
         forecast_periods=forecast_index,
         point_forecast=[float(v) for v in point_forecast],
@@ -846,6 +947,8 @@ def run_forecast(
             "timings": timings.as_dict(),
             "interval_check": interval_check,
             "segment_settings": segment_settings.to_dict() if regions or categories else None,
+            **({"planned_drivers": planned_report} if planned_report else {}),
+            **({"stockouts": stockout_report} if stockout_report else {}),
         },
         regions=regions,
         categories=categories,
@@ -1270,6 +1373,7 @@ def fit_leaf(
     confidence_level: float,
     preparation: Preparation | None = None,
     settings: LeafSettings | None = None,
+    stocked_out: list[bool] | None = None,
 ) -> LeafFit:
     try:
         return _fit_leaf(
@@ -1282,6 +1386,7 @@ def fit_leaf(
             confidence_level,
             preparation,
             settings or LeafSettings(),
+            stocked_out,
         )
     except Exception as exc:
         logger.warning("Series %s failed to fit: %s", label, exc)
@@ -1298,10 +1403,12 @@ def _fit_leaf(
     confidence_level: float,
     preparation: Preparation | None,
     settings: LeafSettings,
+    stocked_out: list[bool] | None = None,
 ) -> LeafFit:
     prepare = preparation or Preparation()
     observed = np.asarray(values, dtype=float)
-    history = prepare.apply(observed)
+    censored = censored_mask(stocked_out, observed.size)
+    history = prepare.apply(impute_censored(observed, censored))
     calendar = list(periods)
 
     if history.size < 2 or history.size != len(calendar) or not np.any(np.isfinite(history)):
@@ -1332,6 +1439,7 @@ def _fit_leaf(
             None,
             confidence_level,
             prepare=prepare,
+            censored=censored,
         )
         for kind in settings.candidates
     ]
@@ -1348,7 +1456,13 @@ def _fit_leaf(
 
     kind = selection.winner.result.model
     start = training_start(plan, history.size)
-    window = prepare.apply(observed[start:]) if start else history
+    window = (
+        prepare.apply(
+            impute_censored(observed[start:], None if censored is None else censored[start:])
+        )
+        if start
+        else history
+    )
     try:
         model = _make_factory(kind, frequency, None)(window, calendar[start:])
         model.fit(window, calendar[start:])
@@ -1382,7 +1496,11 @@ def _fit_leaf(
         wmape=float(winning.wmape) if np.isfinite(winning.wmape) else None,
         mase=float(winning.mase) if np.isfinite(winning.mase) else None,
         folds=winning.n_folds,
-        selection={**settings.to_dict(), "metric_weights": weights},
+        selection={
+            **settings.to_dict(),
+            "metric_weights": weights,
+            **({"stocked_out_periods": int(censored.sum())} if censored is not None else {}),
+        },
     )
 
 
@@ -1436,6 +1554,7 @@ def forecast_grouped(
             max_folds,
             confidence_level,
             preparation,
+            stocked_out=leaf.stocked_out,
         )
         for leaf in leaves
     ]
@@ -1733,6 +1852,7 @@ def _forecast_segments(
             confidence_level,
             preparation,
             settings,
+            s.stocked_out,
         )
         for s in segments
     ]

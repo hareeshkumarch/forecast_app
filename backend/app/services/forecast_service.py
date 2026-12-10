@@ -30,6 +30,7 @@ from app.database.base import utcnow
 from app.database.session import session_scope
 from app.datasets import quality, queries
 from app.datasets.profiler import is_currency_like, natural_aggregation
+from app.forecasting.drivers import KnownFuture, Vintages, stocked_out
 from app.forecasting.engine import (
     RECONCILABLE_AGGREGATIONS,
     ForecastInput,
@@ -64,6 +65,7 @@ from app.models.entities import (
 from app.models.enums import (
     ColumnKind,
     ColumnRole,
+    DriverKind,
     ForecastFrequency,
     GapFill,
     IssueSeverity,
@@ -77,10 +79,12 @@ from app.models.enums import (
 from app.services import (
     audit_service,
     dataset_service,
+    driver_service,
     insight_service,
     job_runner,
     lineage_service,
 )
+from app.services.actuals_service import TOTAL_KEY
 from app.services.job_runner import ProgressEvent, as_utc, executors, publish_progress
 
 logger = get_logger(__name__)
@@ -100,6 +104,8 @@ class RunOverrides:
     outlier_mad_threshold: float | None = None
     complexity_penalty_scale: float | None = None
     driver_columns: list[str] | None = None
+    known_future_drivers: list[str] | None = None
+    availability_driver: str | None = None
     llm_provider: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
@@ -342,6 +348,8 @@ async def create_run(
     outlier_mad_threshold: float | None = None,
     complexity_penalty_scale: float | None = None,
     driver_columns: list[str] | None = None,
+    known_future_drivers: list[str] | None = None,
+    availability_driver: str | None = None,
     llm_provider: str | None = None,
     llm_api_key: str | None = None,
     llm_model: str | None = None,
@@ -399,6 +407,7 @@ async def create_run(
     )
     _require_combinable(resolved_aggregation, grain, region_column, category_column)
     _validated_drivers(driver_columns, kinds)
+    await _validated_published(session, dataset.id, known_future_drivers, availability_driver)
     _validated_models(candidate_models)
     resolved_horizon = _validated_horizon(
         resolved_horizon, dataset, resolved_frequency, requested=horizon is not None
@@ -428,6 +437,8 @@ async def create_run(
         outlier_mad_threshold=outlier_mad_threshold,
         complexity_penalty_scale=complexity_penalty_scale,
         driver_columns=driver_columns,
+        known_future_drivers=known_future_drivers,
+        availability_driver=availability_driver,
         llm_provider=llm_provider,
         llm_api_key=llm_api_key,
         llm_model=llm_model,
@@ -526,6 +537,8 @@ async def retry_run(
         outlier_mad_threshold=overrides.outlier_mad_threshold,
         complexity_penalty_scale=overrides.complexity_penalty_scale,
         driver_columns=overrides.driver_columns,
+        known_future_drivers=overrides.known_future_drivers,
+        availability_driver=overrides.availability_driver,
         llm_provider=overrides.llm_provider,
         llm_api_key=overrides.llm_api_key,
         llm_model=overrides.llm_model,
@@ -625,6 +638,32 @@ def _validated_drivers(driver_columns: list[str] | None, kinds: dict[str, Column
                     name for name, kind in kinds.items() if kind is ColumnKind.NUMERIC
                 )
             },
+        )
+
+
+async def _validated_published(
+    session: AsyncSession,
+    dataset_id: uuid.UUID,
+    known_future: list[str] | None,
+    availability: str | None,
+) -> None:
+    if not known_future and not availability:
+        return
+
+    recorded = await driver_service.kinds(session, dataset_id)
+    wanted = [
+        *((name, DriverKind.KNOWN_FUTURE) for name in known_future or []),
+        *([(availability, DriverKind.AVAILABILITY)] if availability else []),
+    ]
+    wrong = [
+        f"'{name}' ({kind.value.replace('_', '-')})"
+        for name, kind in wanted
+        if recorded.get(name) is not kind
+    ]
+    if wrong:
+        raise ValidationError(
+            f"{', '.join(wrong)} has not been published to this dataset as that kind of driver.",
+            detail={"published": {name: kind.value for name, kind in sorted(recorded.items())}},
         )
 
 
@@ -1287,9 +1326,29 @@ async def _execute(run_id: uuid.UUID) -> RunStatus:
         driver_candidates = _driver_candidates(run, dataset)
         pinned = await lineage_service.pinned_input(session, run)
         parquet_path = lineage_service.input_path(dataset, pinned)
+        overrides = RunOverrides.from_stored(run.options)
+        issued_at = as_utc(run.created_at)
+        known = await driver_service.known_future(
+            session, run.dataset_id, overrides.known_future_drivers or [], issued_at
+        )
+        availability = (
+            (
+                await driver_service.vintages(
+                    session,
+                    run.dataset_id,
+                    overrides.availability_driver,
+                    keys=[TOTAL_KEY],
+                    issued_at=issued_at,
+                )
+            ).get(TOTAL_KEY)
+            if overrides.availability_driver
+            else None
+        )
 
     await lineage_service.verify_input(parquet_path, pinned)
-    payload = await asyncio.to_thread(_build_payload, run, parquet_path, driver_candidates)
+    payload = await asyncio.to_thread(
+        _build_payload, run, parquet_path, driver_candidates, known, availability
+    )
 
     try:
         output: ForecastOutput = await executors.run_for(
@@ -1502,7 +1561,11 @@ def _driver_candidates(run: ForecastRun, dataset: Dataset) -> list[str]:
 
 
 def _build_payload(
-    run: ForecastRun, parquet_path: Path, driver_candidates: list[str] | None = None
+    run: ForecastRun,
+    parquet_path: Path,
+    driver_candidates: list[str] | None = None,
+    known: KnownFuture | None = None,
+    availability: Vintages | None = None,
 ) -> ForecastInput:
     series = queries.aggregate_series(
         parquet_path,
@@ -1570,6 +1633,10 @@ def _build_payload(
         series=SeriesInput(periods=periods, values=values, weights=weights),
         preparation=preparation,
         drivers=drivers,
+        known_future=known,
+        stocked_out=(
+            stocked_out(availability, as_utc(run.created_at), periods) if availability else None
+        ),
         target_label=run.target_column,
         quality={
             **report.as_dict(),

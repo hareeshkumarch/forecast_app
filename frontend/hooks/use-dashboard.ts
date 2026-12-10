@@ -72,6 +72,7 @@ const queryKeys = {
   datasetCoverage: (id: string) => ["datasets", id, "coverage"] as const,
   datasetVersions: (id: string) => ["datasets", id, "versions"] as const,
   actualsFeeds: (id: string) => ["datasets", id, "actuals-feeds"] as const,
+  datasetDrivers: (id: string) => ["datasets", id, "drivers"] as const,
   runs: (query: RunQuery = {}) => ["forecasts", "list", query] as const,
   allRuns: ["forecasts"] as const,
   run: (id: string) => ["forecasts", id] as const,
@@ -416,6 +417,14 @@ export function useActualsFeeds(datasetId: string | null | undefined) {
   return useQuery({
     queryKey: queryKeys.actualsFeeds(datasetId ?? "none"),
     queryFn: ({ signal }) => api.getActualsFeeds(datasetId as string, signal),
+    enabled: Boolean(datasetId),
+  });
+}
+
+export function useDatasetDrivers(datasetId: string | null | undefined) {
+  return useQuery({
+    queryKey: queryKeys.datasetDrivers(datasetId ?? "none"),
+    queryFn: ({ signal }) => api.getDatasetDrivers(datasetId as string, signal),
     enabled: Boolean(datasetId),
   });
 }

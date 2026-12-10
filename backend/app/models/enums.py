@@ -49,6 +49,11 @@ class PlanTrigger(StrEnum):
     NEW_DATA = "new_data"
 
 
+class DriverKind(StrEnum):
+    KNOWN_FUTURE = "known_future"
+    AVAILABILITY = "availability"
+
+
 class AlertKind(StrEnum):
     RUN_FAILED = "run_failed"
     STALE_INPUT = "stale_input"

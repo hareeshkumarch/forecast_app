@@ -28,6 +28,7 @@ import { Select, type SelectOption } from "@/components/ui/select";
 import {
   useCapabilities,
   useDataset,
+  useDatasetDrivers,
   useDatasetProfile,
   useDatasetQuality,
   useDatasets,
@@ -63,6 +64,7 @@ import type {
 
 const NONE = "__none__";
 const MAX_LEVELS = 4;
+const MAX_PLANS = 4;
 export const NO_REPEAT = "never";
 export const REPEAT_OPTIONS = [
   { value: NO_REPEAT, label: "Not on a schedule" },
@@ -257,6 +259,8 @@ export function ForecastModal() {
     runnableSelection.includes("prophet") &&
     availableModels.some((m) => m.model === "prophet");
   const [selectedDrivers, setSelectedDrivers] = useState<string[]>([]);
+  const [plannedDrivers, setPlannedDrivers] = useState<string[]>([]);
+  const [availabilityDriver, setAvailabilityDriver] = useState<string>(NONE);
   const [prophetCps, setProphetCps] = useState(0.05);
   const [prophetIw, setProphetIw] = useState(0.8);
   const [outlierMad, setOutlierMad] = useState(6.0);
@@ -266,6 +270,7 @@ export function ForecastModal() {
 
   const { data: dataset } = useDataset(datasetId || null);
   const { data: profile } = useDatasetProfile(datasetId || null);
+  const { data: published } = useDatasetDrivers(datasetId || null);
 
   const maxSeries = profile?.max_series;
   const effectiveSeriesLimit = Math.min(seriesLimit, maxSeries ?? seriesLimit);
@@ -344,6 +349,8 @@ export function ForecastModal() {
         (name) => numericNames.has(name) && name !== dataset.target_column,
       ),
     );
+    setPlannedDrivers([]);
+    setAvailabilityDriver(NONE);
     setWeightColumn(weight?.name ?? NONE);
     setTargetColumn(dataset.target_column ?? "");
     setExtraMeasures([]);
@@ -457,6 +464,8 @@ export function ForecastModal() {
       candidate_models:
         runnableSelection.length < availableModels.length ? runnableSelection : undefined,
       driver_columns: selectedDrivers.length > 0 ? selectedDrivers : undefined,
+      known_future_drivers: plannedDrivers.length > 0 ? plannedDrivers : undefined,
+      availability_driver: availabilityDriver === NONE ? undefined : availabilityDriver,
       prophet_changepoint_prior_scale: prophetCps !== 0.05 ? prophetCps : undefined,
       prophet_interval_width: prophetIw !== 0.8 ? prophetIw : undefined,
       outlier_mad_threshold: outlierMad !== 6.0 ? outlierMad : undefined,
@@ -554,6 +563,17 @@ export function ForecastModal() {
       (column) => column.role === "dimension" || savedKeys.includes(column.name),
     ) ?? [];
   const numerics = dataset?.columns.filter((column) => column.kind === "numeric") ?? [];
+  const plans = published?.filter((driver) => driver.kind === "known_future") ?? [];
+  const availabilityOptions: SelectOption[] = [
+    { value: NONE, label: "Not recorded", hint: "Every period counts as demand" },
+    ...(published ?? [])
+      .filter((driver) => driver.kind === "availability")
+      .map((driver) => ({
+        value: driver.name,
+        label: driver.name,
+        hint: `${driver.series} series, through ${driver.last_date}`,
+      })),
+  ];
   const blocked = quality.data?.blocked ?? false;
 
   const splits = levels;
@@ -1090,6 +1110,53 @@ export function ForecastModal() {
                     />
                   ))}
               </div>
+            </Section>
+          )}
+
+          {(plans.length > 0 || availabilityOptions.length > 1) && (
+            <Section title="Published plans" note="Optional">
+              <p className="mb-1.5 text-caption text-text-muted">
+                Prices, promotions and calendars published to this dataset. Each backtest reads
+                them as they stood when it was issued, and the run reports its score without
+                them too.
+              </p>
+              {plans.length > 0 && (
+                <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
+                  {plans.map((plan) => {
+                    const checked = plannedDrivers.includes(plan.name);
+                    return (
+                      <CheckRow
+                        key={plan.name}
+                        label={plan.name}
+                        hint={`${plan.versions} version(s) from ${plan.sources.join(", ")}`}
+                        checked={checked}
+                        disabled={!checked && plannedDrivers.length >= MAX_PLANS}
+                        onChange={(next) =>
+                          setPlannedDrivers(
+                            next
+                              ? [...plannedDrivers, plan.name]
+                              : plannedDrivers.filter((n) => n !== plan.name),
+                          )
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              )}
+              {availabilityOptions.length > 1 && (
+                <div className="mt-2 max-w-sm">
+                  <Field
+                    label="Stock availability"
+                    hint="Periods below 90% in stock are read as a floor on demand and not scored."
+                  >
+                    <Select
+                      value={availabilityDriver}
+                      onChange={setAvailabilityDriver}
+                      options={availabilityOptions}
+                    />
+                  </Field>
+                </div>
+              )}
             </Section>
           )}
 

@@ -97,6 +97,7 @@ class AccuracyReport:
     by_class: list[ClassAccuracy] = field(default_factory=list)
     coverage: list[dict[str, object]] = field(default_factory=list)
     value_add: ValueAdd | None = None
+    inputs: dict[str, object] = field(default_factory=dict)
     caveats: list[str] = field(default_factory=list)
 
     @property
@@ -117,6 +118,7 @@ class AccuracyReport:
             "coverage": self.coverage,
             "coverage_tolerance_pp": COVERAGE_TOLERANCE_PP,
             "forecast_value_add": self.value_add.as_dict() if self.value_add else None,
+            "inputs": dict(self.inputs),
             "caveats": list(self.caveats),
         }
 
@@ -373,6 +375,11 @@ async def build(session: AsyncSession, run_id: UUID) -> AccuracyReport | None:
         by_class=class_accuracy(delivered),
         coverage=coverage_rows(measured),
         value_add=value_add(candidates),
+        inputs={
+            key: diagnostics[key]
+            for key in ("planned_drivers", "stockouts")
+            if isinstance(diagnostics.get(key), dict)
+        },
     )
 
     if run.scored_at is None:
@@ -393,8 +400,23 @@ async def build(session: AsyncSession, run_id: UUID) -> AccuracyReport | None:
 
     report.caveats.extend(_coverage_caveats(measured, run.confidence_level))
     report.caveats.extend(_backtest_interval_caveats(diagnostics, run.confidence_level))
+    report.caveats.extend(_planned_driver_caveats(diagnostics))
 
     return report
+
+
+def _planned_driver_caveats(diagnostics: dict[str, object]) -> list[str]:
+    planned = diagnostics.get("planned_drivers")
+    if not isinstance(planned, dict):
+        return []
+    offered = set(planned.get("offered") or [])
+    missing = [name for name in planned.get("requested") or [] if name not in offered]
+    if not missing:
+        return []
+    return [
+        f"{', '.join(missing)} had no published value covering the whole history, or the history "
+        "was too short to spend a parameter on it, so no model could read it."
+    ]
 
 
 def _coverage_caveats(report: CoverageReport, nominal: float | None) -> list[str]:

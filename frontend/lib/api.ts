@@ -24,6 +24,7 @@ import type {
   ApiFeatures,
   CoverageResponse,
   ActualsFeed,
+  DatasetDriver,
   DatasetVersion,
   AccessRole,
   AccessStatus,
@@ -486,6 +487,9 @@ export const getDatasetVersions = (id: string, signal?: AbortSignal) =>
 export const getActualsFeeds = (id: string, signal?: AbortSignal) =>
   request<ActualsFeed[]>(`/api/datasets/${id}/actuals-feeds`, { signal });
 
+export const getDatasetDrivers = (id: string, signal?: AbortSignal) =>
+  request<DatasetDriver[]>(`/api/datasets/${id}/drivers`, { signal });
+
 export const getDatasetCoverage = (
   id: string,
   params: { max_series?: number; max_periods?: number } = {},
@@ -608,6 +612,8 @@ export type ForecastRunPayload = {
   outlier_mad_threshold?: number | null;
   complexity_penalty_scale?: number | null;
   driver_columns?: string[] | null;
+  known_future_drivers?: string[] | null;
+  availability_driver?: string | null;
 } & Partial<LlmRunFields>;
 
 export const startForecast = (payload: ForecastRunPayload) =>

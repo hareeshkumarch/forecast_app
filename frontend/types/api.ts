@@ -823,6 +823,19 @@ export interface ActualsFeed {
   sources: number;
 }
 
+export type DriverKind = "known_future" | "availability";
+
+export interface DatasetDriver {
+  name: string;
+  kind: DriverKind;
+  series: number;
+  first_date: string;
+  last_date: string;
+  versions: number;
+  latest_published_at: string;
+  sources: string[];
+}
+
 export interface Lineage {
   trained_on: DatasetVersionRef | null;
   actuals: ActualsFeed | null;

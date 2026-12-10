@@ -45,6 +45,22 @@ def fill_gaps(values: FloatArray, fill: GapFill) -> FloatArray:
     return array
 
 
+def impute_censored(values: FloatArray, censored: npt.NDArray[np.bool_] | None) -> FloatArray:
+    array = np.asarray(values, dtype=float).copy()
+    if censored is None or not np.any(censored):
+        return array
+
+    known = np.flatnonzero(~censored & np.isfinite(array))
+    if known.size == 0:
+        return array
+
+    holes = np.flatnonzero(censored)
+    estimate = np.interp(holes, known, array[known])
+    recorded = array[holes]
+    array[holes] = np.where(np.isfinite(recorded), np.maximum(recorded, estimate), estimate)
+    return array
+
+
 def winsorise(values: FloatArray, sigmas: float = OUTLIER_SIGMAS) -> FloatArray:
     array = np.asarray(values, dtype=float)
     finite = array[np.isfinite(array)]

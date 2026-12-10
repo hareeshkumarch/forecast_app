@@ -39,6 +39,7 @@ from app.models.enums import (
     ConnectorStatus,
     ConnectorType,
     DatasetStatus,
+    DriverKind,
     ExportFormat,
     ExportStatus,
     ForecastFrequency,
@@ -719,6 +720,36 @@ class ActualObservation(UUIDPrimaryKeyMixin, Base):
         Index("ix_actual_observations_revised", "feed_id", "revised_at"),
         Index("ix_actual_observations_dataset", "dataset_id"),
         Index("ix_actual_observations_source_dataset", "source_dataset_id"),
+    )
+
+
+class DriverValue(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "driver_values"
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    kind: Mapped[DriverKind] = mapped_column(_enum(DriverKind, "driver_kind"), nullable=False)
+    series_key: Mapped[str] = mapped_column(String(600), nullable=False, default="")
+    target_date: Mapped[date] = mapped_column(Date, nullable=False)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    source: Mapped[str] = mapped_column(String(300), nullable=False)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "dataset_id",
+            "name",
+            "series_key",
+            "target_date",
+            "published_at",
+            name="uq_driver_values_version",
+        ),
+        Index("ix_driver_values_lookup", "dataset_id", "name", "series_key"),
     )
 
 

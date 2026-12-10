@@ -88,6 +88,8 @@ class ForecastRunRequest(StrictModel):
     outlier_mad_threshold: float | None = Field(default=None, ge=1.0, le=20.0)
     complexity_penalty_scale: float | None = Field(default=None, ge=0.0, le=10.0)
     driver_columns: list[Identifier] | None = None
+    known_future_drivers: Annotated[list[Identifier], Field(max_length=4)] | None = None
+    availability_driver: Identifier | None = None
     llm_provider: Identifier | None = None
     llm_api_key: str | None = Field(default=None, max_length=512, repr=False)
     llm_model: Identifier | None = None
@@ -121,6 +123,8 @@ class ForecastRunRequest(StrictModel):
             "outlier_mad_threshold": self.outlier_mad_threshold,
             "complexity_penalty_scale": self.complexity_penalty_scale,
             "driver_columns": self.driver_columns,
+            "known_future_drivers": self.known_future_drivers,
+            "availability_driver": self.availability_driver,
             "llm_provider": self.llm_provider,
             "llm_api_key": self.llm_api_key,
             "llm_model": self.llm_model,

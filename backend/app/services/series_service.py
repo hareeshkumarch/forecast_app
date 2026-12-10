@@ -17,6 +17,7 @@ from app.core.numbers import finite, fit
 from app.database.session import session_scope
 from app.datasets import queries
 from app.datasets.queries import series_limit
+from app.forecasting.drivers import stocked_out
 from app.forecasting.engine import (
     LEAF_MODELS,
     LeafFit,
@@ -38,7 +39,7 @@ from app.models.enums import (
     RunStatus,
     SeriesStatus,
 )
-from app.services import job_runner, lineage_service
+from app.services import actuals_service, driver_service, job_runner, lineage_service
 from app.services.job_runner import ProgressEvent, executors, publish_progress
 from app.services.progress_relay import count_series, forget_series_count
 
@@ -126,6 +127,14 @@ async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
             overrides.complexity_penalty_scale,
         )
         total_only = _total_only(overrides)
+        issued_at = job_runner.as_utc(run.created_at)
+        availability = (
+            await driver_service.vintages(
+                session, run.dataset_id, overrides.availability_driver, issued_at=issued_at
+            )
+            if overrides.availability_driver
+            else {}
+        )
 
     leaves = await asyncio.to_thread(
         _aggregate_leaves,
@@ -137,6 +146,11 @@ async def plan_for(run_id: uuid.UUID) -> GroupedPlan | None:
         aggregation,
         max_series,
     )
+
+    for leaf in leaves:
+        recorded = availability.get(actuals_service.series_key(leaf.key))
+        if recorded is not None:
+            leaf.stocked_out = stocked_out(recorded, issued_at, leaf.periods)
 
     return GroupedPlan(
         leaves=leaves,
@@ -286,6 +300,7 @@ def fit_chunk(
             confidence_level,
             preparation,
             chosen,
+            payload.get("stocked_out"),
         ).to_dict()
         for payload in payloads
     ]
@@ -296,6 +311,7 @@ def _payload(leaf: SegmentInput) -> dict[str, Any]:
         "label": leaf.label,
         "periods": [period.isoformat() for period in leaf.periods],
         "values": [float(value) for value in leaf.values],
+        **({"stocked_out": leaf.stocked_out} if leaf.stocked_out else {}),
     }
 
 

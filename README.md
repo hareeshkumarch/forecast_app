@@ -309,6 +309,52 @@ A total that is negative or zero still gets a breakdown. Margin, net-of-returns
 and balance measures go below zero routinely, and dividing by the signed total
 used to discard every series under it and say nothing.
 
+### Plans and stockouts
+
+A column in the uploaded file can only lead the target, because next month's
+value is not in the file yet. A price, a promotion or an event calendar is
+different: it is decided before the month starts, so a forecast may read it,
+but only as it stood when that forecast was issued. Plans are published to a
+dataset on their own, one value per date and, optionally, per series, each
+with its source and the moment it was published:
+
+```bash
+curl -s -X POST http://localhost:8000/api/datasets/<id>/drivers \
+  -H 'Content-Type: application/json' \
+  -d '{"kind": "known_future", "values": [
+        {"name": "price", "target_date": "2027-01-01", "value": 9.5,
+         "source": "pricing plan v3", "published_at": "2026-11-20T09:00:00Z"}]}'
+```
+
+Nothing is overwritten. A correction is a new value with a later
+`published_at`. A different value for a version that already exists is refused
+with a 409, and so is a publication time that has not happened yet. Each
+backtest window then reads the plan as it had been published when that window
+closed, and the final forecast reads it as of the moment the run was created.
+A price cut decided in March therefore cannot make a January backtest look
+prescient. A plan holds its value until the next date it names. A run asks for
+plans by name (`known_future_drivers`), and SARIMAX and gradient boosting read
+them alongside the target. A plan with no value for the first period of
+history is not offered to them, and the accuracy report says so. A run reads
+the plan published for the whole dataset (no `series`). Per-series plans are
+stored and listed (`GET /api/datasets/{id}/drivers`), but the per-series models
+do not read drivers.
+
+Availability is published the same way with `"kind": "availability"`. It is
+the share of the period the item could be bought: 1 if it was always in stock,
+0 if it was out of stock throughout. A run that names one
+(`availability_driver`) treats a period below 0.9 as out of stock. What sold
+then is a floor on demand, not demand. Inside each training window it is
+raised to what the in-stock periods around it suggest, and no backtest is
+scored on it. History and totals still show what was recorded. In a grouped
+run each series reads its own availability, keyed by the columns it is grouped
+on (`"series": {"region": "Europe"}`), and records how many periods it treated
+that way.
+
+Neither effect is assumed. The run's diagnostics, and the `inputs` section of
+its accuracy report, give the winner's backtest score twice for each: with the
+plan and without it, and with stockouts imputed and on the sales as recorded.
+
 ### What it refuses
 
 A run that reports "completed" has to have done what it was asked, so the

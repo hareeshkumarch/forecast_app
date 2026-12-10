@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, time
 
 import numpy as np
 import numpy.typing as npt
 
-from app.forecasting.frequency import seasonal_period
+from app.forecasting.frequency import add_periods, seasonal_period
 from app.models.enums import ForecastFrequency
 
 FloatArray = npt.NDArray[np.float64]
@@ -16,6 +18,8 @@ OBSERVATIONS_PER_DRIVER = 20
 MAX_DRIVERS = 4
 
 MIN_ROWS_AFTER_LAG = 12
+
+STOCKED_OUT_BELOW = 0.9
 
 
 @dataclass(slots=True)
@@ -112,22 +116,33 @@ PERIOD_WORDS: dict[ForecastFrequency, tuple[str, str]] = {
 }
 
 
+def _listed(phrases: list[str]) -> str:
+    if len(phrases) == 1:
+        return phrases[0]
+    return ", ".join(phrases[:-1]) + f" and {phrases[-1]}"
+
+
 def describe(links: list[DriverLink], frequency: ForecastFrequency, target: str) -> str:
-    if not links:
-        return ""
-
     singular, plural = PERIOD_WORDS.get(frequency, ("period", "periods"))
+    leading = [
+        f"{link.name} from {link.lag} {singular if link.lag == 1 else plural} earlier"
+        for link in links
+        if link.lag > 0
+    ]
+    planned = [link.name for link in links if link.lag == 0]
 
-    def phrase(link: DriverLink) -> str:
-        unit = singular if link.lag == 1 else plural
-        return f"{link.name} from {link.lag} {unit} earlier"
-
-    if len(links) == 1:
-        listed = phrase(links[0])
-    else:
-        listed = ", ".join(phrase(link) for link in links[:-1]) + f" and {phrase(links[-1])}"
-
-    return f"It also read {listed}, which your history shows moving before {target} does."
+    sentences: list[str] = []
+    if leading:
+        sentences.append(
+            f"It also read {_listed(leading)}, which your history shows moving before "
+            f"{target} does."
+        )
+    if planned:
+        sentences.append(
+            f"It used the published {_listed(planned)} for every period it forecast, as known "
+            "when each forecast, and each backtest, was issued."
+        )
+    return " ".join(sentences)
 
 
 def _spearman(left: FloatArray, right: FloatArray) -> float:
@@ -219,22 +234,130 @@ def build_panel(
     )
 
 
+def issue_moment(period: date, frequency: ForecastFrequency) -> datetime:
+    return datetime.combine(add_periods(period, 1, frequency), time.min, tzinfo=UTC)
+
+
+@dataclass(slots=True, frozen=True)
+class Vintages:
+    published: tuple[datetime, ...]
+    dates: tuple[date, ...]
+    values: tuple[float, ...]
+
+    @classmethod
+    def of(cls, readings: Iterable[tuple[datetime, date, float]]) -> Vintages:
+        ordered = sorted(readings, key=lambda reading: (reading[0], reading[1]))
+        return cls(
+            published=tuple(reading[0] for reading in ordered),
+            dates=tuple(reading[1] for reading in ordered),
+            values=tuple(float(reading[2]) for reading in ordered),
+        )
+
+    @property
+    def versions(self) -> int:
+        return len(set(self.published))
+
+    def known(self, moment: datetime, periods: Sequence[date]) -> FloatArray:
+        latest: dict[date, float] = {}
+        for index in range(bisect_right(self.published, moment)):
+            latest[self.dates[index]] = self.values[index]
+        return np.array([latest.get(period, np.nan) for period in periods], dtype=float)
+
+    def held(self, moment: datetime, periods: Sequence[date]) -> FloatArray | None:
+        column = self.known(moment, periods)
+        if column.size == 0 or not np.isfinite(column[0]):
+            return None
+        for index in range(1, column.size):
+            if not np.isfinite(column[index]):
+                column[index] = column[index - 1]
+        return column
+
+
+def stocked_out(availability: Vintages, moment: datetime, periods: Sequence[date]) -> list[bool]:
+    share = availability.known(moment, periods)
+    return [bool(np.isfinite(value) and value < STOCKED_OUT_BELOW) for value in share]
+
+
+@dataclass(slots=True, frozen=True)
+class KnownFuture:
+    vintages: dict[str, Vintages]
+    issued_at: datetime
+
+    @property
+    def versions(self) -> int:
+        return len({moment for vintage in self.vintages.values() for moment in vintage.published})
+
+    def columns(
+        self,
+        window: Sequence[date],
+        horizon: int,
+        frequency: ForecastFrequency,
+        *,
+        latest: bool,
+    ) -> dict[str, FloatArray]:
+        moment = (
+            self.issued_at if latest else min(self.issued_at, issue_moment(window[-1], frequency))
+        )
+        span = [
+            *window,
+            *(add_periods(window[-1], step, frequency) for step in range(1, horizon + 1)),
+        ]
+        held = {name: vintage.held(moment, span) for name, vintage in self.vintages.items()}
+        return {name: column for name, column in held.items() if column is not None}
+
+
 @dataclass(slots=True)
 class DriverSource:
     periods: list[date]
     columns: dict[str, FloatArray]
     horizon: int
     frequency: ForecastFrequency
+    known: KnownFuture | None = None
     _at: dict[date, int] = field(init=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         self._at = {period: index for index, period in enumerate(self.periods)}
 
     def __bool__(self) -> bool:
-        return bool(self.columns)
+        return bool(self.columns) or self.known is not None
+
+    def without_known(self) -> DriverSource:
+        return DriverSource(self.periods, self.columns, self.horizon, self.frequency)
 
     def panel_for(self, target: FloatArray, window: list[date]) -> DriverPanel:
-        if not self.columns or not window:
+        if not window:
+            return DriverPanel()
+
+        discovered = self._discovered(target, window)
+        if self.known is None:
+            return discovered
+
+        planned = self.known.columns(
+            window, self.horizon, self.frequency, latest=window[-1] >= self.periods[-1]
+        )
+        target_change = np.diff(target, prepend=np.nan)
+        links = [
+            DriverLink(
+                name=name,
+                lag=0,
+                strength=_spearman(np.diff(column[: target.size], prepend=np.nan), target_change),
+            )
+            for name, column in planned.items()
+        ][: budget(target.size)]
+        kept = [link for link in discovered.links if link.name not in planned][
+            : max(0, budget(target.size) - len(links))
+        ]
+
+        return DriverPanel(
+            links=[*links, *kept],
+            series={
+                **{link.name: discovered.series[link.name] for link in kept},
+                **{link.name: planned[link.name] for link in links},
+            },
+        )
+
+    def _discovered(self, target: FloatArray, window: list[date]) -> DriverPanel:
+        if not self.columns:
             return DriverPanel()
 
         start = self._at.get(window[0])

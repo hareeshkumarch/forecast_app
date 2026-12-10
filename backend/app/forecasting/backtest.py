@@ -14,7 +14,7 @@ from app.core.logging import get_logger
 from app.forecasting.frequency import future_periods as make_future_periods
 from app.forecasting.metrics import evaluate, mase_scale, winkler
 from app.forecasting.models import Forecaster, converged
-from app.forecasting.preparation import Preparation
+from app.forecasting.preparation import Preparation, impute_censored
 from app.models.enums import ForecastFrequency, ModelKind
 
 FloatArray = npt.NDArray[np.float64]
@@ -250,6 +250,8 @@ def run_backtest(
     confidence_level: float = 0.8,
     prepare: Preparation | None = None,
     budget: FitBudget | None = None,
+    censored: npt.NDArray[np.bool_] | None = None,
+    impute: bool = True,
 ) -> BacktestResult:
     result = BacktestResult(
         model=model_kind, confidence_level=confidence_level, folds_planned=plan.n_folds
@@ -284,7 +286,10 @@ def run_backtest(
                 break
 
         train_start = training_start(plan, cut)
-        y_train = preparation.apply(y[train_start:cut])
+        window = y[train_start:cut]
+        if censored is not None and impute:
+            window = impute_censored(window, censored[train_start:cut])
+        y_train = preparation.apply(window)
         periods_train = periods[train_start:cut]
 
         test_end = min(cut + plan.horizon, len(y))
@@ -304,6 +309,8 @@ def run_backtest(
             continue
 
         observed = np.isfinite(y_test)
+        if censored is not None:
+            observed &= ~censored[cut:test_end]
         if not np.any(observed):
             result.folds_failed += 1
             if result.failure_reason is None:
