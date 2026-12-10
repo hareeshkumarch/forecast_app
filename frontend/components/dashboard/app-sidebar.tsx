@@ -128,14 +128,14 @@ function NavLink({
         "group relative flex h-10 items-center rounded-button px-2.5",
         "transition-colors duration-fast",
         active
-          ? "bg-surface-muted text-text-primary"
+          ? "bg-accent text-on-accent"
           : "text-text-secondary hover:bg-surface-muted/60 hover:text-text-primary",
       )}
     >
       <Icon
         className={cn(
           "h-4 w-4 shrink-0 transition-colors duration-fast",
-          active ? "text-accent" : "text-text-muted group-hover:text-text-secondary",
+          active ? "text-on-accent" : "text-text-muted group-hover:text-text-secondary",
         )}
         aria-hidden
       />
