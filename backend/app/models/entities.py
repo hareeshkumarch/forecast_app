@@ -34,6 +34,7 @@ from app.models.enums import (
     ActualsCheck,
     AlertKind,
     AlertSeverity,
+    ArtifactKind,
     ColumnKind,
     ColumnRole,
     ConnectorStatus,
@@ -753,6 +754,23 @@ class DriverValue(UUIDPrimaryKeyMixin, Base):
     )
 
 
+class Artifact(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "artifacts"
+
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[ArtifactKind] = mapped_column(_enum(ArtifactKind, "artifact_kind"), nullable=False)
+    suffix: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    object_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+    stored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (UniqueConstraint("digest", name="uq_artifacts_digest"),)
+
+
 class RegionalForecast(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "regional_forecasts"
 
@@ -922,6 +940,7 @@ class ExportJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     file_path: Mapped[str | None] = mapped_column(String(600))
     file_size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    content_sha256: Mapped[str | None] = mapped_column(String(64))
     row_count: Mapped[int] = mapped_column(Integer, default=0)
     error_message: Mapped[str | None] = mapped_column(Text)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

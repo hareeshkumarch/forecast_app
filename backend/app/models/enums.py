@@ -54,6 +54,11 @@ class DriverKind(StrEnum):
     AVAILABILITY = "availability"
 
 
+class ArtifactKind(StrEnum):
+    DATASET_VERSION = "dataset_version"
+    EXPORT = "export"
+
+
 class AlertKind(StrEnum):
     RUN_FAILED = "run_failed"
     STALE_INPUT = "stale_input"

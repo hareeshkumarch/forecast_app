@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import uuid
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
@@ -1301,6 +1302,124 @@ async def _remove_export_file(path: Path) -> None:
         logger.warning("Could not remove export %s", resolved, exc_info=True)
 
 
+@dataclass(slots=True, frozen=True)
+class RunInputs:
+    parquet_path: Path
+    pinned: lineage_service.PinnedInput | None
+    driver_candidates: list[str]
+    known: KnownFuture | None
+    availability: Vintages | None
+
+
+async def _inputs(session: AsyncSession, run: ForecastRun) -> RunInputs:
+    dataset = await dataset_service.get_dataset(session, run.dataset_id)
+    pinned = await lineage_service.pinned_input(session, run)
+    overrides = RunOverrides.from_stored(run.options)
+    issued_at = as_utc(run.created_at)
+    known = await driver_service.known_future(
+        session, run.dataset_id, overrides.known_future_drivers or [], issued_at
+    )
+    availability = (
+        (
+            await driver_service.vintages(
+                session,
+                run.dataset_id,
+                overrides.availability_driver,
+                keys=[TOTAL_KEY],
+                issued_at=issued_at,
+            )
+        ).get(TOTAL_KEY)
+        if overrides.availability_driver
+        else None
+    )
+    return RunInputs(
+        parquet_path=lineage_service.input_path(dataset, pinned),
+        pinned=pinned,
+        driver_candidates=_driver_candidates(run, dataset),
+        known=known,
+        availability=availability,
+    )
+
+
+async def _payload(run: ForecastRun, inputs: RunInputs) -> ForecastInput:
+    await lineage_service.verify_input(inputs.parquet_path, inputs.pinned)
+    return await asyncio.to_thread(
+        _build_payload,
+        run,
+        inputs.parquet_path,
+        inputs.driver_candidates,
+        inputs.known,
+        inputs.availability,
+    )
+
+
+REPRODUCTION_TOLERANCE = 1e-9
+
+
+@dataclass(slots=True, frozen=True)
+class Reproduction:
+    run_id: uuid.UUID
+    version: int
+    model: ModelKind | None
+    reproduced_model: ModelKind
+    periods: int
+    max_difference: float
+
+    @property
+    def matched(self) -> bool:
+        return self.model is self.reproduced_model and self.max_difference <= REPRODUCTION_TOLERANCE
+
+
+async def reproduce(session: AsyncSession, run_id: uuid.UUID) -> Reproduction:
+    run = await get_run(session, run_id)
+    if run.status is not RunStatus.COMPLETED:
+        raise ValidationError("Only a completed run can be reproduced.")
+    inputs = await _inputs(session, run)
+    if inputs.pinned is None:
+        raise ValidationError(
+            "This run was not pinned to a dataset version, so there is no fixed input to "
+            "reproduce it from."
+        )
+
+    stored = (
+        await session.execute(
+            select(ForecastPoint.forecast, ForecastPoint.lower_bound, ForecastPoint.upper_bound)
+            .where(
+                ForecastPoint.run_id == run.id,
+                ForecastPoint.series_id.is_(None),
+                ForecastPoint.kind == PointKind.FORECAST,
+            )
+            .order_by(ForecastPoint.period)
+        )
+    ).all()
+    output = await asyncio.to_thread(run_forecast, await _payload(run, inputs))
+    recomputed = list(
+        zip(output.point_forecast, output.lower_bound, output.upper_bound, strict=True)
+    )
+
+    difference = (
+        max(
+            (
+                abs(again - before) / max(1.0, abs(before))
+                for row, redone in zip(stored, recomputed, strict=True)
+                for before, again in zip(row, redone, strict=True)
+                if before is not None
+            ),
+            default=0.0,
+        )
+        if len(stored) == len(recomputed)
+        else math.inf
+    )
+    return Reproduction(
+        run_id=run.id,
+        version=inputs.pinned.number,
+        model=run.selected_model,
+        reproduced_model=output.selected_model,
+        periods=len(stored),
+        max_difference=difference,
+    )
+
+
 async def execute_run(run_id: uuid.UUID) -> RunStatus:
     attempt = await claim_attempt(run_id)
     if attempt is None:
@@ -1321,34 +1440,10 @@ async def _execute(run_id: uuid.UUID) -> RunStatus:
         run = await get_run_state(session, run_id)
         if not still_ours(run):
             return RunStatus.FAILED
-        dataset = await dataset_service.get_dataset(session, run.dataset_id)
         grouped = bool(run.group_by)
-        driver_candidates = _driver_candidates(run, dataset)
-        pinned = await lineage_service.pinned_input(session, run)
-        parquet_path = lineage_service.input_path(dataset, pinned)
-        overrides = RunOverrides.from_stored(run.options)
-        issued_at = as_utc(run.created_at)
-        known = await driver_service.known_future(
-            session, run.dataset_id, overrides.known_future_drivers or [], issued_at
-        )
-        availability = (
-            (
-                await driver_service.vintages(
-                    session,
-                    run.dataset_id,
-                    overrides.availability_driver,
-                    keys=[TOTAL_KEY],
-                    issued_at=issued_at,
-                )
-            ).get(TOTAL_KEY)
-            if overrides.availability_driver
-            else None
-        )
+        inputs = await _inputs(session, run)
 
-    await lineage_service.verify_input(parquet_path, pinned)
-    payload = await asyncio.to_thread(
-        _build_payload, run, parquet_path, driver_candidates, known, availability
-    )
+    payload = await _payload(run, inputs)
 
     try:
         output: ForecastOutput = await executors.run_for(

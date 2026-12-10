@@ -24,7 +24,7 @@ from app.models.entities import (
     DatasetVersion,
     ForecastRun,
 )
-from app.models.enums import ActualsCheck
+from app.models.enums import ActualsCheck, ArtifactKind
 
 CHUNK_BYTES = 1 << 20
 SHORT_DIGEST = 12
@@ -106,7 +106,14 @@ async def current_version(session: AsyncSession, dataset: Dataset) -> DatasetVer
             date_range_end=dataset.date_range_end,
         )
 
-    return await _settled(session, find, make)
+    version = await settled(session, find, make)
+
+    from app.services import artifact_service
+
+    await artifact_service.record(
+        session, Path(version.parquet_path), ArtifactKind.DATASET_VERSION, version.content_sha256
+    )
+    return version
 
 
 async def versions_of(session: AsyncSession, dataset_id: uuid.UUID) -> list[DatasetVersion]:
@@ -141,6 +148,10 @@ def input_path(dataset: Dataset, pinned: PinnedInput | None) -> Path:
 async def verify_input(path: Path, pinned: PinnedInput | None) -> None:
     if pinned is None:
         return
+    if not await file_exists(path):
+        from app.services import artifact_service
+
+        await artifact_service.restore(path, pinned.content_sha256)
     if not await file_exists(path):
         raise ForecastError(
             f"The stored file for version {pinned.number} this run was pinned to is gone. "
@@ -181,10 +192,10 @@ async def feed_for(session: AsyncSession, run: ForecastRun) -> ActualsFeed:
             aggregation=run.aggregation,
         )
 
-    return await _settled(session, find, make)
+    return await settled(session, find, make)
 
 
-async def _settled(
+async def settled(
     session: AsyncSession,
     find: Callable[[], Awaitable[Row | None]],
     make: Callable[[], Awaitable[Row]],

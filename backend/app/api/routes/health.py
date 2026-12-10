@@ -24,7 +24,7 @@ from app.forecasting.models import label_for
 from app.models.entities import ForecastRun
 from app.models.enums import ModelKind, RunStatus
 from app.schemas.common import StrictModel
-from app.services import capacity_service, retention_service
+from app.services import artifact_service, capacity_service, retention_service
 from app.services.job_runner import scheduler
 
 logger = get_logger(__name__)
@@ -350,6 +350,18 @@ class TableUsageRead(StrictModel):
     bytes: NonNegativeInt | None
 
 
+class ArtifactsRead(StrictModel):
+    bucket_configured: bool
+    recoverable: bool
+    referenced: NonNegativeInt
+    in_bucket: NonNegativeInt
+    pending: list[str]
+    untracked: list[str]
+    missing_locally: list[str]
+    unrecoverable: list[str]
+    released: NonNegativeInt
+
+
 class StorageRead(StrictModel):
     total_bytes: NonNegativeInt | None
     total_rows: NonNegativeInt
@@ -359,6 +371,7 @@ class StorageRead(StrictModel):
     retention_keep_runs: NonNegativeInt
     retention_older_than_days: NonNegativeInt
     prunable_runs: NonNegativeInt
+    artifacts: ArtifactsRead
 
 
 @router.get(
@@ -390,6 +403,7 @@ async def storage(
         retention_keep_runs=settings.retention_keep_runs,
         retention_older_than_days=settings.retention_run_days,
         prunable_runs=intended.would_remove + intended.remaining,
+        artifacts=ArtifactsRead.model_validate((await artifact_service.check(session)).as_dict()),
     )
 
 

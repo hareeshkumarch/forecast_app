@@ -37,6 +37,7 @@ from app.core.middleware import (
 from app.database.session import active_target, engine
 from app.insights.llm import llm_enabled
 from app.schemas.common import ErrorResponse
+from app.services.artifact_service import keeper as artifact_keeper
 from app.services.audit_service import DataAuditMiddleware
 from app.services.automation_service import automation_loop
 from app.services.forecast_service import release_held_attempts
@@ -60,6 +61,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     relay.start()
     broadcast.relay.start()
     retention_sweeper.start()
+    artifact_keeper.start()
     mail_sender.start()
     run_reconciler.start()
     sync_scheduler.start()
@@ -134,6 +136,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await relay.stop()
     await broadcast.relay.stop()
     await retention_sweeper.stop()
+    await artifact_keeper.stop()
     await mail_sender.stop()
     executors.shutdown()
     await engine.dispose()

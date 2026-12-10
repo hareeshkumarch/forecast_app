@@ -24,8 +24,8 @@ from app.models.entities import (
     ForecastSeries,
     RegionalForecast,
 )
-from app.models.enums import ActualsCheck, ExportFormat, ExportStatus, PointKind
-from app.services import forecast_service, lineage_service
+from app.models.enums import ActualsCheck, ArtifactKind, ExportFormat, ExportStatus, PointKind
+from app.services import artifact_service, forecast_service, lineage_service
 
 logger = get_logger(__name__)
 
@@ -67,8 +67,10 @@ async def create_export(
         job.status = ExportStatus.READY
         job.file_path = str(path)
         job.file_size_bytes = (await asyncio.to_thread(path.stat)).st_size
+        job.content_sha256 = await asyncio.to_thread(lineage_service.content_digest, path)
         job.row_count = len(rows)
         job.completed_at = utcnow()
+        await artifact_service.record(session, path, ArtifactKind.EXPORT, job.content_sha256)
     except Exception as exc:
         logger.exception("Export failed for run %s", run_id)
         job.status = ExportStatus.FAILED

@@ -67,6 +67,45 @@ def reset_client() -> None:
         _client = None
 
 
+MISSING_CODES = frozenset({"404", "NoSuchKey", "NotFound"})
+
+
+def _missing(exc: Exception) -> bool:
+    response = getattr(exc, "response", None)
+    code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
+    return str(code) in MISSING_CODES
+
+
+def put_bytes(key: str, body: bytes, content_type: str = "application/octet-stream") -> None:
+    _client_once().put_object(
+        Bucket=settings.storage_bucket, Key=key, Body=body, ContentType=content_type
+    )
+
+
+def get_bytes(key: str) -> bytes | None:
+    try:
+        response = _client_once().get_object(Bucket=settings.storage_bucket, Key=key)
+    except Exception as exc:
+        if _missing(exc):
+            return None
+        raise
+    return bytes(response["Body"].read())
+
+
+def exists(key: str) -> bool:
+    try:
+        _client_once().head_object(Bucket=settings.storage_bucket, Key=key)
+    except Exception as exc:
+        if _missing(exc):
+            return False
+        raise
+    return True
+
+
+def remove(key: str) -> None:
+    _client_once().delete_object(Bucket=settings.storage_bucket, Key=key)
+
+
 def _put(path: Path, key: str) -> None:
     body = path.read_bytes()
     _client_once().put_object(

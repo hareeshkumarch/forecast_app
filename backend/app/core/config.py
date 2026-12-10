@@ -104,6 +104,12 @@ class Settings(BaseSettings):
         default=3_600.0, ge=60.0, le=86_400.0, alias="RETENTION_INTERVAL_SECONDS"
     )
     retention_batch: int = Field(default=10, ge=1, le=1_000, alias="RETENTION_BATCH")
+    artifact_release_grace_days: int = Field(
+        default=35, ge=1, le=3_650, alias="ARTIFACT_RELEASE_GRACE_DAYS"
+    )
+    artifact_push_seconds: float = Field(
+        default=60.0, ge=5.0, le=86_400.0, alias="ARTIFACT_PUSH_SECONDS"
+    )
 
     metrics_enabled: bool = Field(default=True, alias="METRICS_ENABLED")
     metrics_token: str = Field(default="", alias="METRICS_TOKEN")

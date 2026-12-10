@@ -792,6 +792,50 @@ run the dashboard is showing, and any run a saved scenario refers to are never
 removed. Deletion goes through the same `delete_run` a person clicking delete
 uses, so a sweeper cannot leave behind what a hand-deletion would not.
 
+### Recovery — "can a new instance pick up where the lost one stopped?"
+
+The database is backed up; the disk next to it was not. A run pins the dataset
+version it read and an export is the file a customer was given, so a restored
+database that names files no disk holds can neither reproduce a forecast nor
+hand back what was issued. With `STORAGE_BUCKET` set, every dataset version and
+every issued export is copied to `artifacts/<sha256>` within
+`ARTIFACT_PUSH_SECONDS` of being made. The digest is the identifier
+(`sha256:…`, also sent as `X-Content-SHA256` beside `X-Export-Id` on every
+export), so the same bytes are stored once and a copy can never be mistaken
+for different bytes.
+
+The bucket and the database forget together. A copy nothing in the database
+refers to any more is marked released and deleted only after
+`ARTIFACT_RELEASE_GRACE_DAYS`; set that longer than the database's backup
+window, so a database restored from its oldest backup still finds every file it
+names. A copy that becomes referenced again — that restore — is reclaimed.
+
+`GET /api/health/storage` reports the same check as the drill below:
+`artifacts.recoverable` is true only when a bucket is configured and holds
+every file the database refers to.
+
+```bash
+# On the old instance, or any time: exit status 1 unless everything is copied
+python -m app.recovery check
+python -m app.recovery push
+```
+
+```bash
+# On the new instance: the restored database, the same STORAGE_* settings
+python -m app.recovery restore
+python -m app.recovery reproduce RUN_ID
+```
+
+`restore` fetches every referenced file this disk lacks and checks each against
+its digest before writing it. It never writes over a file that is there,
+so a version that changed under a pinned run is reported, not papered over.
+`reproduce` runs a completed forecast again from its pinned version and
+compares it with the points stored when it was issued; the engine is
+deterministic, so anything beyond a relative difference of 1e-9 fails it.
+Nothing has to be restored first: a run whose pinned version is missing fetches
+it before reading it, and `GET /api/exports/files/{export_id}` serves an issued
+export byte for byte, fetching it if it has to.
+
 ### Metrics — `GET /api/health/metrics`
 
 Prometheus text exposition, no dependency. Request counts and latency
