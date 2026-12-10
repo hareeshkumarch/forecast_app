@@ -177,10 +177,45 @@ def _pin_blas_threads() -> None:
             os.environ.setdefault(name, threads)
 
 
-def _adopt_channel(channel: Any) -> None:
+WARM_UP_FRAME = "warm_up"
+
+
+@dataclass(frozen=True, slots=True)
+class WarmUp:
+    pid: int
+    seconds: float
+    error: str | None = None
+
+
+def _adopt_channel(channel: Any, warm: bool = False) -> None:
     global _worker_channel
     _pin_blas_threads()
     _worker_channel = channel
+    if warm:
+        _report_warm_up(_warm_up())
+
+
+def _warm_up() -> WarmUp:
+    started = time.perf_counter()
+    error: str | None = None
+    try:
+        from app.forecasting.warmup import rehearse
+
+        rehearse()
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+    return WarmUp(os.getpid(), round(time.perf_counter() - started, 3), error)
+
+
+def _report_warm_up(report: WarmUp) -> None:
+    if _worker_channel is None:
+        return
+    try:
+        _worker_channel.put_nowait(
+            {WARM_UP_FRAME: {"pid": report.pid, "seconds": report.seconds, "error": report.error}}
+        )
+    except Exception:
+        logger.debug("Could not report this worker's warm-up", exc_info=True)
 
 
 def _deliver(payload: dict[str, Any]) -> None:
@@ -445,6 +480,7 @@ class ExecutorRegistry:
         self._executor: ProcessPoolExecutor | None = None
         self._channel: Any | None = None
         self._drain: threading.Thread | None = None
+        self.warmups: dict[int, WarmUp] = {}
 
     @property
     def inline(self) -> bool:
@@ -460,10 +496,38 @@ class ExecutorRegistry:
             max_workers=workers,
             mp_context=context,
             initializer=_adopt_channel,
-            initargs=(self._channel,),
+            initargs=(self._channel, settings.forecast_warmup),
         )
         logger.info("Started forecast process pool with %d worker(s).", workers)
         self.start_relay()
+        if settings.forecast_warmup:
+            self._warm(workers)
+
+    def _warm(self, workers: int) -> None:
+        self.warmups = {}
+        executor = self._executor
+        assert executor is not None
+        for _ in range(workers):
+            executor.submit(os.getpid)
+
+    def _receive(self, payload: dict[str, Any]) -> None:
+        if WARM_UP_FRAME in payload:
+            self._record_warm_up(WarmUp(**payload[WARM_UP_FRAME]))
+        else:
+            _deliver(payload)
+
+    def _record_warm_up(self, report: WarmUp) -> None:
+        self.warmups[report.pid] = report
+        if report.error:
+            logger.warning(
+                "Forecast worker %d could not finish warming up after %.2fs (%s); its first "
+                "forecast will load what it needs as it goes.",
+                report.pid,
+                report.seconds,
+                report.error,
+            )
+        else:
+            logger.info("Forecast worker %d warmed up in %.2fs.", report.pid, report.seconds)
 
     def start_relay(self) -> None:
         if self._channel is None or self._drain is not None:
@@ -484,7 +548,7 @@ class ExecutorRegistry:
                 if payload is _STOP:
                     return
                 try:
-                    loop.call_soon_threadsafe(_deliver, payload)
+                    loop.call_soon_threadsafe(self._receive, payload)
                 except RuntimeError:
                     return
 

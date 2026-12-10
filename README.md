@@ -500,6 +500,16 @@ a run records `requested_folds` beside the `folds` its history could hold.
 `FORECAST_WORKERS × FORECAST_MODEL_CONCURRENCY` close to the machine's available
 CPU cores; on a four-core host, `2 × 2` is the practical starting point.
 
+Each worker warms up as the pool starts (`FORECAST_WARMUP`, on by default): it
+loads the forecasting libraries and fits every model once on a small synthetic
+series, so the first real run does not pay for that. On a Linux test box with
+one worker, the first Fast run on 156 weekly points took 1.34 s from a cold
+pool and 0.27 s after the warm-up, the same as later runs. The warm-up costs
+about 2 s of background work and roughly 36 MB more memory per worker. A run
+submitted while a worker is still warming up waits for it to finish. Each
+worker's warm-up time is logged, and `/api/health/ready` reports how many
+workers are warm. `python -m benchmarks.warmup` repeats the comparison.
+
 ### Why the fourth run has not started
 
 Fitting is the one part of a run that needs a whole core, so `FORECAST_WORKERS`

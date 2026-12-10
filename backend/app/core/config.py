@@ -149,6 +149,7 @@ class Settings(BaseSettings):
     currency_symbol: str = "$"
 
     forecast_workers: int = 2
+    forecast_warmup: bool = True
     forecast_model_concurrency: int = Field(default=2, ge=1, le=8)
     forecast_blas_threads: int = Field(default=1, ge=1, le=64, alias="FORECAST_BLAS_THREADS")
     forecast_candidate_workers: int = Field(default=1, ge=1, le=8)

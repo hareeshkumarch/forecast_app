@@ -12,6 +12,7 @@ import pytest
 _STORAGE = Path(tempfile.mkdtemp(prefix="fp-tests-"))
 os.environ["STORAGE_ROOT"] = str(_STORAGE)
 os.environ["FORECAST_WORKERS"] = "1"
+os.environ["FORECAST_WARMUP"] = "false"
 os.environ["CREDENTIAL_SECRET_KEY"] = "test-key-not-a-real-secret"
 
 _SQLITE_DB: Path | None = None

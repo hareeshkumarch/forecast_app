@@ -25,7 +25,7 @@ from app.models.entities import ForecastRun
 from app.models.enums import ModelKind, RunStatus
 from app.schemas.common import StrictModel
 from app.services import artifact_service, capacity_service, retention_service
-from app.services.job_runner import scheduler
+from app.services.job_runner import executors, scheduler
 
 logger = get_logger(__name__)
 
@@ -209,9 +209,18 @@ def _workers_answering() -> int:
     return len(celery_app.control.ping(timeout=1.0) or [])
 
 
+def _pool_detail() -> str:
+    if not settings.forecast_warmup:
+        return "in-process pool"
+    warmed = executors.warmups.values()
+    failed = sum(1 for report in warmed if report.error)
+    detail = f"in-process pool, {len(warmed) - failed} of {settings.forecast_workers} warmed"
+    return f"{detail}, {failed} could not warm up" if failed else detail
+
+
 async def _worker_check() -> ReadinessCheckRead:
     if not settings.distributed:
-        return ReadinessCheckRead(name="workers", ok=True, detail="in-process pool")
+        return ReadinessCheckRead(name="workers", ok=True, detail=_pool_detail())
     try:
         answering = await asyncio.wait_for(
             asyncio.to_thread(_workers_answering), READINESS_TIMEOUT_SECONDS
