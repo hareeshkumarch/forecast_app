@@ -149,8 +149,8 @@ const RUN_MODELS: Record<Exclude<RunMode, "custom">, ModelKind[]> = {
 };
 
 const RUN_MODE_COPY: Record<Exclude<RunMode, "custom">, { label: string; hint: string; folds: number }> = {
-  fast: { label: "Fast", hint: "5 models · 3 checks", folds: 3 },
-  balanced: { label: "Balanced", hint: "8 models · 5 checks", folds: 5 },
+  fast: { label: "Fast", hint: "Up to 5 models · 3 checks", folds: 3 },
+  balanced: { label: "Balanced", hint: "Up to 8 models · 5 checks", folds: 5 },
   thorough: { label: "Thorough", hint: "All models · 8 checks", folds: 8 },
 };
 

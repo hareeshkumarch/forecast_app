@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 const FEATURES: { title: string; body: string; figure: ReactNode }[] = [
   {
     title: "Model selection",
-    body: "Ten candidate models compete on weeks they never saw. The lowest error wins, and every score stays on the page.",
+    body: "Statistical and machine-learning models compete on weeks they never saw. The lowest error wins, and every score stays on the page.",
     figure: <ModelBars />,
   },
   {
@@ -86,7 +86,7 @@ export function Landing() {
                   href={SIGN_UP}
                   className="group inline-flex min-h-11 items-center gap-2 rounded-button bg-accent px-5 text-[13px] text-on-accent transition-colors hover:bg-accent-hover fine:min-h-[38px]"
                 >
-                  Get started free
+                  Request access
                   <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
                 </Link>
               </div>
@@ -136,15 +136,15 @@ export function Landing() {
               Your demand isn&apos;t going to forecast itself.
             </h2>
             <p className="mx-auto mt-5 max-w-[40ch] text-[13px] leading-[1.6] text-text-secondary">
-              Two minutes to upload. No credit card. No sales call.
+              Request an account and an administrator approves it.
               <br />
-              Just better orders, starting now.
+              From there, two minutes to upload. No credit card. No sales call.
             </p>
             <Link
               href={SIGN_UP}
               className="group mt-10 inline-flex h-[46px] items-center gap-2 rounded-button border border-border-strong px-7 text-[13px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
             >
-              Start forecasting now
+              Request access
               <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
             </Link>
           </div>

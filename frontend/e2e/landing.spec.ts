@@ -32,11 +32,10 @@ test("the landing page is the root and the app has moved to /dashboard", async (
 test("every call to action opens sign in, on the right tab", async ({ page }) => {
   await page.goto("/");
 
-  for (const name of ["Get started free", "Start forecasting now", "Sign up"]) {
-    await expect(page.getByRole("link", { name }).first()).toHaveAttribute(
-      "href",
-      "/signin?mode=signup",
-    );
+  const requests = page.getByRole("link", { name: "Request access" });
+  await expect(requests).toHaveCount(2);
+  for (const link of [...(await requests.all()), page.getByRole("link", { name: "Sign up" })]) {
+    await expect(link).toHaveAttribute("href", "/signin?mode=signup");
   }
   await expect(page.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/signin");
 });
@@ -75,7 +74,7 @@ test("the header and primary call to action fit on the narrowest phones", async 
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
 
-  const cta = page.getByRole("link", { name: "Get started free" });
+  const cta = page.getByRole("link", { name: "Request access" }).first();
   await expect(cta).toBeVisible();
   expect(await cta.evaluate((node) => node.scrollHeight <= node.clientHeight)).toBe(true);
 
