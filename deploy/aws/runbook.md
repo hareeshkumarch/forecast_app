@@ -583,6 +583,89 @@ that looks hung for five minutes is normal.
 
 ---
 
+## Monitoring (Grafana Cloud)
+
+Logs, API health, the forecasts running right now, who started them, and who
+is signed in, on one Grafana dashboard. Admins reach it from **Monitoring** in
+the app's sidebar. Grafana Cloud's free tier covers this deployment: 50 GB of
+logs, 10k metric series, 14 days of history, 3 users. The only thing added to
+the instance is the Alloy collector, capped at 160 MB.
+
+### 1. A stack, and a token that can only write
+
+Sign up at grafana.com and create a stack in the region nearest the instance.
+In the Cloud portal, on the stack:
+
+- **Loki → Details**: note the URL (ending `/loki/api/v1/push`) and the User.
+- **Prometheus → Details**: note the Remote Write endpoint (ending
+  `/api/prom/push`) and the User.
+- **Access Policies → Create access policy** with the scopes `logs:write` and
+  `metrics:write`, then **Add token**. Note it; it is shown once.
+
+### 2. Start the collector
+
+In `/opt/forecast/.env` on the instance:
+
+```bash
+# alongside localdb if you use it: COMPOSE_PROFILES=localdb,monitoring
+COMPOSE_PROFILES=monitoring
+METRICS_TOKEN=            # openssl rand -hex 32, if it is still empty
+GRAFANA_CLOUD_LOKI_URL=https://logs-prod-XXX.grafana.net/loki/api/v1/push
+GRAFANA_CLOUD_LOKI_USER=123456
+GRAFANA_CLOUD_PROMETHEUS_URL=https://prometheus-prod-XX.grafana.net/api/prom/push
+GRAFANA_CLOUD_PROMETHEUS_USER=234567
+GRAFANA_CLOUD_TOKEN=glc_...
+```
+
+Then `sudo /opt/forecast/deploy/aws/update-backend.sh`. Check it is sending:
+
+```bash
+cd /opt/forecast && docker compose -f deploy/aws/docker-compose.prod.yml logs --tail 30 alloy
+```
+
+A `401` there is the token or a user id. In Grafana, **Explore → Logs** with
+`{job="forecast-hub"}` should show lines within a minute.
+
+### 3. A read-only database login
+
+The run, people and sync panels read Supabase directly. Open
+`deploy/grafana/readonly-role.sql`, replace the password with
+`openssl rand -hex 24`, and run it in **Supabase → SQL Editor**. The login can
+read only the columns the dashboard shows, in six tables, and nothing else.
+
+### 4. Load the dashboard
+
+In Grafana: **Administration → Users and access → Service accounts → Add
+service account** with the Admin role, then **Add service account token**.
+From any machine with Python 3:
+
+```bash
+GRAFANA_URL=https://<stack>.grafana.net \
+GRAFANA_TOKEN=glsa_... \
+GRAFANA_PG_HOST=aws-0-<region>.pooler.supabase.com:5432 \
+GRAFANA_PG_USER=grafana_reader.<project-ref> \
+GRAFANA_PG_PASSWORD=<the password from step 3> \
+python3 deploy/grafana/provision.py
+```
+
+The host is the **Session pooler** one from Supabase → **Connect**; the
+pooler wants the project ref after the user name. The script creates the
+database connection, a *Forecast Hub* folder and the dashboard, and prints the
+dashboard's link. Run it again after changing `deploy/grafana/dashboards/`;
+without the `GRAFANA_PG_*` variables it only refreshes the dashboards.
+
+### 5. The button in the app
+
+Set `NEXT_PUBLIC_GRAFANA_URL` to the printed link where the frontend is built:
+Vercel → Project → **Settings → Environment Variables** (Production), then
+redeploy; or prefix it to `deploy-frontend.sh` for the S3 build. Until it is
+set the button does not appear, and it only ever appears to administrators.
+
+The button is a shortcut, not the lock: Grafana asks for its own sign-in.
+Invite each administrator under **Administration → Users** in Grafana.
+
+---
+
 ## Adding a domain later
 
 Nothing above changes. Register the domain, request an ACM certificate **in

@@ -14,6 +14,9 @@
 #   memory limits, so nothing on the box can starve the API
 #   log rotation, so a long-running instance cannot fill its own disk
 #
+# And one optional service: `alloy`, under the `monitoring` profile, which
+# ships logs and metrics to Grafana Cloud. See "Monitoring" in the runbook.
+#
 # Two ways to run it, decided by whether SUPABASE_DB_URL is set in .env:
 #
 #   # Supabase is the store of record — nothing else to start
@@ -317,5 +320,43 @@ services:
     logging: *logging
     restart: unless-stopped
 
+  alloy:
+    # Only started with `monitoring` in COMPOSE_PROFILES. It reads the API's
+    # container logs through the Docker socket and scrapes /api/health/metrics
+    # over the compose network, then pushes both to Grafana Cloud. Nothing is
+    # published: Grafana Cloud is reached outbound, and the collector's own UI
+    # stays inside the container.
+    profiles: ["monitoring"]
+    image: grafana/alloy:v1.22.1
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    environment:
+      GRAFANA_CLOUD_LOKI_URL: ${GRAFANA_CLOUD_LOKI_URL:-}
+      GRAFANA_CLOUD_LOKI_USER: ${GRAFANA_CLOUD_LOKI_USER:-}
+      GRAFANA_CLOUD_PROMETHEUS_URL: ${GRAFANA_CLOUD_PROMETHEUS_URL:-}
+      GRAFANA_CLOUD_PROMETHEUS_USER: ${GRAFANA_CLOUD_PROMETHEUS_USER:-}
+      GRAFANA_CLOUD_TOKEN: ${GRAFANA_CLOUD_TOKEN:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Where each log stream was read up to, so a restart neither drops nor
+      # resends lines.
+      - alloy-data:/var/lib/alloy/data
+    depends_on:
+      - backend
+    deploy:
+      resources:
+        limits:
+          # Fits beside the API's 1400M on a 2 GB instance when Supabase is the
+          # store of record, which leaves the local Postgres's 512M unused.
+          memory: 160M
+    logging: *logging
+    restart: unless-stopped
+
 volumes:
   postgres-data:
+  alloy-data:

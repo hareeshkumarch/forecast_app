@@ -6,9 +6,11 @@ import {
   Activity,
   ChevronRight,
   Database,
+  ExternalLink,
   FileBarChart2,
   FileSpreadsheet,
   FlaskConical,
+  Gauge,
   LayoutDashboard,
   Layers,
   LogOut,
@@ -22,6 +24,7 @@ import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 
 import { WorkspaceSwitcher } from "@/components/dashboard/workspace-switcher";
+import { useCurrentUser } from "@/hooks/use-dashboard";
 import { MENU_CONTENT, MENU_ITEM } from "@/components/ui/primitives";
 import { signOut } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
@@ -29,7 +32,15 @@ import { useAuth } from "@/stores/auth-store";
 import { usePrefsStore } from "@/stores/prefs-store";
 import { useUiStore } from "@/stores/ui-store";
 
-const APP_NAV: { href: string; label: string; description: string; icon: LucideIcon }[] = [
+type NavItem = {
+  href: string;
+  label: string;
+  description: string;
+  icon: LucideIcon;
+  external?: boolean;
+};
+
+const APP_NAV: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", description: "Forecast overview", icon: LayoutDashboard },
   { href: "/series", label: "Series", description: "Triage by value at risk", icon: Layers },
   { href: "/datasets", label: "Data", description: "Files you have uploaded", icon: FileSpreadsheet },
@@ -40,6 +51,18 @@ const APP_NAV: { href: string; label: string; description: string; icon: LucideI
   { href: "/account", label: "Account", description: "You, and who else may sign in", icon: UserRound },
   { href: "/settings", label: "Settings", description: "Theme and providers", icon: Settings },
 ];
+
+const MONITORING_URL = process.env.NEXT_PUBLIC_GRAFANA_URL?.trim() ?? "";
+
+const MONITORING: NavItem | null = /^https?:\/\//i.test(MONITORING_URL)
+  ? {
+      href: MONITORING_URL,
+      label: "Monitoring",
+      description: "Logs, live runs and people, in Grafana",
+      icon: Gauge,
+      external: true,
+    }
+  : null;
 
 export type AppSection =
   | "dashboard"
@@ -116,27 +139,21 @@ function NavLink({
   collapsed,
   onNavigate,
 }: {
-  item: (typeof APP_NAV)[number];
+  item: NavItem;
   active: boolean;
   collapsed: boolean;
   onNavigate: () => void;
 }) {
   const Icon = item.icon;
-
-  const link = (
-    <Link
-      href={item.href}
-      onClick={onNavigate}
-      aria-current={active ? "page" : undefined}
-      aria-label={item.label}
-      className={cn(
-        "group relative flex h-10 items-center rounded-button px-2.5",
-        "transition-colors duration-fast",
-        active
-          ? "bg-accent text-on-accent"
-          : "text-text-secondary hover:bg-surface-muted/60 hover:text-text-primary",
-      )}
-    >
+  const className = cn(
+    "group relative flex h-10 items-center rounded-button px-2.5",
+    "transition-colors duration-fast",
+    active
+      ? "bg-accent text-on-accent"
+      : "text-text-secondary hover:bg-surface-muted/60 hover:text-text-primary",
+  );
+  const content = (
+    <>
       <Icon
         className={cn(
           "h-4 w-4 shrink-0 transition-colors duration-fast",
@@ -148,12 +165,36 @@ function NavLink({
       <span
         aria-hidden={collapsed || undefined}
         className={cn(
-          "absolute left-[38px] right-2.5 truncate text-body font-medium",
+          "absolute left-[38px] right-2.5 flex items-center gap-1.5 truncate text-body font-medium",
           labelFade(collapsed),
         )}
       >
         {item.label}
+        {item.external ? <ExternalLink className="size-3 shrink-0 text-text-muted" aria-hidden /> : null}
       </span>
+    </>
+  );
+
+  const link = item.external ? (
+    <a
+      href={item.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={onNavigate}
+      aria-label={`${item.label} (opens in a new tab)`}
+      className={className}
+    >
+      {content}
+    </a>
+  ) : (
+    <Link
+      href={item.href}
+      onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
+      aria-label={item.label}
+      className={className}
+    >
+      {content}
     </Link>
   );
 
@@ -261,6 +302,8 @@ export function AppSidebarBody({
   const pathname = usePathname();
   const closeRail = useUiStore((state) => state.closeRail);
   const setCommandOpen = useUiStore((state) => state.setCommandOpen);
+  const { data: me } = useCurrentUser();
+  const monitoring = MONITORING && (me?.is_admin || me?.authenticated === false) ? MONITORING : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col pb-3">
@@ -341,6 +384,9 @@ export function AppSidebarBody({
               onNavigate={closeRail}
             />
           ))}
+          {monitoring ? (
+            <NavLink item={monitoring} active={false} collapsed={collapsed} onNavigate={closeRail} />
+          ) : null}
         </ul>
       </nav>
 

@@ -274,4 +274,6 @@ that change the number.
 | `aws-costs.md` | What it costs per month, how long $100 lasts, and how to make it last longer. |
 | `runbook.md` | The click-by-click and CLI setup, in order. |
 | `finish-cloudfront.sh` | The distribution, the bucket policy and the security-group rule, split out because a new account cannot create CloudFront resources until AWS verifies it. Idempotent. |
+| `alloy/config.alloy` | The Grafana Alloy collector's settings: the API's logs to Grafana Cloud Loki, `/api/health/metrics` to Grafana Cloud Prometheus. Only runs under the `monitoring` profile. |
+| `../grafana/` | The Grafana dashboard, the read-only database login it reads through, and the script that loads both. See *Monitoring* in `runbook.md`. |
 | `point-vercel-at-cloudfront.sh` | Moves `frontend/vercel.json`'s rewrites off the instance's public hostname and onto the distribution, after checking the distribution is Deployed and its `/api/health` answers. |
