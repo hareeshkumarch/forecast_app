@@ -13,12 +13,13 @@ import numpy as np
 from app.core.config import settings
 from app.forecasting.availability import prophet_availability
 from app.forecasting.engine import ForecastInput, SeriesInput, run_forecast
-from app.models.enums import ForecastFrequency
+from app.models.enums import ForecastFrequency, ModelKind
 
 SEED = 20261209
 DAYS = 3 * 365
 HORIZON = 28
 HARDWARE_CLASS = "4 vCPU / 16 GB x86-64 (a standard GitHub-hosted ubuntu-latest runner)"
+MEMBERS_NOTE = "sum of its members' fits, not its own"
 
 
 def daily_series() -> tuple[list[date], list[float]]:
@@ -77,6 +78,7 @@ def run() -> dict[str, object]:
                 "folds_failed": row["folds_failed"],
                 "folds_unconverged": row["folds_unconverged"],
                 "stopped_by_budget": row["stopped_by_budget"],
+                "seconds_are_members_total": row["model"] == ModelKind.ENSEMBLE.value,
             }
             for row in output.candidates
         ],
@@ -105,10 +107,12 @@ def _render(report: dict[str, object]) -> str:
     candidates = report["candidates"]
     assert isinstance(candidates, list)
     for row in candidates:
+        stopped = "yes" if row["stopped_by_budget"] else ""
+        note = f"{stopped:3}  {MEMBERS_NOTE}" if row["seconds_are_members_total"] else stopped
         lines.append(
             f"{row['model']:20} {row['fit_seconds']:8.2f} "
             f"{row['folds']:>3}/{row['folds_planned']:<3} {row['folds_failed']:7} "
-            f"{row['folds_unconverged']:7}  {'yes' if row['stopped_by_budget'] else ''}"
+            f"{row['folds_unconverged']:7}  {note}"
         )
     lines += [
         "",
