@@ -1,6 +1,6 @@
 {
   "uid": "forecast-hub-ops",
-  "title": "Forecast Hub — Operations",
+  "title": "Forecast Hub Operations",
   "description": "What is running, who is running it, how the API is holding up, and the server log.",
   "tags": [
     "forecast-hub"
