@@ -16,11 +16,24 @@ import {
   X,
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
 import { BatchProgress } from "@/components/dashboard/batch-progress";
 import { DataQualityPanel } from "@/components/dashboard/data-quality-panel";
 import { useActiveForecastProgress } from "@/components/dashboard/forecast-run-watcher";
+import {
+  INITIAL_RUN_FORM,
+  NONE,
+  NO_REPEAT,
+  PLAIN,
+  RUN_MODE_COPY,
+  runFormReducer,
+  runSettings,
+  toggled,
+  type MetricFocus,
+  type RunForm,
+  type RunPreset,
+} from "@/components/dashboard/run-form";
 import { Modal } from "@/components/ui/modal";
 import { Button, Field, InlineError, Input } from "@/components/ui/primitives";
 import { providerMark } from "@/components/ui/provider-logo";
@@ -46,14 +59,13 @@ import {
   useElapsed,
   type ForecastProgress,
 } from "@/hooks/use-forecast-progress";
-import { MAX_GROUPING_DEPTH, type ForecastBatchPayload } from "@/lib/api";
+import { MAX_GROUPING_DEPTH } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { humanizeModel } from "@/lib/format";
 import { PROVIDERS, llmRunFields, loadLlmConfig } from "@/lib/llm-config";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 import type {
-  DatasetDetail,
   ForecastFrequency,
   GapFill,
   MeasureAggregation,
@@ -62,9 +74,7 @@ import type {
   OutlierTreatment,
 } from "@/types/api";
 
-const NONE = "__none__";
 const MAX_PLANS = 4;
-export const NO_REPEAT = "never";
 export const REPEAT_OPTIONS = [
   { value: NO_REPEAT, label: "Not on a schedule" },
   { value: "60", label: "Hourly" },
@@ -73,8 +83,6 @@ export const REPEAT_OPTIONS = [
   { value: "10080", label: "Weekly" },
   { value: "43200", label: "Every 30 days" },
 ];
-
-const PLAIN = "__plain__";
 
 const FREQUENCIES: SelectOption<ForecastFrequency>[] = [
   { value: "daily", label: "Daily", hint: "One point per day" },
@@ -104,55 +112,12 @@ const OUTLIER_TREATMENTS: SelectOption<OutlierTreatment>[] = [
   { value: "winsorise", label: "Damp extremes", hint: "Pull one-off spikes toward the range" },
 ];
 
-type MetricFocus = "balanced" | "wmape" | "smape" | "rmse";
-type RunMode = "fast" | "balanced" | "thorough" | "custom";
-
 const METRIC_FOCUS: SelectOption<MetricFocus>[] = [
   { value: "balanced", label: "Balanced", hint: "wMAPE 50 · sMAPE 30 · RMSE 20" },
   { value: "wmape", label: "Weighted MAPE", hint: "Favours accuracy on high-volume periods" },
   { value: "smape", label: "Symmetric MAPE", hint: "Treats over- and under-forecasting alike" },
   { value: "rmse", label: "RMSE", hint: "Punishes large misses hardest" },
 ];
-
-const METRIC_WEIGHTS: Record<Exclude<MetricFocus, "balanced">, Record<string, number>> = {
-  wmape: { wmape: 0.7, smape: 0.2, rmse: 0.1 },
-  smape: { wmape: 0.2, smape: 0.7, rmse: 0.1 },
-  rmse: { wmape: 0.2, smape: 0.1, rmse: 0.7 },
-};
-
-const ALL_MODELS: { value: ModelKind; label: string }[] = [
-  { value: "naive", label: "Naive" },
-  { value: "seasonal_naive", label: "Seasonal Naive" },
-  { value: "holt_winters", label: "Holt-Winters" },
-  { value: "ets", label: "Auto-ETS" },
-  { value: "theta", label: "Theta" },
-  { value: "croston", label: "Croston (Intermittent)" },
-  { value: "sarimax", label: "SARIMAX" },
-  { value: "prophet", label: "Prophet" },
-  { value: "gradient_boosting", label: "Gradient Boosting" },
-  { value: "ensemble", label: "Ensemble" },
-];
-
-const RUN_MODELS: Record<Exclude<RunMode, "custom">, ModelKind[]> = {
-  fast: ["naive", "seasonal_naive", "ets", "theta", "croston"],
-  balanced: [
-    "naive",
-    "seasonal_naive",
-    "holt_winters",
-    "ets",
-    "theta",
-    "croston",
-    "sarimax",
-    "gradient_boosting",
-  ],
-  thorough: ALL_MODELS.map((model) => model.value),
-};
-
-const RUN_MODE_COPY: Record<Exclude<RunMode, "custom">, { label: string; hint: string; folds: number }> = {
-  fast: { label: "Fast", hint: "Up to 5 models · 3 checks", folds: 3 },
-  balanced: { label: "Balanced", hint: "Up to 8 models · 5 checks", folds: 5 },
-  thorough: { label: "Thorough", hint: "All models · 8 checks", folds: 8 },
-};
 
 const MODEL_NOTES: Partial<Record<ModelKind, string>> = {
   prophet: "slower",
@@ -191,47 +156,55 @@ export function ForecastModal() {
   const { data: batch } = useForecastBatch(batchId);
   const cancelMutation = useCancelForecastRun();
 
-  const [datasetId, setDatasetId] = useState("");
-  const [name, setName] = useState("");
-  const [frequency, setFrequency] = useState<ForecastFrequency>("monthly");
-  const [horizon, setHorizon] = useState(6);
-  const [confidence, setConfidence] = useState(80);
-  const [targetColumn, setTargetColumn] = useState("");
-  const [extraMeasures, setExtraMeasures] = useState<string[]>([]);
-  const [measureAggregations, setMeasureAggregations] = useState<
-    Record<string, MeasureAggregation>
-  >({});
-  const [units, setUnits] = useState<Record<string, string>>({});
-  const [levels, setLevels] = useState<string[]>([]);
+  const [form, dispatch] = useReducer(runFormReducer, INITIAL_RUN_FORM);
+  const {
+    datasetId,
+    name,
+    frequency,
+    horizon,
+    confidence,
+    targetColumn,
+    extraMeasures,
+    measureAggregations,
+    units,
+    levels,
+    forecastEach,
+    weightColumn,
+    aggregation,
+    gapFill,
+    outlierTreatment,
+    repeatEvery,
+    repeatOnNewData,
+    llmProvider,
+    maxFolds,
+    seriesLimit,
+    metricFocus,
+    gbmDepth,
+    autoTuneGbm,
+    gbmLearningRate,
+    runMode,
+    selectedModels,
+    selectedDrivers,
+    plannedDrivers,
+    availabilityDriver,
+    prophetCps,
+    outlierMad,
+    penaltyScale,
+  } = form;
+  const patch = (changes: Partial<RunForm>) => dispatch({ type: "patch", changes });
 
-  const [forecastEach, setForecastEach] = useState(false);
-  const [weightColumn, setWeightColumn] = useState(NONE);
-  const [aggregation, setAggregation] = useState<MeasureAggregation>("sum");
-  const [gapFill, setGapFill] = useState<GapFill>("auto");
-  const [outlierTreatment, setOutlierTreatment] = useState<OutlierTreatment>("none");
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [repeatEvery, setRepeatEvery] = useState(NO_REPEAT);
-  const [repeatOnNewData, setRepeatOnNewData] = useState(false);
-
-  const [llmProvider, setLlmProvider] = useState<string>(PLAIN);
   const [hasKey, setHasKey] = useState(false);
 
   useEffect(() => {
     const config = loadLlmConfig();
     const configured = Boolean(config.apiKey.trim());
     setHasKey(configured);
-    setLlmProvider(configured ? config.provider : PLAIN);
+    dispatch({ type: "patch", changes: { llmProvider: configured ? config.provider : PLAIN } });
   }, []);
 
   const providerLabel =
     PROVIDERS.find((provider) => provider.value === llmProvider)?.label ?? llmProvider;
-  const [maxFolds, setMaxFolds] = useState(3);
-  const [seriesLimit, setSeriesLimit] = useState(500);
-  const [metricFocus, setMetricFocus] = useState<MetricFocus>("balanced");
-  const [gbmDepth, setGbmDepth] = useState(3);
-  const [autoTuneGbm, setAutoTuneGbm] = useState(true);
-  const [gbmLearningRate, setGbmLearningRate] = useState(0.06);
-  const [runMode, setRunMode] = useState<RunMode>("fast");
   const { data: capabilities } = useCapabilities();
 
   const models = useMemo<ModelCapability[]>(
@@ -241,13 +214,16 @@ export function ForecastModal() {
   const availableModels = useMemo(() => models.filter((m) => m.available), [models]);
   const blockedModels = useMemo(() => models.filter((m) => !m.available), [models]);
 
-  const [selectedModels, setSelectedModels] = useState<ModelKind[]>(RUN_MODELS.fast);
-
   const seededModels = useRef(false);
   useEffect(() => {
     if (!capabilities || seededModels.current) return;
     seededModels.current = true;
-    setSelectedModels(capabilities.models.filter((m) => m.available).map((m) => m.model));
+    dispatch({
+      type: "patch",
+      changes: {
+        selectedModels: capabilities.models.filter((m) => m.available).map((m) => m.model),
+      },
+    });
   }, [capabilities]);
 
   const runnableSelection = useMemo(
@@ -257,12 +233,6 @@ export function ForecastModal() {
   const prophetSelected =
     runnableSelection.includes("prophet") &&
     availableModels.some((m) => m.model === "prophet");
-  const [selectedDrivers, setSelectedDrivers] = useState<string[]>([]);
-  const [plannedDrivers, setPlannedDrivers] = useState<string[]>([]);
-  const [availabilityDriver, setAvailabilityDriver] = useState<string>(NONE);
-  const [prophetCps, setProphetCps] = useState(0.05);
-  const [outlierMad, setOutlierMad] = useState(6.0);
-  const [penaltyScale, setPenaltyScale] = useState(1.0);
   const [error, setError] = useState<string | null>(null);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
@@ -296,7 +266,7 @@ export function ForecastModal() {
     if (seeded.current) return;
 
     if (targetDatasetId) {
-      setDatasetId(targetDatasetId);
+      dispatch({ type: "patch", changes: { datasetId: targetDatasetId } });
       seeded.current = true;
       return;
     }
@@ -306,98 +276,17 @@ export function ForecastModal() {
     }
     const first = datasets?.rows[0];
     if (first) {
-      setDatasetId(first.id);
+      dispatch({ type: "patch", changes: { datasetId: first.id } });
       seeded.current = true;
     }
   }, [open, targetDatasetId, datasets, datasetId]);
 
   useEffect(() => {
-    if (!dataset) return;
-    setName(`${dataset.name} forecast`);
-    setFrequency(dataset.frequency ?? "monthly");
-    setHorizon(dataset.horizon ?? 6);
-
-    const dimensions = dataset.columns.filter((column) => column.role === "dimension");
-    const region = dimensions.find((column) =>
-      /region|country|market|territory|geo/i.test(column.name),
-    );
-    const category = dimensions.find(
-      (column) => column !== region && /categ|product|segment|sku|brand/i.test(column.name),
-    );
-    const weight = dataset.columns.find((column) => column.role === "weight");
-
-    const names = new Set(dataset.columns.map((column) => column.name));
-    const numericNames = new Set(
-      dataset.columns.filter((column) => column.kind === "numeric").map((column) => column.name),
-    );
-    const saved = dataset.run_defaults;
-    const savedLevels = (saved?.group_by ?? [])
-      .filter((name) => names.has(name) && name !== dataset.target_column);
-
-    const first = region?.name ?? dimensions[0]?.name;
-    const second = [category, ...dimensions].find((column) => column && column.name !== first)?.name;
-    setLevels(
-      savedLevels.length > 0
-        ? savedLevels
-        : [first, second].filter((name): name is string => Boolean(name)),
-    );
-    setForecastEach(savedLevels.length > 0);
-    setSelectedDrivers(
-      (saved?.drivers ?? []).filter(
-        (name) => numericNames.has(name) && name !== dataset.target_column,
-      ),
-    );
-    setPlannedDrivers([]);
-    setAvailabilityDriver(NONE);
-    setWeightColumn(weight?.name ?? NONE);
-    setTargetColumn(dataset.target_column ?? "");
-    setExtraMeasures([]);
-    setAggregation(savedAggregation(dataset, dataset.target_column));
+    if (dataset) dispatch({ type: "dataset", dataset });
   }, [dataset]);
 
-  function chooseTarget(next: string) {
-    setTargetColumn(next);
-    setExtraMeasures((current) => current.filter((name) => name !== next));
-    setAggregation(savedAggregation(dataset, next));
-    setLevels((current) => current.filter((name) => name !== next));
-    setSelectedDrivers((drivers) => drivers.filter((name) => name !== next));
-    setWeightColumn((weight) => (weight === next ? NONE : weight));
-  }
-
-  function toggleMeasure(name: string) {
-    if (extraMeasures.includes(name)) {
-      setExtraMeasures(extraMeasures.filter((item) => item !== name));
-      return;
-    }
-    setExtraMeasures([...extraMeasures, name]);
-    setMeasureAggregations((current) => ({
-      ...current,
-      [name]: current[name] ?? savedAggregation(dataset, name),
-    }));
-    setLevels((current) => current.filter((item) => item !== name));
-    setSelectedDrivers((drivers) => drivers.filter((item) => item !== name));
-    setWeightColumn((weight) => (weight === name ? NONE : weight));
-  }
-
-  function setLevel(index: number, next: string) {
-    setLevels((current) =>
-      next === NONE
-        ? current.filter((_, position) => position !== index)
-        : current.map((name, position) => (position === index ? next : name)),
-    );
-  }
-
-  function raiseLevel(index: number) {
-    setLevels((current) => [
-      ...current.slice(0, index - 1),
-      ...current.slice(index, index + 1),
-      ...current.slice(index - 1, index),
-      ...current.slice(index + 1),
-    ]);
-  }
-
   useEffect(() => {
-    if (profile?.max_series) setSeriesLimit(profile.max_series);
+    if (profile?.max_series) dispatch({ type: "patch", changes: { seriesLimit: profile.max_series } });
   }, [profile?.dataset_id, profile?.max_series]);
 
   useEffect(() => {
@@ -448,38 +337,15 @@ export function ForecastModal() {
     }
     setError(null);
 
-    const metricWeights = metricFocus === "balanced" ? undefined : METRIC_WEIGHTS[metricFocus];
-
-    const settings: Omit<ForecastBatchPayload, "measures"> = {
-      dataset_id: datasetId,
-      name: name.trim() || undefined,
-      frequency,
-      horizon,
-      confidence_level: confidence / 100,
-      region_column: levels[0] ?? null,
-      category_column: levels[1] ?? null,
-      group_by: grain,
-      weight_column: weightColumn === NONE ? null : weightColumn,
-      gap_fill: gapFill,
-      outlier_treatment: outlierTreatment,
-      max_folds: maxFolds,
-      max_series: grain.length > 0 ? seriesLimit : undefined,
-      metric_weights: metricWeights,
-      gbm_max_depth: autoTuneGbm ? undefined : gbmDepth,
-      gbm_learning_rate: autoTuneGbm ? undefined : gbmLearningRate,
-      candidate_models:
-        runnableSelection.length < availableModels.length ? runnableSelection : undefined,
-      driver_columns: selectedDrivers.length > 0 ? selectedDrivers : undefined,
-      known_future_drivers: plannedDrivers.length > 0 ? plannedDrivers : undefined,
-      availability_driver: availabilityDriver === NONE ? undefined : availabilityDriver,
-      prophet_changepoint_prior_scale: prophetCps !== 0.05 ? prophetCps : undefined,
-      outlier_mad_threshold: outlierMad !== 6.0 ? outlierMad : undefined,
-      complexity_penalty_scale: penaltyScale !== 1.0 ? penaltyScale : undefined,
-
-      ...(llmProvider === PLAIN
+    const settings = runSettings(
+      form,
+      grain,
+      runnableSelection,
+      availableModels.length,
+      llmProvider === PLAIN
         ? llmRunFields({ ...loadLlmConfig(), apiKey: "" })
-        : llmRunFields({ ...loadLlmConfig(), provider: llmProvider })),
-    };
+        : llmRunFields({ ...loadLlmConfig(), provider: llmProvider }),
+    );
 
     if (batchMeasures.length > 1) {
       batchMutation.mutate(
@@ -529,12 +395,6 @@ export function ForecastModal() {
   function handleClearBatch() {
     setBatchId(null);
     setError(null);
-  }
-
-  function applyRunMode(mode: Exclude<RunMode, "custom">) {
-    setRunMode(mode);
-    setSelectedModels(RUN_MODELS[mode]);
-    setMaxFolds(RUN_MODE_COPY[mode].folds);
   }
 
   function handleClose() {
@@ -734,7 +594,7 @@ export function ForecastModal() {
           <Field label="Dataset" required>
             <Select
               value={datasetId}
-              onChange={setDatasetId}
+              onChange={(next) => patch({ datasetId: next })}
               placeholder="Select a dataset…"
               options={(datasets?.rows ?? []).map((item) => ({
                 value: item.id,
@@ -745,7 +605,7 @@ export function ForecastModal() {
           </Field>
 
           <Field label="Run name">
-            <Input value={name} onChange={(event) => setName(event.target.value)} />
+            <Input value={name} onChange={(event) => patch({ name: event.target.value })} />
           </Field>
 
           <Section title="What to forecast">
@@ -753,7 +613,7 @@ export function ForecastModal() {
               <Field label="Measure" hint="Any numeric column in this dataset" required>
                 <Select
                   value={targetColumn}
-                  onChange={chooseTarget}
+                  onChange={(next) => dispatch({ type: "target", name: next, dataset })}
                   placeholder="Select a measure…"
                   options={measures.map((column) => ({
                     value: column.name,
@@ -781,7 +641,7 @@ export function ForecastModal() {
                             key={column.name}
                             type="button"
                             aria-pressed={chosen}
-                            onClick={() => toggleMeasure(column.name)}
+                            onClick={() => dispatch({ type: "measure", name: column.name, dataset })}
                             className={cn(
                               "rounded-button border px-2 py-1 text-caption transition-colors",
                               chosen
@@ -818,11 +678,10 @@ export function ForecastModal() {
                             }
                             onChange={(next) =>
                               measure === targetColumn
-                                ? setAggregation(next)
-                                : setMeasureAggregations((current) => ({
-                                    ...current,
-                                    [measure]: next,
-                                  }))
+                                ? patch({ aggregation: next })
+                                : patch({
+                                    measureAggregations: { ...measureAggregations, [measure]: next },
+                                  })
                             }
                             options={AGGREGATIONS}
                           />
@@ -831,7 +690,7 @@ export function ForecastModal() {
                           <Input
                             value={units[measure] ?? ""}
                             onChange={(event) =>
-                              setUnits((current) => ({ ...current, [measure]: event.target.value }))
+                              patch({ units: { ...units, [measure]: event.target.value } })
                             }
                             placeholder="USD, units…"
                             maxLength={40}
@@ -846,7 +705,7 @@ export function ForecastModal() {
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Field label="Time step" hint="How often the data is recorded" required>
-                <Select value={frequency} onChange={setFrequency} options={FREQUENCIES} />
+                <Select value={frequency} onChange={(next) => patch({ frequency: next })} options={FREQUENCIES} />
               </Field>
 
               <Field label="How far ahead" hint="How many periods to forecast" required>
@@ -855,7 +714,7 @@ export function ForecastModal() {
                   min={1}
                   max={365}
                   value={horizon}
-                  onChange={(event) => setHorizon(Number(event.target.value) || 1)}
+                  onChange={(event) => patch({ horizon: Number(event.target.value) || 1 })}
                 />
               </Field>
 
@@ -865,7 +724,7 @@ export function ForecastModal() {
                   min={51}
                   max={99}
                   value={confidence}
-                  onChange={(event) => setConfidence(Number(event.target.value) || 80)}
+                  onChange={(event) => patch({ confidence: Number(event.target.value) || 80 })}
                 />
               </Field>
             </div>
@@ -887,7 +746,7 @@ export function ForecastModal() {
                     >
                       <DimensionSelect
                         value={level}
-                        onChange={(next) => setLevel(index, next)}
+                        onChange={(next) => dispatch({ type: "level", index, name: next })}
                         options={dimensions
                           .map((column) => column.name)
                           .filter(
@@ -902,7 +761,7 @@ export function ForecastModal() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => raiseLevel(index)}
+                      onClick={() => dispatch({ type: "raise", index })}
                       aria-label={`Move ${level} up a level`}
                     >
                       <ArrowUp className="h-3.5 w-3.5" aria-hidden />
@@ -911,7 +770,7 @@ export function ForecastModal() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => setLevel(index, NONE)}
+                    onClick={() => dispatch({ type: "level", index, name: NONE })}
                     aria-label={`Remove ${level}`}
                   >
                     <X className="h-3.5 w-3.5" aria-hidden />
@@ -931,7 +790,7 @@ export function ForecastModal() {
                 size="sm"
                 variant="ghost"
                 className="mt-2"
-                onClick={() => setLevels([...levels, nextLevel.name])}
+                onClick={() => patch({ levels: [...levels, nextLevel.name] })}
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden />
                 {levels.length === 0 ? "Split by a column" : "Add a level"}
@@ -941,7 +800,7 @@ export function ForecastModal() {
               <Field label="Weight by" hint="Make bigger periods count for more">
                 <DimensionSelect
                   value={weightColumn}
-                  onChange={setWeightColumn}
+                  onChange={(next) => patch({ weightColumn: next })}
                   options={numerics
                     .map((column) => column.name)
                     .filter((name) => !batchMeasures.includes(name))}
@@ -954,7 +813,7 @@ export function ForecastModal() {
                 <input
                   type="checkbox"
                   checked={forecastEach}
-                  onChange={(event) => setForecastEach(event.target.checked)}
+                  onChange={(event) => patch({ forecastEach: event.target.checked })}
                   className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
                 />
                 <span className="min-w-0">
@@ -1006,17 +865,21 @@ export function ForecastModal() {
           <Section title="How to read the data">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Field label="Repeated dates" hint="How to combine rows that share a date">
-                <Select value={aggregation} onChange={setAggregation} options={AGGREGATIONS} />
+                <Select
+                  value={aggregation}
+                  onChange={(next) => patch({ aggregation: next })}
+                  options={AGGREGATIONS}
+                />
               </Field>
 
               <Field label="Missing periods" hint="Keeps the calendar regular">
-                <Select value={gapFill} onChange={setGapFill} options={GAP_FILLS} />
+                <Select value={gapFill} onChange={(next) => patch({ gapFill: next })} options={GAP_FILLS} />
               </Field>
 
               <Field label="Outliers" hint="Handles one-off spikes">
                 <Select
                   value={outlierTreatment}
-                  onChange={setOutlierTreatment}
+                  onChange={(next) => patch({ outlierTreatment: next })}
                   options={OUTLIER_TREATMENTS}
                 />
               </Field>
@@ -1045,11 +908,11 @@ export function ForecastModal() {
             note={runMode === "custom" ? `${runnableSelection.length} of ${availableModels.length} selected` : `${RUN_MODE_COPY[runMode].label} mode`}
           >
             <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {(Object.keys(RUN_MODE_COPY) as Array<Exclude<RunMode, "custom">>).map((mode) => (
+              {(Object.keys(RUN_MODE_COPY) as RunPreset[]).map((mode) => (
                 <button
                   key={mode}
                   type="button"
-                  onClick={() => applyRunMode(mode)}
+                  onClick={() => dispatch({ type: "preset", mode })}
                   aria-pressed={runMode === mode}
                   className={cn(
                     "min-h-12 border px-3 py-2 text-left transition-colors",
@@ -1075,14 +938,7 @@ export function ForecastModal() {
                   disabled={!m.available}
                   hint={m.reason ?? undefined}
                   note={m.available ? MODEL_NOTES[m.model] : undefined}
-                  onChange={(next) => {
-                    setRunMode("custom");
-                    setSelectedModels(
-                      next
-                        ? [...selectedModels, m.model]
-                        : selectedModels.filter((val) => val !== m.model),
-                    );
-                  }}
+                  onChange={(next) => dispatch({ type: "model", model: m.model, on: next })}
                 />
               ))}
             </div>
@@ -1113,11 +969,7 @@ export function ForecastModal() {
                       label={col.name}
                       checked={selectedDrivers.includes(col.name)}
                       onChange={(next) =>
-                        setSelectedDrivers(
-                          next
-                            ? [...selectedDrivers, col.name]
-                            : selectedDrivers.filter((n) => n !== col.name),
-                        )
+                        patch({ selectedDrivers: toggled(selectedDrivers, col.name, next) })
                       }
                     />
                   ))}
@@ -1144,11 +996,7 @@ export function ForecastModal() {
                         checked={checked}
                         disabled={!checked && plannedDrivers.length >= MAX_PLANS}
                         onChange={(next) =>
-                          setPlannedDrivers(
-                            next
-                              ? [...plannedDrivers, plan.name]
-                              : plannedDrivers.filter((n) => n !== plan.name),
-                          )
+                          patch({ plannedDrivers: toggled(plannedDrivers, plan.name, next) })
                         }
                       />
                     );
@@ -1163,7 +1011,7 @@ export function ForecastModal() {
                   >
                     <Select
                       value={availabilityDriver}
-                      onChange={setAvailabilityDriver}
+                      onChange={(next) => patch({ availabilityDriver: next })}
                       options={availabilityOptions}
                     />
                   </Field>
@@ -1186,13 +1034,17 @@ export function ForecastModal() {
                 </p>
                 <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
                   <Field label="On a schedule">
-                    <Select value={repeatEvery} onChange={setRepeatEvery} options={REPEAT_OPTIONS} />
+                    <Select
+                      value={repeatEvery}
+                      onChange={(next) => patch({ repeatEvery: next })}
+                      options={REPEAT_OPTIONS}
+                    />
                   </Field>
                   <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-meta text-text-primary">
                     <input
                       type="checkbox"
                       checked={repeatOnNewData}
-                      onChange={(event) => setRepeatOnNewData(event.target.checked)}
+                      onChange={(event) => patch({ repeatOnNewData: event.target.checked })}
                       className="h-4 w-4 shrink-0 accent-[var(--accent)]"
                     />
                     When this dataset gets new data
@@ -1231,22 +1083,23 @@ export function ForecastModal() {
                     min={1}
                     max={12}
                     value={maxFolds}
-                    onChange={(e) => {
-                      setRunMode("custom");
-                      setMaxFolds(Number(e.target.value) || 5);
-                    }}
+                    onChange={(e) => dispatch({ type: "folds", folds: Number(e.target.value) || 5 })}
                   />
                 </Field>
 
                 <Field label="What matters most" hint="Which kind of mistake to avoid">
-                  <Select value={metricFocus} onChange={setMetricFocus} options={METRIC_FOCUS} />
+                  <Select
+                    value={metricFocus}
+                    onChange={(next) => patch({ metricFocus: next })}
+                    options={METRIC_FOCUS}
+                  />
                 </Field>
 
                 <div className="sm:col-span-2">
                   <CheckRow
                     label="Automatically tune gradient boosting"
                     checked={autoTuneGbm}
-                    onChange={setAutoTuneGbm}
+                    onChange={(next) => patch({ autoTuneGbm: next })}
                     hint="Compare depth and learning rate on earlier periods. Turn off to set them yourself."
                   />
                 </div>
@@ -1257,7 +1110,7 @@ export function ForecastModal() {
                     min={1}
                     max={10}
                     value={gbmDepth}
-                    onChange={(e) => setGbmDepth(Number(e.target.value) || 3)}
+                    onChange={(e) => patch({ gbmDepth: Number(e.target.value) || 3 })}
                   />
                 </Field>
 
@@ -1269,7 +1122,7 @@ export function ForecastModal() {
                     step={0.001}
                     disabled={autoTuneGbm}
                     value={gbmLearningRate}
-                    onChange={(e) => setGbmLearningRate(Number(e.target.value) || 0.06)}
+                    onChange={(e) => patch({ gbmLearningRate: Number(e.target.value) || 0.06 })}
                   />
                 </Field>
 
@@ -1284,7 +1137,7 @@ export function ForecastModal() {
                       min={0.001}
                       max={1.0}
                       value={prophetCps}
-                      onChange={(e) => setProphetCps(Number(e.target.value) || 0.05)}
+                      onChange={(e) => patch({ prophetCps: Number(e.target.value) || 0.05 })}
                     />
                   </Field>
                 ) : null}
@@ -1296,7 +1149,7 @@ export function ForecastModal() {
                     min={1}
                     max={20}
                     value={outlierMad}
-                    onChange={(e) => setOutlierMad(Number(e.target.value) || 6.0)}
+                    onChange={(e) => patch({ outlierMad: Number(e.target.value) || 6.0 })}
                   />
                 </Field>
 
@@ -1307,7 +1160,7 @@ export function ForecastModal() {
                     min={0}
                     max={5}
                     value={penaltyScale}
-                    onChange={(e) => setPenaltyScale(Number(e.target.value) || 1.0)}
+                    onChange={(e) => patch({ penaltyScale: Number(e.target.value) || 1.0 })}
                   />
                 </Field>
 
@@ -1323,7 +1176,7 @@ export function ForecastModal() {
                       value={seriesLimit}
                       onChange={(event) => {
                         const next = Number(event.target.value) || 1;
-                        setSeriesLimit(Math.max(1, Math.min(maxSeries ?? 500, next)));
+                        patch({ seriesLimit: Math.max(1, Math.min(maxSeries ?? 500, next)) });
                       }}
                     />
                   </Field>
@@ -1344,7 +1197,7 @@ export function ForecastModal() {
                 <Select
                   label="Insight provider"
                   value={llmProvider}
-                  onChange={setLlmProvider}
+                  onChange={(next) => patch({ llmProvider: next })}
                   options={[
                     { value: PLAIN, label: "The platform's own words", icon: MessageSquareText },
                     ...PROVIDERS.map((provider) => ({
@@ -1441,16 +1294,6 @@ function Section({
       {children}
     </section>
   );
-}
-
-function savedAggregation(
-  dataset: DatasetDetail | undefined,
-  target: string | null,
-): MeasureAggregation {
-  const saved = dataset?.run_defaults;
-  return saved?.aggregation && saved.target === target
-    ? saved.aggregation
-    : (dataset?.columns.find((column) => column.name === target)?.suggested_aggregation ?? "sum");
 }
 
 function DimensionSelect({

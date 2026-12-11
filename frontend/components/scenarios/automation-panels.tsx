@@ -11,7 +11,8 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { NO_REPEAT, REPEAT_OPTIONS } from "@/components/dashboard/forecast-modal";
+import { REPEAT_OPTIONS } from "@/components/dashboard/forecast-modal";
+import { NO_REPEAT } from "@/components/dashboard/run-form";
 import { Badge, Button, Card, EmptyState, ErrorState, Skeleton } from "@/components/ui/primitives";
 import { Select } from "@/components/ui/select";
 import {
