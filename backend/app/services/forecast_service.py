@@ -1,76 +1,46 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import math
 import uuid
 from collections.abc import Awaitable, Callable
-from contextvars import ContextVar
-from dataclasses import dataclass, fields
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import String, and_, cast, delete, func, or_, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from app.core import budget, cache, metrics
-from app.core.config import MAX_GROUPING_DEPTH, settings
-from app.core.errors import ForecastError, NotFoundError, ValidationError
+from app.core import cache
+from app.core.config import settings
+from app.core.errors import ForecastError, ValidationError
 from app.core.logging import get_logger, request_id
-from app.core.numbers import finite, fit, storable
-from app.core.security import (
-    CredentialDecryptionError,
-    decrypt_credentials,
-    encrypt_credentials,
-)
 from app.core.storage import file_exists
 from app.core.workspace import active, in_workspace
 from app.database.base import utcnow
 from app.database.session import session_scope
-from app.datasets import quality, queries
-from app.datasets.profiler import is_currency_like, natural_aggregation
-from app.forecasting.drivers import KnownFuture, Vintages, stocked_out
+from app.datasets import queries
 from app.forecasting.engine import (
     RECONCILABLE_AGGREGATIONS,
     ForecastInput,
     ForecastOutput,
     InsufficientDataError,
-    SegmentInput,
-    SeriesInput,
     run_forecast,
 )
-from app.forecasting.preparation import Preparation
-from app.insights.engine import build_context, generate_insights
 from app.insights.llm import (
-    LlmUsageRecord,
-    llm_enabled,
     require_approved_destination,
-    rewrite_insights,
 )
 from app.models.entities import (
-    CategoryForecast,
-    Dataset,
     ExportJob,
-    ForecastDriver,
-    ForecastMetric,
     ForecastPoint,
     ForecastRun,
-    ForecastSeries,
-    Insight,
-    LlmUsageEvent,
-    ModelCandidate,
-    RegionalForecast,
 )
 from app.models.enums import (
     ColumnKind,
-    ColumnRole,
-    DriverKind,
     ForecastFrequency,
     GapFill,
-    IssueSeverity,
     MeasureAggregation,
     ModelKind,
     OutlierTreatment,
@@ -79,225 +49,100 @@ from app.models.enums import (
     RunStatus,
 )
 from app.services import (
-    audit_service,
     dataset_service,
-    driver_service,
-    insight_service,
     job_runner,
     lineage_service,
 )
-from app.services.actuals_service import TOTAL_KEY
 from app.services.job_runner import ProgressEvent, as_utc, executors, publish_progress
+from app.services.run_attempts import (
+    Attempt as Attempt,
+)
+from app.services.run_attempts import (
+    _announce_requeue,
+    _fence,
+    _last_sign_of_life,
+    _record_terminal,
+    _requeued,
+    _stale_before,
+    claim_attempt,
+    complete_run,
+    mark_failed,
+    run_attempt,
+    still_ours,
+)
+from app.services.run_attempts import (
+    attempt_token as attempt_token,
+)
+from app.services.run_attempts import (
+    beat as beat,
+)
+from app.services.run_attempts import (
+    release_held_attempts as release_held_attempts,
+)
+from app.services.run_inputs import (
+    WINSORISE_SIGMAS as WINSORISE_SIGMAS,
+)
+from app.services.run_inputs import (
+    RunOverrides,
+    _inputs,
+    _payload,
+)
+from app.services.run_queries import (
+    DEFAULT_RUN_SORT as DEFAULT_RUN_SORT,
+)
+from app.services.run_queries import (
+    MAX_RUN_PAGE as MAX_RUN_PAGE,
+)
+from app.services.run_queries import (
+    RUN_SORTS as RUN_SORTS,
+)
+from app.services.run_queries import (
+    RUN_STATES as RUN_STATES,
+)
+from app.services.run_queries import (
+    get_run,
+    get_run_state,
+    run_for_idempotency_key,
+)
+from app.services.run_queries import (
+    latest_completed_run as latest_completed_run,
+)
+from app.services.run_queries import (
+    list_runs as list_runs,
+)
+from app.services.run_queries import (
+    resolve_run as resolve_run,
+)
+from app.services.run_requests import (
+    GroupingPreview as GroupingPreview,
+)
+from app.services.run_requests import (
+    _admission_for,
+    _require_combinable,
+    _saved_aggregation,
+    _validated_aggregation,
+    _validated_drivers,
+    _validated_grain,
+    _validated_horizon,
+    _validated_models,
+    _validated_published,
+)
+from app.services.run_requests import (
+    preview_grouping as preview_grouping,
+)
+from app.services.run_results import (
+    _clear_results,
+    _persist_insights,
+    _persist_output,
+)
+from app.services.run_simulation import (
+    points_for_run as points_for_run,
+)
+from app.services.run_simulation import (
+    simulate_what_if as simulate_what_if,
+)
 
 logger = get_logger(__name__)
-
-
-@dataclass(slots=True)
-class RunOverrides:
-    max_folds: int | None = None
-    max_series: int | None = None
-    metric_weights: dict[str, float] | None = None
-    sarimax_order: list[int] | None = None
-    gbm_max_depth: int | None = None
-    gbm_learning_rate: float | None = None
-    candidate_models: list[str] | None = None
-    prophet_changepoint_prior_scale: float | None = None
-    outlier_mad_threshold: float | None = None
-    complexity_penalty_scale: float | None = None
-    driver_columns: list[str] | None = None
-    known_future_drivers: list[str] | None = None
-    availability_driver: str | None = None
-    llm_provider: str | None = None
-    llm_api_key: str | None = None
-    llm_model: str | None = None
-    llm_base_url: str | None = None
-    llm_input_cost_per_million: float | None = None
-    llm_output_cost_per_million: float | None = None
-
-    SECRET_FIELDS = ("llm_api_key",)
-
-    def is_empty(self) -> bool:
-        return all(getattr(self, f.name) is None for f in fields(self))
-
-    def to_stored(self) -> dict[str, object]:
-        stored: dict[str, object] = {}
-        secrets: dict[str, str] = {}
-
-        for field_def in fields(self):
-            value = getattr(self, field_def.name)
-            if value is None:
-                continue
-            if field_def.name in RunOverrides.SECRET_FIELDS:
-                secrets[field_def.name] = str(value)
-            else:
-                stored[field_def.name] = value
-
-        if secrets:
-            ciphertext, _ = encrypt_credentials(secrets)
-            stored["_secrets"] = ciphertext
-        return stored
-
-    @classmethod
-    def from_stored(cls, stored: dict[str, object] | None) -> RunOverrides:
-        if not stored:
-            return cls()
-
-        known = {field_def.name for field_def in fields(cls)}
-        values = {key: value for key, value in stored.items() if key in known}
-
-        ciphertext = stored.get("_secrets")
-        if isinstance(ciphertext, str):
-            try:
-                values.update(decrypt_credentials(ciphertext))
-            except CredentialDecryptionError:
-                logger.warning("Could not decrypt the stored run options; continuing without them.")
-
-        return cls(**values)  # type: ignore[arg-type]
-
-    def llm_config(self) -> dict[str, object] | None:
-        if not any(
-            value is not None
-            for value in (
-                self.llm_api_key,
-                self.llm_input_cost_per_million,
-                self.llm_output_cost_per_million,
-            )
-        ):
-            return None
-        return {
-            "llm_provider": self.llm_provider,
-            "llm_api_key": self.llm_api_key,
-            "llm_model": self.llm_model,
-            "llm_base_url": self.llm_base_url,
-            "llm_input_cost_per_million": self.llm_input_cost_per_million,
-            "llm_output_cost_per_million": self.llm_output_cost_per_million,
-        }
-
-
-RUN_STATES: dict[str, tuple[RunStatus, ...]] = {
-    "completed": (RunStatus.COMPLETED,),
-    "active": (RunStatus.PENDING, RunStatus.RUNNING),
-    "failed": (RunStatus.FAILED,),
-}
-
-RUN_SORTS: dict[str, Any] = {
-    "newest": ForecastRun.created_at.desc(),
-    "oldest": ForecastRun.created_at.asc(),
-    "name": ForecastRun.name.asc(),
-    "series": ForecastRun.series_count.desc(),
-}
-DEFAULT_RUN_SORT = "newest"
-MAX_RUN_PAGE = settings.api_max_page_size
-
-WINSORISE_SIGMAS = 6.0
-
-SIMULATION_BAND_WIDENING = 0.5
-
-
-@dataclass(slots=True)
-class RunPage:
-    rows: list[ForecastRun]
-    total: int
-    counts: dict[str, int]
-
-
-def _run_search(term: str) -> Any:
-    like = f"%{term.strip().lower()}%"
-    return or_(
-        func.lower(ForecastRun.name).like(like),
-        func.lower(ForecastRun.target_column).like(like),
-        func.lower(func.coalesce(ForecastRun.selected_model, "")).like(like),
-        func.lower(func.coalesce(ForecastRun.region_column, "")).like(like),
-        func.lower(func.coalesce(ForecastRun.category_column, "")).like(like),
-        func.lower(cast(ForecastRun.frequency, String)).like(like),
-        func.lower(cast(ForecastRun.group_by, String)).like(like),
-    )
-
-
-async def list_runs(
-    session: AsyncSession,
-    *,
-    search: str | None = None,
-    state: str | None = None,
-    sort: str = DEFAULT_RUN_SORT,
-    limit: int = 50,
-    offset: int = 0,
-) -> RunPage:
-    narrowing = [_run_search(search)] if search and search.strip() else []
-
-    grouped = await session.execute(
-        select(ForecastRun.status, func.count()).where(*narrowing).group_by(ForecastRun.status)
-    )
-    by_status = {status: int(count) for status, count in grouped}
-    counts = {
-        "all": sum(by_status.values()),
-        **{
-            name: sum(by_status.get(status, 0) for status in states)
-            for name, states in RUN_STATES.items()
-        },
-    }
-
-    where = list(narrowing)
-    if state in RUN_STATES:
-        where.append(ForecastRun.status.in_(RUN_STATES[state]))
-
-    total = counts["all"] if state not in RUN_STATES else counts[state]
-
-    result = await session.execute(
-        select(ForecastRun)
-        .where(*where)
-        .order_by(RUN_SORTS.get(sort, RUN_SORTS[DEFAULT_RUN_SORT]), ForecastRun.id.desc())
-        .limit(max(1, min(limit, settings.api_max_page_size)))
-        .offset(max(0, offset))
-    )
-
-    return RunPage(rows=list(result.scalars().all()), total=total, counts=counts)
-
-
-async def get_run(session: AsyncSession, run_id: uuid.UUID) -> ForecastRun:
-    result = await session.execute(
-        select(ForecastRun)
-        .options(selectinload(ForecastRun.candidates), selectinload(ForecastRun.metrics))
-        .where(ForecastRun.id == run_id)
-    )
-    run = result.scalar_one_or_none()
-    if run is None:
-        raise NotFoundError(f"No forecast run with id {run_id}.")
-    return run
-
-
-async def get_run_state(session: AsyncSession, run_id: uuid.UUID) -> ForecastRun:
-    run = await session.get(ForecastRun, run_id)
-    if run is None:
-        raise NotFoundError(f"No forecast run with id {run_id}.")
-    return run
-
-
-async def latest_completed_run(session: AsyncSession) -> ForecastRun | None:
-    result = await session.execute(
-        select(ForecastRun)
-        .where(ForecastRun.status == RunStatus.COMPLETED)
-        .order_by(ForecastRun.completed_at.desc().nullslast(), ForecastRun.created_at.desc())
-        .limit(1)
-    )
-    return result.scalar_one_or_none()
-
-
-async def resolve_run(session: AsyncSession, run_id: uuid.UUID | None) -> ForecastRun | None:
-    if run_id is not None:
-        return await get_run(session, run_id)
-    return await latest_completed_run(session)
-
-
-async def run_for_idempotency_key(
-    session: AsyncSession, idempotency_key: str | None
-) -> ForecastRun | None:
-    if not idempotency_key:
-        return None
-    result = await session.execute(
-        select(ForecastRun).where(ForecastRun.idempotency_key == idempotency_key).limit(1)
-    )
-    return result.scalar_one_or_none()
 
 
 async def create_or_join_run(
@@ -552,232 +397,13 @@ async def retry_run(
     )
 
 
-def _saved_aggregation(dataset: Dataset, target: str) -> MeasureAggregation | None:
-    saved = dataset.run_defaults or {}
-    if saved.get("target") != target or not saved.get("aggregation"):
-        return None
-    return MeasureAggregation(saved["aggregation"])
-
-
-def _validated_aggregation(requested: MeasureAggregation | None, target: str) -> MeasureAggregation:
-    return requested if requested is not None else natural_aggregation(target)
-
-
-def _require_combinable(
-    aggregation: MeasureAggregation,
-    grain: list[str],
-    region_column: str | None,
-    category_column: str | None,
-) -> None:
-    if aggregation in RECONCILABLE_AGGREGATIONS:
-        return
-    split_by = [*grain, *(column for column in (region_column, category_column) if column)]
-    if split_by:
-        raise ValidationError(
-            f"A {aggregation.value} cannot be split by {', '.join(repr(c) for c in split_by)}: "
-            f"the {aggregation.value} of each group does not combine into the overall "
-            f"{aggregation.value}, so the groups could not be made to agree with the total. "
-            "Use sum or mean, or forecast without splitting.",
-            detail={"aggregation": aggregation.value, "split_by": split_by},
-        )
-
-
-def _validated_drivers(driver_columns: list[str] | None, kinds: dict[str, ColumnKind]) -> None:
-    if not driver_columns:
-        return
-
-    unknown = [name for name in driver_columns if name not in kinds]
-    if unknown:
-        raise ValidationError(
-            f"{', '.join(repr(name) for name in unknown)} is not a column in this dataset "
-            "(selected as a driver).",
-            detail={"available_columns": sorted(kinds)},
-        )
-
-    not_numeric = [name for name in driver_columns if kinds[name] is not ColumnKind.NUMERIC]
-    if not_numeric:
-        raise ValidationError(
-            f"{', '.join(repr(name) for name in not_numeric)} cannot be a driver: a driver "
-            "has to hold numbers.",
-            detail={
-                "numeric_columns": sorted(
-                    name for name, kind in kinds.items() if kind is ColumnKind.NUMERIC
-                )
-            },
-        )
-
-
-async def _validated_published(
-    session: AsyncSession,
-    dataset_id: uuid.UUID,
-    known_future: list[str] | None,
-    availability: str | None,
-) -> None:
-    if not known_future and not availability:
-        return
-
-    recorded = await driver_service.kinds(session, dataset_id)
-    wanted = [
-        *((name, DriverKind.KNOWN_FUTURE) for name in known_future or []),
-        *([(availability, DriverKind.AVAILABILITY)] if availability else []),
-    ]
-    wrong = [
-        f"'{name}' ({kind.value.replace('_', '-')})"
-        for name, kind in wanted
-        if recorded.get(name) is not kind
-    ]
-    if wrong:
-        raise ValidationError(
-            f"{', '.join(wrong)} has not been published to this dataset as that kind of driver.",
-            detail={"published": {name: kind.value for name, kind in sorted(recorded.items())}},
-        )
-
-
-def _validated_models(candidate_models: list[str] | None) -> None:
-    if not candidate_models:
-        return
-
-    known = {kind.value for kind in ModelKind}
-    unknown = [name for name in candidate_models if str(name).lower() not in known]
-    if unknown:
-        raise ValidationError(
-            f"{', '.join(repr(name) for name in unknown)} is not a model this engine can fit.",
-            detail={"available_models": sorted(known)},
-        )
-
-
-MAX_HORIZON_SHARE = 0.5
-
-
-def _validated_horizon(
-    horizon: int, dataset: Dataset, frequency: ForecastFrequency, *, requested: bool
-) -> int:
-    if horizon <= 0:
-        raise ValidationError("The forecast horizon has to be at least one period.")
-
-    start, end = dataset.date_range_start, dataset.date_range_end
-    if start is None or end is None:
-        return horizon
-
-    periods = len(quality.expected_periods(start, end, frequency))
-    ceiling = int(periods * MAX_HORIZON_SHARE)
-    if ceiling < 1 or horizon <= ceiling:
-        return horizon
-
-    if not requested:
-        return max(1, ceiling)
-
-    raise ValidationError(
-        f"A {horizon}-period horizon is longer than this dataset can support: it holds "
-        f"{periods} {frequency.value} periods, so at most {ceiling} can be forecast "
-        "and measured.",
-        detail={"periods_available": periods, "max_horizon": ceiling},
-    )
-
-
-async def _admission_for(dataset: Dataset, grain: list[str]) -> budget.AdmissionDecision:
-    if not grain:
-        return budget.admission(1)
-    return budget.admission(
-        await asyncio.to_thread(
-            queries.distinct_series_count, Path(dataset.parquet_path or ""), grain
-        )
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class GroupingPreview:
-    columns: list[str]
-    series_count: int
-    series_limit: int
-    admission: budget.Admission
-    message: str
-
-    @property
-    def pooled_series(self) -> int:
-        if self.series_count <= self.series_limit:
-            return 0
-        return self.series_count - (self.series_limit - 1)
-
-    @property
-    def own_models(self) -> int:
-        return self.series_count - self.pooled_series
-
-
-async def preview_grouping(
-    session: AsyncSession,
-    dataset_id: uuid.UUID,
-    *,
-    time_column: str,
-    target_column: str,
-    group_by: list[str],
-    max_series: int | None,
-) -> GroupingPreview | None:
-    dataset = await dataset_service.get_dataset(session, dataset_id)
-    available = {column.name for column in dataset.columns}
-    grain = _validated_grain(group_by, available, time_column, target_column)
-    if not grain:
-        return None
-    decision = await _admission_for(dataset, grain)
-    return GroupingPreview(
-        columns=grain,
-        series_count=decision.series_count,
-        series_limit=queries.series_limit(max_series),
-        admission=decision.admission,
-        message=decision.message,
-    )
-
-
-def _validated_grain(
-    group_by: list[str] | None, available: set[str], time_column: str, target_column: str
-) -> list[str]:
-    if not group_by:
-        return []
-
-    grain = [column.strip() for column in group_by if column and column.strip()]
-
-    unknown = [column for column in grain if column not in available]
-    if unknown:
-        raise ValidationError(
-            f"{', '.join(repr(c) for c in unknown)} is not a column in this dataset "
-            "(selected as a forecast grain).",
-            detail={"available_columns": sorted(available)},
-        )
-
-    if len(set(grain)) != len(grain):
-        raise ValidationError("The forecast grain lists the same column twice.")
-
-    if len(grain) > MAX_GROUPING_DEPTH:
-        raise ValidationError(
-            f"A forecast can split by at most {MAX_GROUPING_DEPTH} columns, and "
-            f"{len(grain)} were given. Choose which to keep.",
-            detail={"columns": grain, "max_grouping_depth": MAX_GROUPING_DEPTH},
-        )
-
-    reserved = {column for column in grain if column in (time_column, target_column)}
-    if reserved:
-        raise ValidationError(
-            f"{', '.join(repr(c) for c in sorted(reserved))} cannot be a forecast grain: "
-            "it is already the time or target column."
-        )
-
-    return grain
-
-
 _background_tasks: dict[uuid.UUID, asyncio.Task[RunStatus]] = {}
 
+
 UNDELIVERED_GRACE_SECONDS = 10
+
+
 RECONCILE_BATCH = 100
-
-
-@dataclass(frozen=True, slots=True)
-class Attempt:
-    run_id: uuid.UUID
-    token: str | None
-
-
-_attempt: ContextVar[Attempt | None] = ContextVar("forecast_attempt", default=None)
-_held: dict[uuid.UUID, Attempt] = {}
 
 
 @dataclass(slots=True)
@@ -793,170 +419,6 @@ class Reconciled:
 
 def in_flight() -> list[asyncio.Task[Any]]:
     return list(_background_tasks.values())
-
-
-def _ours(run_id: uuid.UUID) -> Attempt | None:
-    attempt = _attempt.get()
-    if attempt is None or attempt.run_id != run_id or attempt.token is None:
-        return None
-    return attempt
-
-
-def _fence(run_id: uuid.UUID) -> list[Any]:
-    attempt = _ours(run_id)
-    return [] if attempt is None else [ForecastRun.claim_token == attempt.token]
-
-
-def still_ours(run: ForecastRun) -> bool:
-    attempt = _ours(run.id)
-    return run.status is RunStatus.RUNNING and (attempt is None or run.claim_token == attempt.token)
-
-
-def attempt_token(run_id: uuid.UUID) -> str | None:
-    attempt = _ours(run_id)
-    return None if attempt is None else attempt.token
-
-
-def _last_sign_of_life() -> Any:
-    return func.coalesce(ForecastRun.heartbeat_at, ForecastRun.updated_at)
-
-
-def _stale_before(now: datetime) -> datetime:
-    return now - timedelta(seconds=settings.run_stale_after_seconds)
-
-
-async def claim_attempt(run_id: uuid.UUID) -> Attempt | None:
-    now = utcnow()
-    token = str(uuid.uuid4())
-    async with session_scope() as session:
-        result = await session.execute(
-            update(ForecastRun)
-            .where(
-                ForecastRun.id == run_id,
-                or_(
-                    ForecastRun.status == RunStatus.PENDING,
-                    and_(
-                        ForecastRun.status == RunStatus.RUNNING,
-                        _last_sign_of_life() < _stale_before(now),
-                        ForecastRun.attempt < settings.forecast_max_attempts,
-                    ),
-                ),
-            )
-            .values(
-                status=RunStatus.RUNNING,
-                attempt=ForecastRun.attempt + 1,
-                claim_token=token,
-                heartbeat_at=now,
-                updated_at=now,
-            )
-            .returning(ForecastRun.attempt)
-        )
-        number = result.scalar_one_or_none()
-
-    if number is None:
-        return None
-    logger.info("Forecast run %s claimed for attempt %d", run_id, number)
-    return Attempt(run_id, token)
-
-
-async def beat(run_id: uuid.UUID, token: str) -> bool:
-    async with session_scope() as session:
-        result = await session.execute(
-            update(ForecastRun)
-            .where(
-                ForecastRun.id == run_id,
-                ForecastRun.status == RunStatus.RUNNING,
-                ForecastRun.claim_token == token,
-            )
-            .values(heartbeat_at=utcnow(), updated_at=ForecastRun.updated_at)
-            .returning(ForecastRun.id)
-        )
-        return result.first() is not None
-
-
-async def _keep_alive(attempt: Attempt) -> None:
-    if attempt.token is None:
-        return
-    while True:
-        await asyncio.sleep(settings.forecast_heartbeat_seconds)
-        try:
-            alive = await beat(attempt.run_id, attempt.token)
-        except Exception:
-            logger.warning(
-                "Could not record that run %s is still going", attempt.run_id, exc_info=True
-            )
-            continue
-        if not alive:
-            return
-
-
-async def run_attempt(attempt: Attempt, work: Awaitable[RunStatus]) -> RunStatus:
-    context = _attempt.set(attempt)
-    _held[attempt.run_id] = attempt
-    keeping_alive = asyncio.create_task(_keep_alive(attempt), name=f"heartbeat-{attempt.run_id}")
-    try:
-        return await work
-    except Exception as exc:
-        logger.exception("Forecast run %s failed", attempt.run_id)
-        await mark_failed(attempt.run_id, exc)
-        return RunStatus.FAILED
-    finally:
-        keeping_alive.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await keeping_alive
-        if _held.get(attempt.run_id) is attempt:
-            _held.pop(attempt.run_id, None)
-        _attempt.reset(context)
-        await audit_service.record_run_finish(attempt.run_id)
-
-
-def _requeued(now: datetime) -> dict[str, Any]:
-    return {
-        "status": RunStatus.PENDING,
-        "claim_token": None,
-        "dispatched_at": None,
-        "progress": 0.0,
-        "stage": "requeued",
-        "updated_at": now,
-    }
-
-
-async def _announce_requeue(run_id: uuid.UUID) -> None:
-    from app.services.progress_relay import forget_progress
-
-    await forget_progress(run_id)
-    publish_progress(
-        ProgressEvent(
-            run_id=run_id,
-            status=RunStatus.PENDING,
-            progress=0.0,
-            stage="requeued",
-            message="Forecast queued again after an interruption.",
-        )
-    )
-
-
-async def release_held_attempts() -> int:
-    released: list[uuid.UUID] = []
-    now = utcnow()
-    async with session_scope() as session:
-        for attempt in list(_held.values()):
-            if attempt.token is None:
-                continue
-            result = await session.execute(
-                update(ForecastRun)
-                .where(
-                    ForecastRun.id == attempt.run_id,
-                    ForecastRun.status == RunStatus.RUNNING,
-                    ForecastRun.claim_token == attempt.token,
-                )
-                .values(**_requeued(now), attempt=ForecastRun.attempt - 1)
-                .returning(ForecastRun.id)
-            )
-            released.extend(result.scalars())
-    for run_id in released:
-        await _announce_requeue(run_id)
-    return len(released)
 
 
 def _abandoned_message() -> str:
@@ -1202,21 +664,6 @@ async def cancel_run(session: AsyncSession, run_id: uuid.UUID) -> ForecastRun:
     return run
 
 
-def _record_terminal(
-    status: RunStatus,
-    *,
-    started_at: datetime | None,
-    finished_at: datetime | None,
-    label: str | None = None,
-) -> None:
-    metrics.forecast_runs.inc(status=label or status.value)
-    if started_at is None or finished_at is None:
-        return
-    elapsed = (as_utc(finished_at) - as_utc(started_at)).total_seconds()
-    if elapsed >= 0:
-        metrics.forecast_run_seconds.observe(elapsed)
-
-
 @dataclass(slots=True)
 class RemovedRuns:
     run_ids: list[uuid.UUID]
@@ -1284,57 +731,6 @@ async def _remove_export_file(path: Path) -> None:
         await asyncio.to_thread(resolved.unlink, missing_ok=True)
     except OSError:
         logger.warning("Could not remove export %s", resolved, exc_info=True)
-
-
-@dataclass(slots=True, frozen=True)
-class RunInputs:
-    parquet_path: Path
-    pinned: lineage_service.PinnedInput | None
-    driver_candidates: list[str]
-    known: KnownFuture | None
-    availability: Vintages | None
-
-
-async def _inputs(session: AsyncSession, run: ForecastRun) -> RunInputs:
-    dataset = await dataset_service.get_dataset(session, run.dataset_id)
-    pinned = await lineage_service.pinned_input(session, run)
-    overrides = RunOverrides.from_stored(run.options)
-    issued_at = as_utc(run.created_at)
-    known = await driver_service.known_future(
-        session, run.dataset_id, overrides.known_future_drivers or [], issued_at
-    )
-    availability = (
-        (
-            await driver_service.vintages(
-                session,
-                run.dataset_id,
-                overrides.availability_driver,
-                keys=[TOTAL_KEY],
-                issued_at=issued_at,
-            )
-        ).get(TOTAL_KEY)
-        if overrides.availability_driver
-        else None
-    )
-    return RunInputs(
-        parquet_path=lineage_service.input_path(dataset, pinned),
-        pinned=pinned,
-        driver_candidates=_driver_candidates(run, dataset),
-        known=known,
-        availability=availability,
-    )
-
-
-async def _payload(run: ForecastRun, inputs: RunInputs) -> ForecastInput:
-    await lineage_service.verify_input(inputs.parquet_path, inputs.pinned)
-    return await asyncio.to_thread(
-        _build_payload,
-        run,
-        inputs.parquet_path,
-        inputs.driver_candidates,
-        inputs.known,
-        inputs.availability,
-    )
 
 
 REPRODUCTION_TOLERANCE = 1e-9
@@ -1577,433 +973,6 @@ def _run_forecast_with_progress(
     return run_forecast(payload, report)
 
 
-async def complete_run(run_id: uuid.UUID) -> bool:
-    now = utcnow()
-    async with session_scope() as session:
-        result = await session.execute(
-            update(ForecastRun)
-            .where(
-                ForecastRun.id == run_id,
-                ForecastRun.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
-                *_fence(run_id),
-            )
-            .values(
-                status=RunStatus.COMPLETED,
-                progress=1.0,
-                stage="complete",
-                completed_at=now,
-                updated_at=now,
-            )
-            .returning(ForecastRun.selected_model, ForecastRun.started_at)
-        )
-        row = result.first()
-
-    if row is None:
-        return False
-    selected = row[0].value if row[0] else None
-    _record_terminal(RunStatus.COMPLETED, started_at=row[1], finished_at=now)
-
-    publish_progress(
-        ProgressEvent(
-            run_id=run_id,
-            status=RunStatus.COMPLETED,
-            progress=1.0,
-            stage="complete",
-            message="Forecast complete.",
-            selected_model=selected,
-        )
-    )
-    return True
-
-
-def _driver_candidates(run: ForecastRun, dataset: Dataset) -> list[str]:
-    overrides = RunOverrides.from_stored(run.options)
-    spoken_for = {
-        run.time_column,
-        run.target_column,
-        run.weight_column,
-        run.region_column,
-        run.category_column,
-        *(run.group_by or []),
-    }
-
-    measures = [
-        column.name
-        for column in dataset.columns
-        if (column.role is ColumnRole.MEASURE or column.kind.value in ("numeric", "float", "int"))
-        and column.name not in spoken_for
-    ]
-
-    if overrides.driver_columns:
-        allowed = set(overrides.driver_columns)
-        return [col for col in measures if col in allowed]
-    return measures
-
-
-def _build_payload(
-    run: ForecastRun,
-    parquet_path: Path,
-    driver_candidates: list[str] | None = None,
-    known: KnownFuture | None = None,
-    availability: Vintages | None = None,
-) -> ForecastInput:
-    series = queries.aggregate_series(
-        parquet_path,
-        run.time_column,
-        run.target_column,
-        run.frequency,
-        weight_column=run.weight_column,
-        aggregation=run.aggregation,
-    )
-
-    report = quality.build_report(
-        rows_scanned=series.rows_scanned,
-        rows_usable=series.rows_usable,
-        duplicate_rows=series.duplicate_rows,
-        row_counts=series.row_counts,
-        periods=series.periods,
-        values=series.values,
-        frequency=run.frequency,
-        fill=run.gap_fill,
-    )
-
-    if report.blocked:
-        severe = [issue for issue in report.issues if issue.severity is IssueSeverity.SEVERE]
-        raise ForecastError(
-            "This series cannot be forecast as configured. "
-            + " ".join(f"{issue.message} {issue.remedy}" for issue in severe),
-            detail={"issues": [issue.as_dict() for issue in severe]},
-        )
-
-    aligned = quality.align_calendar(
-        series.periods, series.values, series.weights, run.frequency, run.gap_fill
-    )
-    periods, values, weights = aligned.periods, aligned.values, aligned.weights
-
-    overrides = RunOverrides.from_stored(run.options)
-
-    preparation = Preparation(
-        fill=run.gap_fill if aligned.missing and aligned.regular else GapFill.NONE,
-        winsorise_sigmas=(
-            (overrides.outlier_mad_threshold or WINSORISE_SIGMAS)
-            if run.outlier_treatment is OutlierTreatment.WINSORISE
-            else None
-        ),
-    )
-    fill = quality.decide_fill(values, run.gap_fill)
-    fill_applied = fill.applied if preparation.fill is not GapFill.NONE else GapFill.NONE
-
-    regions = _segments(parquet_path, run, run.region_column)
-    categories = _segments(parquet_path, run, run.category_column)
-
-    drivers = queries.aggregate_candidate_drivers(
-        parquet_path,
-        run.time_column,
-        driver_candidates or [],
-        run.frequency,
-        periods,
-        aggregation=run.aggregation,
-        per_column={name: natural_aggregation(name) for name in driver_candidates or []},
-    )
-
-    return ForecastInput(
-        series=SeriesInput(periods=periods, values=values, weights=weights),
-        preparation=preparation,
-        drivers=drivers,
-        known_future=known,
-        stocked_out=(
-            stocked_out(availability, as_utc(run.created_at), periods) if availability else None
-        ),
-        target_label=run.target_column,
-        quality={
-            **report.as_dict(),
-            "fill_applied": fill_applied.value,
-            "fill_policy": {**fill.as_dict(), "applied": fill_applied.value},
-            "aggregation": run.aggregation.value,
-            "outlier_treatment": run.outlier_treatment.value,
-        },
-        frequency=run.frequency,
-        horizon=run.horizon,
-        confidence_level=run.confidence_level,
-        regions=regions,
-        categories=categories,
-        aggregation=run.aggregation,
-        max_folds=overrides.max_folds,
-        metric_weights=overrides.metric_weights,
-        model_options={
-            "sarimax_order": overrides.sarimax_order,
-            "gbm_max_depth": overrides.gbm_max_depth,
-            "gbm_learning_rate": overrides.gbm_learning_rate,
-            "candidate_models": overrides.candidate_models,
-            "prophet_changepoint_prior_scale": overrides.prophet_changepoint_prior_scale,
-            "complexity_penalty_scale": overrides.complexity_penalty_scale,
-            "outlier_mad_threshold": overrides.outlier_mad_threshold,
-        },
-    )
-
-
-def _segments(parquet_path: Path, run: ForecastRun, column: str | None) -> list[SegmentInput]:
-    if not column:
-        return []
-
-    totals = queries.aggregate_segments(
-        parquet_path,
-        run.time_column,
-        run.target_column,
-        column,
-        run.frequency,
-        aggregation=run.aggregation,
-    )
-    return [
-        SegmentInput(
-            label=t.label,
-            current_total=t.current_total,
-            prior_total=t.prior_total,
-            series=t.series,
-            periods=t.periods,
-            values=t.values,
-            counts=t.counts,
-        )
-        for t in totals
-    ]
-
-
-async def _persist_output(session: AsyncSession, run: ForecastRun, output: ForecastOutput) -> None:
-    await _clear_results(session, run.id)
-
-    run.selected_model = ModelKind(output.selected_model)
-    run.selection_rationale = output.selection_rationale
-    run.leading_columns = [
-        {"name": link.name, "lag": link.lag, "direction": link.direction}
-        for link in output.leading_columns
-    ]
-    run.used_fallback = output.used_fallback
-    run.fallback_reason = output.fallback_reason
-    run.history_start = output.history_periods[0] if output.history_periods else None
-    run.history_end = output.history_periods[-1] if output.history_periods else None
-    run.forecast_start = output.forecast_periods[0] if output.forecast_periods else None
-    run.forecast_end = output.forecast_periods[-1] if output.forecast_periods else None
-    run.options = {**(run.options or {}), **storable(output.diagnostics)}
-
-    for candidate in output.candidates:
-        session.add(
-            ModelCandidate(
-                run_id=run.id,
-                model=ModelKind(candidate["model"]),
-                rank=int(candidate["rank"]),
-                selected=bool(candidate["selected"]),
-                mae=finite(candidate["mae"]),
-                rmse=finite(candidate["rmse"]),
-                smape=finite(candidate["smape"]),
-                wmape=finite(candidate["wmape"]),
-                mase=finite(candidate.get("mase")),
-                winkler=finite(candidate.get("winkler")),
-                score=finite(candidate["score"]),
-                folds=int(candidate["folds"]),
-                fit_seconds=finite(candidate["fit_seconds"]),
-                params=storable(candidate["params"]),
-                failed=bool(candidate["failed"]),
-                failure_reason=candidate["failure_reason"],
-                folds_planned=int(candidate["folds_planned"]),
-                folds_failed=int(candidate["folds_failed"]),
-                folds_unconverged=int(candidate["folds_unconverged"]),
-                budget_seconds=finite(candidate["budget_seconds"]),
-                stopped_by_budget=bool(candidate["stopped_by_budget"]),
-            )
-        )
-
-    previous = await _previous_metrics(session, run)
-    for name, raw in output.metrics.items():
-        value = finite(raw)
-        if value is None:
-            continue
-        session.add(
-            ForecastMetric(
-                run_id=run.id,
-                name=name,
-                value=value,
-                unit=_metric_unit(name),
-                previous_value=finite(previous.get(name)),
-            )
-        )
-
-    for index, period in enumerate(output.history_periods):
-        fitted = output.fitted_values[index] if index < len(output.fitted_values) else None
-        session.add(
-            ForecastPoint(
-                run_id=run.id,
-                period=period,
-                kind=PointKind.ACTUAL,
-                actual=finite(output.history_values[index]),
-                forecast=finite(fitted),
-            )
-        )
-
-    for index, period in enumerate(output.forecast_periods):
-        session.add(
-            ForecastPoint(
-                run_id=run.id,
-                period=period,
-                kind=PointKind.FORECAST,
-                forecast=finite(output.point_forecast[index]),
-                lower_bound=finite(output.lower_bound[index]),
-                upper_bound=finite(output.upper_bound[index]),
-                best_case=finite(output.best_case[index]),
-                base_case=finite(output.base_case[index]),
-                worst_case=finite(output.worst_case[index]),
-            )
-        )
-
-    for segment in output.regions:
-        session.add(
-            RegionalForecast(
-                run_id=run.id,
-                region=fit(segment.label, 120),
-                forecast_value=finite(segment.forecast_value) or 0.0,
-                prior_year_value=finite(segment.prior_year_value),
-                change_vs_last_year=finite(segment.change_vs_last_year),
-                accuracy=finite(segment.accuracy),
-                share=finite(segment.share) or 0.0,
-                model=ModelKind(segment.model) if segment.model else None,
-                accuracy_measured=segment.accuracy_measured,
-            )
-        )
-
-    for rank, segment in enumerate(output.categories, start=1):
-        session.add(
-            CategoryForecast(
-                run_id=run.id,
-                category=fit(segment.label, 120),
-                forecast_value=finite(segment.forecast_value) or 0.0,
-                prior_year_value=finite(segment.prior_year_value),
-                share=finite(segment.share) or 0.0,
-                change_vs_last_year=finite(segment.change_vs_last_year),
-                accuracy=finite(segment.accuracy),
-                rank=rank,
-            )
-        )
-
-    for rank, driver in enumerate(output.drivers, start=1):
-        session.add(
-            ForecastDriver(
-                run_id=run.id,
-                driver=driver.name,
-                impact_value=finite(driver.impact_value) or 0.0,
-                impact_pct=finite(driver.impact_pct) or 0.0,
-                change_vs_last_year=finite(driver.change_vs_last_year),
-                direction=driver.direction,
-                trend=driver.trend,
-                rank=rank,
-                method=driver.method,
-            )
-        )
-
-    await session.flush()
-
-
-async def _persist_insights(
-    session: AsyncSession,
-    run: ForecastRun,
-    output: ForecastOutput,
-    llm_config: dict[str, object] | None = None,
-) -> None:
-    previous_accuracy = (await _previous_metrics(session, run)).get("accuracy")
-
-    context = build_context(
-        output,
-        frequency=run.frequency,
-        confidence_level=run.confidence_level,
-        previous_accuracy=previous_accuracy,
-        currency_like=_looks_like_currency(run.target_column),
-    )
-    insights = generate_insights(context)
-
-    computed = [(item.title, item.explanation, item.suggested_action) for item in insights]
-
-    usage: list[LlmUsageRecord] = []
-    if llm_enabled(llm_config):
-        insights = rewrite_insights(insights, llm_config=llm_config, usage_sink=usage)
-
-    applied = {record.insight_type for record in usage if record.applied}
-
-    for rank, (insight, source) in enumerate(zip(insights, computed, strict=True), start=1):
-        source_title, source_explanation, source_action = source
-        session.add(
-            Insight(
-                run_id=run.id,
-                type=insight.type,
-                severity=insight.severity,
-                title=insight.title,
-                explanation=insight.explanation,
-                suggested_action=insight.suggested_action,
-                source_title=source_title,
-                source_explanation=source_explanation,
-                source_action=source_action,
-                metric_name=insight.metric_name,
-                metric_value=finite(insight.metric_value) or 0.0,
-                metric_unit=insight.metric_unit,
-                supporting_data=storable(insight.supporting_data),
-                rank=rank,
-                generated_at=insight.generated_at,
-                llm_rewritten=insight.type.value in applied,
-            )
-        )
-
-    insight_service.record_usage(session, run.id, usage)
-
-    await session.flush()
-
-
-async def _previous_metrics(session: AsyncSession, run: ForecastRun) -> dict[str, float]:
-    result = await session.execute(
-        select(ForecastRun)
-        .where(
-            ForecastRun.dataset_id == run.dataset_id,
-            ForecastRun.id != run.id,
-            ForecastRun.status == RunStatus.COMPLETED,
-        )
-        .order_by(ForecastRun.completed_at.desc().nullslast())
-        .limit(1)
-    )
-    previous = result.scalar_one_or_none()
-    if previous is None:
-        return {}
-
-    metrics = await session.execute(
-        select(ForecastMetric).where(ForecastMetric.run_id == previous.id)
-    )
-    return {metric.name: metric.value for metric in metrics.scalars().all()}
-
-
-async def _clear_results(session: AsyncSession, run_id: uuid.UUID) -> None:
-    for model in (
-        ModelCandidate,
-        ForecastMetric,
-        ForecastPoint,
-        ForecastSeries,
-        RegionalForecast,
-        CategoryForecast,
-        ForecastDriver,
-        Insight,
-        LlmUsageEvent,
-    ):
-        await session.execute(delete(model).where(model.run_id == run_id))
-
-
-def _metric_unit(name: str) -> str:
-    if name in ("smape", "wmape", "accuracy", "seasonal_strength"):
-        return "percent"
-    if name in ("backtest_folds", "seasonal_period"):
-        return "count"
-    if name == "mase":
-        return "ratio"
-    return "absolute"
-
-
-def _looks_like_currency(column: str) -> bool:
-    return is_currency_like(column)
-
-
 def _publish(
     run_id: uuid.UUID,
     status: RunStatus,
@@ -2022,186 +991,3 @@ def _publish(
             queue_ahead=queue_ahead,
         )
     )
-
-
-async def mark_failed(run_id: uuid.UUID, exc: Exception) -> None:
-    message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
-    recorded = False
-
-    try:
-        async with session_scope() as session:
-            now = utcnow()
-            result = await session.execute(
-                update(ForecastRun)
-                .where(
-                    ForecastRun.id == run_id,
-                    ForecastRun.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
-                    *_fence(run_id),
-                )
-                .values(
-                    status=RunStatus.FAILED,
-                    progress=1.0,
-                    stage="failed",
-                    error_message=message[:2000],
-                    completed_at=now,
-                    updated_at=now,
-                )
-                .returning(ForecastRun.id, ForecastRun.started_at)
-            )
-            row = result.first()
-            recorded = row is not None
-            if row is not None:
-                _record_terminal(RunStatus.FAILED, started_at=row[1], finished_at=now)
-    except Exception:
-        logger.exception("Could not record failure for run %s", run_id)
-
-    if not recorded:
-        return
-
-    publish_progress(
-        ProgressEvent(
-            run_id=run_id,
-            status=RunStatus.FAILED,
-            progress=1.0,
-            stage="failed",
-            message="Forecast failed.",
-            error=message,
-        )
-    )
-
-
-async def points_for_run(
-    session: AsyncSession,
-    run_id: uuid.UUID,
-    *,
-    start: date | None = None,
-    end: date | None = None,
-    series_id: uuid.UUID | None = None,
-) -> list[ForecastPoint]:
-    statement = select(ForecastPoint).where(
-        ForecastPoint.run_id == run_id,
-        ForecastPoint.series_id == series_id
-        if series_id is not None
-        else ForecastPoint.series_id.is_(None),
-    )
-    if start is not None:
-        statement = statement.where(ForecastPoint.period >= start)
-    if end is not None:
-        statement = statement.where(ForecastPoint.period <= end)
-
-    result = await session.execute(statement.order_by(ForecastPoint.period, ForecastPoint.kind))
-    return list(result.scalars().all())
-
-
-async def driver_leverage(session: AsyncSession, run_id: uuid.UUID) -> dict[str, float]:
-    result = await session.execute(
-        select(ForecastDriver.driver, ForecastDriver.impact_pct).where(
-            ForecastDriver.run_id == run_id
-        )
-    )
-    return {name: max(0.0, min(float(pct or 0.0) / 100.0, 1.0)) for name, pct in result.all()}
-
-
-def _driver_scale(multipliers: dict[str, float], leverage: dict[str, float]) -> float:
-    scale = 1.0
-    for name, multiplier in multipliers.items():
-        scale *= 1.0 + leverage.get(name, 0.0) * (multiplier - 1.0)
-    return max(scale, 0.0)
-
-
-async def simulate_what_if(
-    session: AsyncSession,
-    run_id: uuid.UUID,
-    *,
-    volume_multiplier: float = 1.0,
-    target_shift_pct: float = 0.0,
-    driver_multipliers: dict[str, float] | None = None,
-) -> dict[str, Any]:
-    run = await get_run(session, run_id)
-    if run.status is not RunStatus.COMPLETED:
-        raise ValidationError("Only completed forecast runs can be simulated.")
-
-    points = await points_for_run(session, run.id)
-    forecast_points = [p for p in points if p.kind is PointKind.FORECAST]
-
-    if not forecast_points:
-        raise ValidationError("This forecast run has no forecast points to simulate.")
-
-    driver_mults = dict(driver_multipliers or {})
-    leverage = await driver_leverage(session, run.id)
-
-    unknown = sorted(set(driver_mults) - set(leverage))
-    if unknown:
-        known = ", ".join(sorted(leverage)) or "none"
-        raise ValidationError(
-            f"This run has no driver named {', '.join(unknown)}. Available drivers: {known}."
-        )
-
-    effective_shift = 1.0 + (target_shift_pct / 100.0)
-    effective_scale = volume_multiplier * effective_shift * _driver_scale(driver_mults, leverage)
-
-    simulated_points = []
-    baseline_total = 0.0
-    simulated_total = 0.0
-    simulated_best_total = 0.0
-    simulated_worst_total = 0.0
-
-    intervention = abs(effective_scale - 1.0)
-    widening = 1.0 + SIMULATION_BAND_WIDENING * intervention
-
-    def scaled(value: float | None, base: float, simulated: float) -> float | None:
-        if value is None:
-            return None
-        offset = (float(value) - base) * effective_scale
-        return simulated + offset * widening
-
-    for point in sorted(forecast_points, key=lambda p: p.period):
-        base = float(point.forecast or 0.0)
-        sim = base * effective_scale
-        low = scaled(point.lower_bound, base, sim)
-        high = scaled(point.upper_bound, base, sim)
-        best = scaled(point.best_case, base, sim)
-        worst = scaled(point.worst_case, base, sim)
-        best = best if best is not None else (high if high is not None else sim)
-        worst = worst if worst is not None else (low if low is not None else sim)
-
-        delta = sim - base
-        delta_pct = (delta / abs(base) * 100.0) if base != 0 else 0.0
-
-        baseline_total += base
-        simulated_total += sim
-        simulated_best_total += best
-        simulated_worst_total += worst
-
-        simulated_points.append(
-            {
-                "period": point.period,
-                "baseline_forecast": round(base, 4),
-                "simulated_forecast": round(sim, 4),
-                "simulated_lower_bound": round(low, 4) if low is not None else None,
-                "simulated_upper_bound": round(high, 4) if high is not None else None,
-                "simulated_best_case": round(best, 4) if best is not None else None,
-                "simulated_worst_case": round(worst, 4) if worst is not None else None,
-                "delta": round(delta, 4),
-                "delta_pct": round(delta_pct, 2),
-            }
-        )
-
-    total_delta = simulated_total - baseline_total
-    total_delta_pct = (total_delta / abs(baseline_total) * 100.0) if baseline_total != 0 else 0.0
-
-    return {
-        "run_id": run.id,
-        "volume_multiplier": volume_multiplier,
-        "target_shift_pct": target_shift_pct,
-        "driver_multipliers": driver_mults,
-        "baseline_total": round(baseline_total, 4),
-        "simulated_total": round(simulated_total, 4),
-        "total_delta": round(total_delta, 4),
-        "total_delta_pct": round(total_delta_pct, 2),
-        "simulated_best_case_total": round(simulated_best_total, 4),
-        "simulated_worst_case_total": round(simulated_worst_total, 4),
-        "method": "repriced_from_measured_leverage",
-        "intervention_size": round(intervention, 4),
-        "points": simulated_points,
-    }
