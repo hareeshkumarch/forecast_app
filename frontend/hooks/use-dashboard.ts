@@ -8,4 +8,3 @@ export * from "@/hooks/dashboard/scenarios";
 export * from "@/hooks/dashboard/forecasts";
 export * from "@/hooks/dashboard/monitoring";
 export * from "@/hooks/dashboard/reports";
-export * from "@/hooks/dashboard/activity";

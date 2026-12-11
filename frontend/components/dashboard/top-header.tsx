@@ -42,7 +42,6 @@ const SECTION_LABEL: Record<AppSection, string> = {
   scenarios: "Scenarios",
   connectors: "Connectors",
   usage: "LLM Usage",
-  activity: "Activity",
   account: "Account",
   settings: "Settings",
 };

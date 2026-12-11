@@ -7,7 +7,6 @@ import uuid
 from contextvars import ContextVar
 
 from app.core.config import settings
-from app.core.log_buffer import buffer
 
 request_id: ContextVar[str] = ContextVar("request_id", default="-")
 
@@ -54,19 +53,16 @@ def configure_logging() -> None:
     if _CONFIGURED:
         return
 
-    stamp = _RequestIdFilter()
     handler = logging.StreamHandler(sys.stdout)
-    handler.addFilter(stamp)
+    handler.addFilter(_RequestIdFilter())
     handler.setFormatter(
         _JsonFormatter()
         if settings.log_format == "json"
         else logging.Formatter(_TEXT_FORMAT, "%H:%M:%S")
     )
 
-    buffer.addFilter(stamp)
-
     root = logging.getLogger()
-    root.handlers = [handler, buffer]
+    root.handlers = [handler]
     root.setLevel(settings.log_level.upper())
 
     for name, level in _NOISY_LOGGERS.items():

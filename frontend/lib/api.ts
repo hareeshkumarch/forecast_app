@@ -1,7 +1,6 @@
 import type {
   DiagnosticReport,
   AccuracyReport,
-  ActivityRead,
   Alert,
   ApiErrorBody,
   AuditOutcome,
@@ -54,7 +53,6 @@ import type {
   LlmCheckResponse,
   LlmRunFields,
   LlmUsageResponse,
-  LogLevel,
   MappingAccept,
   MappingProposal,
   MeasureAggregation,
@@ -69,7 +67,6 @@ import type {
   SeriesResponse,
   SeriesSort,
   SeriesStatus,
-  ServerLogPage,
   SyncAttempt,
   SyncSettings,
   Workspace,
@@ -701,14 +698,6 @@ export type AuditQuery = {
 
 export const getDataAudit = (query: AuditQuery, signal?: AbortSignal) =>
   request<DataAuditPage>(`/api/audit/changes${buildQuery(query)}`, { signal });
-
-export const getActivity = (signal?: AbortSignal) =>
-  request<ActivityRead>("/api/activity", { signal });
-
-export type LogQuery = { level?: LogLevel; search?: string; limit?: number };
-
-export const getServerLogs = (query: LogQuery, signal?: AbortSignal) =>
-  request<ServerLogPage>(`/api/activity/logs${buildQuery(query)}`, { signal });
 
 export type CombinedSelection = { batch_id?: string; run_ids?: string[] };
 
