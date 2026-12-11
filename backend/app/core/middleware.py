@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -12,7 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core import metrics
 from app.core.httpcache import route_label
-from app.core.logging import get_logger, new_request_id, request_id
+from app.core.logging import get_logger, log_context, new_request_id, request_id
 from app.core.ratelimit import client_identity, limiter, rule_for
 
 logger = get_logger(__name__)
@@ -20,6 +21,14 @@ logger = get_logger(__name__)
 REQUEST_ID_HEADER = "X-Request-ID"
 
 _QUIET_PATHS = frozenset({"/api/health", "/openapi.json", "/docs", "/redoc", "/"})
+
+
+def _access_level(status: int) -> int:
+    if status >= 500:
+        return logging.ERROR
+    if status >= 400:
+        return logging.WARNING
+    return logging.INFO
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -32,34 +41,49 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
         metrics.http_in_flight.inc()
 
-        try:
-            response = await call_next(request)
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
-            if request.url.path not in _QUIET_PATHS:
-                logger.info(
-                    "%s %s -> %d in %.0fms",
+        with log_context():
+            try:
+                response = await call_next(request)
+                elapsed_ms = (time.perf_counter() - started) * 1000.0
+                if request.url.path not in _QUIET_PATHS:
+                    status = response.status_code
+                    logger.log(
+                        _access_level(status),
+                        "%s %s -> %d in %.0fms",
+                        request.method,
+                        request.url.path,
+                        status,
+                        elapsed_ms,
+                        extra=self._access(request, status, elapsed_ms),
+                    )
+
+                self._measure(request, elapsed_ms, str(response.status_code // 100) + "xx")
+                response.headers[REQUEST_ID_HEADER] = request_id.get()
+                return response
+            except Exception:
+                elapsed_ms = (time.perf_counter() - started) * 1000.0
+                logger.exception(
+                    "%s %s failed in %.0fms",
                     request.method,
                     request.url.path,
-                    response.status_code,
                     elapsed_ms,
+                    extra=self._access(request, 500, elapsed_ms),
                 )
+                self._measure(request, elapsed_ms, "5xx")
+                raise
+            finally:
+                metrics.http_in_flight.dec()
+                request_id.reset(token)
 
-            self._measure(request, elapsed_ms, str(response.status_code // 100) + "xx")
-            response.headers[REQUEST_ID_HEADER] = request_id.get()
-            return response
-        except Exception:
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
-            logger.exception(
-                "%s %s failed in %.0fms",
-                request.method,
-                request.url.path,
-                elapsed_ms,
-            )
-            self._measure(request, elapsed_ms, "5xx")
-            raise
-        finally:
-            metrics.http_in_flight.dec()
-            request_id.reset(token)
+    @staticmethod
+    def _access(request: Request, status: int, elapsed_ms: float) -> dict[str, object]:
+        return {
+            "method": request.method,
+            "path": request.url.path,
+            "route": route_label(request),
+            "status": status,
+            "duration_ms": round(elapsed_ms, 1),
+        }
 
     @staticmethod
     def _measure(request: Request, elapsed_ms: float, status_class: str) -> None:

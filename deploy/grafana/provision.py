@@ -6,17 +6,19 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 DATASOURCE_UID = "forecast-hub-postgres"
 FOLDER_UID = "forecast-hub"
 DASHBOARDS = Path(__file__).resolve().parent / "dashboards"
+STACK_SUFFIXES = {"loki": "-logs", "prometheus": "-prom"}
 
 
 class GrafanaError(Exception):
     pass
 
 
-def call(method: str, path: str, body: dict | None = None) -> dict | None:
+def call(method: str, path: str, body: dict | None = None) -> Any:
     request = urllib.request.Request(
         f"{os.environ['GRAFANA_URL'].rstrip('/')}{path}",
         data=json.dumps(body).encode() if body is not None else None,
@@ -80,20 +82,59 @@ def folder() -> None:
         call("POST", "/api/folders", {"uid": FOLDER_UID, "title": "Forecast Hub"})
 
 
-def dashboards() -> list[str]:
+def _rank(source: dict[str, Any]) -> tuple[bool, bool, bool]:
+    suffix = STACK_SUFFIXES.get(source["type"])
+    return (
+        source["uid"] == DATASOURCE_UID,
+        bool(suffix) and source["name"].endswith(suffix),
+        bool(source.get("isDefault")),
+    )
+
+
+def sources() -> dict[str, dict[str, Any]]:
+    chosen: dict[str, dict[str, Any]] = {}
+    for source in call("GET", "/api/datasources") or []:
+        current = chosen.get(source["type"])
+        if current is None or _rank(source) > _rank(current):
+            chosen[source["type"]] = source
+    return chosen
+
+
+def pointed_at(board: dict[str, Any], chosen: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    for variable in board.get("templating", {}).get("list", []):
+        source = (
+            chosen.get(variable.get("query", "")) if variable.get("type") == "datasource" else None
+        )
+        if source is not None:
+            variable["current"] = {
+                "selected": True,
+                "text": source["name"],
+                "value": source["uid"],
+            }
+    return board
+
+
+def dashboards() -> list[tuple[str, str]]:
+    chosen = sources()
     links = []
     for path in sorted(DASHBOARDS.glob("*.json")):
-        saved = call(
+        board = pointed_at(json.loads(path.read_text()), chosen)
+        call(
             "POST",
             "/api/dashboards/db",
             {
-                "dashboard": json.loads(path.read_text()),
+                "dashboard": board,
                 "folderUid": FOLDER_UID,
                 "overwrite": True,
                 "message": "Loaded by deploy/grafana/provision.py",
             },
         )
-        links.append(f"{os.environ['GRAFANA_URL'].rstrip('/')}{(saved or {}).get('url', '')}")
+        links.append(
+            (
+                board["title"],
+                f"{os.environ['GRAFANA_URL'].rstrip('/')}/d/{board['uid']}",
+            )
+        )
     return links
 
 
@@ -109,10 +150,11 @@ def main() -> int:
     except (GrafanaError, urllib.error.URLError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1
-    for link in links:
-        print(f"Dashboard: {link}")
+    for title, link in links:
+        print(f"{title}: {link}")
     print(
-        "Put that link in NEXT_PUBLIC_GRAFANA_URL where the frontend is built, so admins get the button."
+        "Put the Overview link in NEXT_PUBLIC_GRAFANA_URL where the frontend is built, "
+        "so admins get the button."
     )
     return 0
 

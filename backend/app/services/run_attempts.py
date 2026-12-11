@@ -13,7 +13,7 @@ from sqlalchemy import and_, func, or_, update
 
 from app.core import metrics
 from app.core.config import settings
-from app.core.logging import get_logger
+from app.core.logging import get_logger, log_context
 from app.database.base import utcnow
 from app.database.session import session_scope
 from app.models.entities import (
@@ -102,7 +102,12 @@ async def claim_attempt(run_id: uuid.UUID) -> Attempt | None:
 
     if number is None:
         return None
-    logger.info("Forecast run %s claimed for attempt %d", run_id, number)
+    logger.info(
+        "Forecast run %s claimed for attempt %d",
+        run_id,
+        number,
+        extra={"event": "run_started", "run_id": run_id, "attempt": number},
+    )
     return Attempt(run_id, token)
 
 
@@ -138,23 +143,26 @@ async def _keep_alive(attempt: Attempt) -> None:
 
 
 async def run_attempt(attempt: Attempt, work: Awaitable[RunStatus]) -> RunStatus:
-    context = _attempt.set(attempt)
-    _held[attempt.run_id] = attempt
-    keeping_alive = asyncio.create_task(_keep_alive(attempt), name=f"heartbeat-{attempt.run_id}")
-    try:
-        return await work
-    except Exception as exc:
-        logger.exception("Forecast run %s failed", attempt.run_id)
-        await mark_failed(attempt.run_id, exc)
-        return RunStatus.FAILED
-    finally:
-        keeping_alive.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await keeping_alive
-        if _held.get(attempt.run_id) is attempt:
-            _held.pop(attempt.run_id, None)
-        _attempt.reset(context)
-        await audit_service.record_run_finish(attempt.run_id)
+    with log_context(run_id=attempt.run_id):
+        context = _attempt.set(attempt)
+        _held[attempt.run_id] = attempt
+        keeping_alive = asyncio.create_task(
+            _keep_alive(attempt), name=f"heartbeat-{attempt.run_id}"
+        )
+        try:
+            return await work
+        except Exception as exc:
+            logger.exception("Forecast run %s failed", attempt.run_id)
+            await mark_failed(attempt.run_id, exc)
+            return RunStatus.FAILED
+        finally:
+            keeping_alive.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await keeping_alive
+            if _held.get(attempt.run_id) is attempt:
+                _held.pop(attempt.run_id, None)
+            _attempt.reset(context)
+            await audit_service.record_run_finish(attempt.run_id)
 
 
 def _requeued(now: datetime) -> dict[str, Any]:
@@ -212,13 +220,15 @@ def _record_terminal(
     started_at: datetime | None,
     finished_at: datetime | None,
     label: str | None = None,
-) -> None:
+) -> float | None:
     metrics.forecast_runs.inc(status=label or status.value)
     if started_at is None or finished_at is None:
-        return
+        return None
     elapsed = (as_utc(finished_at) - as_utc(started_at)).total_seconds()
-    if elapsed >= 0:
-        metrics.forecast_run_seconds.observe(elapsed)
+    if elapsed < 0:
+        return None
+    metrics.forecast_run_seconds.observe(elapsed)
+    return elapsed
 
 
 async def complete_run(run_id: uuid.UUID) -> bool:
@@ -245,7 +255,19 @@ async def complete_run(run_id: uuid.UUID) -> bool:
     if row is None:
         return False
     selected = row[0].value if row[0] else None
-    _record_terminal(RunStatus.COMPLETED, started_at=row[1], finished_at=now)
+    elapsed = _record_terminal(RunStatus.COMPLETED, started_at=row[1], finished_at=now)
+    logger.info(
+        "Forecast run %s completed%s with %s",
+        run_id,
+        "" if elapsed is None else f" in {elapsed:.1f}s",
+        selected or "no single model",
+        extra={
+            "event": "run_completed",
+            "run_id": run_id,
+            "duration_s": None if elapsed is None else round(elapsed, 1),
+            "model": selected,
+        },
+    )
 
     publish_progress(
         ProgressEvent(
@@ -263,6 +285,7 @@ async def complete_run(run_id: uuid.UUID) -> bool:
 async def mark_failed(run_id: uuid.UUID, exc: Exception) -> None:
     message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
     recorded = False
+    elapsed: float | None = None
 
     try:
         async with session_scope() as session:
@@ -287,13 +310,25 @@ async def mark_failed(run_id: uuid.UUID, exc: Exception) -> None:
             row = result.first()
             recorded = row is not None
             if row is not None:
-                _record_terminal(RunStatus.FAILED, started_at=row[1], finished_at=now)
+                elapsed = _record_terminal(RunStatus.FAILED, started_at=row[1], finished_at=now)
     except Exception:
         logger.exception("Could not record failure for run %s", run_id)
 
     if not recorded:
         return
 
+    logger.error(
+        "Forecast run %s failed%s: %s",
+        run_id,
+        "" if elapsed is None else f" after {elapsed:.1f}s",
+        message,
+        extra={
+            "event": "run_failed",
+            "run_id": run_id,
+            "duration_s": None if elapsed is None else round(elapsed, 1),
+            "error": message[:500],
+        },
+    )
     publish_progress(
         ProgressEvent(
             run_id=run_id,

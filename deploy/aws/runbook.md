@@ -585,8 +585,10 @@ that looks hung for five minutes is normal.
 
 ## Monitoring (Grafana Cloud)
 
-Logs, API health, the forecasts running right now, who started them, and who
-is signed in, on one Grafana dashboard. Admins reach it from **Monitoring** in
+Two Grafana dashboards. **Forecast Hub Overview** shows the forecasts running
+right now, who started them, who is signed in, API health and the latest
+problems. **Forecast Hub Logs** searches every line the API writes by level,
+person, run, request or text. Admins reach the overview from **Monitoring** in
 the app's sidebar. Grafana Cloud's free tier covers this deployment: 50 GB of
 logs, 10k metric series, 14 days of history, 3 users. The only thing added to
 the instance is the Alloy collector, capped at 160 MB.
@@ -650,19 +652,39 @@ python3 deploy/grafana/provision.py
 
 The host is the **Session pooler** one from Supabase → **Connect**; the
 pooler wants the project ref after the user name. The script creates the
-database connection, a *Forecast Hub* folder and the dashboard, and prints the
-dashboard's link. Run it again after changing `deploy/grafana/dashboards/`;
-without the `GRAFANA_PG_*` variables it only refreshes the dashboards.
+database connection, a *Forecast Hub* folder and both dashboards, points them
+at the stack's `-logs` and `-prom` data sources, and prints their links. A
+`403` asking for `datasources:read` means the service account is not Admin.
+Run it again after changing `deploy/grafana/dashboards/`; without the
+`GRAFANA_PG_*` variables it only refreshes the dashboards. Delete the token
+afterwards; the next run can use a new one.
 
 ### 5. The button in the app
 
-Set `NEXT_PUBLIC_GRAFANA_URL` to the printed link where the frontend is built:
+Set `NEXT_PUBLIC_GRAFANA_URL` to the printed Overview link where the frontend is built:
 Vercel → Project → **Settings → Environment Variables** (Production), then
 redeploy; or prefix it to `deploy-frontend.sh` for the S3 build. Until it is
 set the button does not appear, and it only ever appears to administrators.
 
 The button is a shortcut, not the lock: Grafana asks for its own sign-in.
 Invite each administrator under **Administration → Users** in Grafana.
+
+### What a log line carries
+
+Every line is JSON with `timestamp`, `level`, `logger`, `request_id` and
+`message`, plus `user` and `workspace_id` once a request is signed in. A
+request's own line adds `method`, `path`, `route`, `status` and `duration_ms`,
+at INFO for 2xx/3xx, WARNING for 4xx and ERROR for 5xx. Forecast runs log an
+`event` of `run_requested`, `run_started`, `run_completed`, `run_failed`,
+`run_requeued` or `run_interrupted` with `run_id`, and `duration_s`, `model` or
+`error` where they apply; every line written while a run works carries its
+`run_id`. In **Explore**:
+
+```text
+{job="forecast-hub"} | json | user="ana@example.com"
+{job="forecast-hub"} | json | run_id="<run id>"
+{job="forecast-hub"} | json | duration_ms > 2000
+```
 
 ---
 

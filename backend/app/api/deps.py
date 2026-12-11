@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import ANONYMOUS, AuthenticatedUser, AuthError, ForbiddenError, verify_token
 from app.core.config import settings
 from app.core.errors import ValidationError
+from app.core.logging import bind
 from app.core.permissions import Permission, allows, permission_for
 from app.core.workspace import HEADER, QUERY_PARAMETER, enter, leave, parse
 from app.database.session import get_session
@@ -66,6 +67,7 @@ async def current_user(request: Request) -> AuthenticatedUser:
     else:
         user = await verify_token(token)
     request.state.user = user
+    bind(user=user.email or user.id)
     return user
 
 
@@ -122,6 +124,7 @@ async def permitted(
         )
 
     request.state.workspace_id = access.workspace_id
+    bind(workspace_id=access.workspace_id)
     token = enter(access.workspace_id)
     try:
         yield user

@@ -34,6 +34,9 @@ loki.process "backend" {
 			level      = "level",
 			logger     = "logger",
 			request_id = "request_id",
+			user       = "user",
+			run_id     = "run_id",
+			event      = "event",
 		}
 	}
 
@@ -45,6 +48,9 @@ loki.process "backend" {
 		values = {
 			logger     = "",
 			request_id = "",
+			user       = "",
+			run_id     = "",
+			event      = "",
 		}
 	}
 

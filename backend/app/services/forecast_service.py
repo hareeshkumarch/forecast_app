@@ -326,6 +326,17 @@ async def create_run(
     run.options = {**overrides.to_stored(), "admission": decision.as_dict()}
     await session.flush()
 
+    logger.info(
+        "Forecast run %s requested on %s",
+        run.id,
+        dataset.name,
+        extra={
+            "event": "run_requested",
+            "run_id": run.id,
+            "run_name": run.name,
+            "dataset": dataset.name,
+        },
+    )
     publish_progress(
         ProgressEvent(
             run_id=run.id,
@@ -460,12 +471,19 @@ async def _recover_stale(report: Reconciled) -> None:
 
     for run_id, attempt in requeued:
         logger.warning(
-            "Forecast run %s stopped reporting during attempt %d; queued it again.", run_id, attempt
+            "Forecast run %s stopped reporting during attempt %d; queued it again.",
+            run_id,
+            attempt,
+            extra={"event": "run_requeued", "run_id": run_id, "attempt": attempt},
         )
         await _announce_requeue(run_id)
         await _deliver(run_id, waiting_since=now, dispatched_at=None, report=report)
     for run_id, started_at, progress in abandoned:
-        logger.error("Forecast run %s stopped reporting on its last attempt; failed it.", run_id)
+        logger.error(
+            "Forecast run %s stopped reporting on its last attempt; failed it.",
+            run_id,
+            extra={"event": "run_interrupted", "run_id": run_id},
+        )
         _record_terminal(
             RunStatus.FAILED, started_at=started_at, finished_at=now, label="interrupted"
         )
