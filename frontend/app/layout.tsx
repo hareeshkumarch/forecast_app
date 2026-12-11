@@ -6,9 +6,18 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import { Providers } from "./providers";
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL;
+const TITLE = "Forecast Hub";
+const SHARE_TITLE = "Forecast Hub · Demand forecasting for teams that plan ahead";
+const DESCRIPTION =
+  "Demand forecasting for planners. Models compete on weeks they never saw, and every forecast is scored against what actually sold.";
+
 export const metadata: Metadata = {
-  title: "Forecast Hub",
-  description: "Forecast operations, reports, data connectors, and LLM usage analytics.",
+  ...(SITE_URL ? { metadataBase: new URL(SITE_URL) } : {}),
+  title: TITLE,
+  description: DESCRIPTION,
+  openGraph: { type: "website", siteName: TITLE, title: SHARE_TITLE, description: DESCRIPTION },
+  twitter: { card: "summary_large_image", title: SHARE_TITLE, description: DESCRIPTION },
 };
 
 export const viewport: Viewport = {

@@ -631,25 +631,3 @@ svg[role="img"]:focus-visible {
 .skip-link:focus {
   top: 12px;
 }
-
-/* The crates in the hero drift, each on its own beat. */
-@keyframes crate-drift {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-  50% {
-    transform: translate3d(0, -10px, 0);
-  }
-}
-
-.crate {
-  animation: crate-drift 9s ease-in-out infinite;
-  animation-delay: var(--drift-delay, 0s);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .crate {
-    animation: none;
-  }
-}

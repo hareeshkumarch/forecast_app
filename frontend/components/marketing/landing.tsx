@@ -2,7 +2,6 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 
-import { Crates } from "@/components/marketing/crates";
 import { ForecastArtwork } from "@/components/marketing/forecast-artwork";
 import { Mark } from "@/components/marketing/mark";
 import { ThemeToggle } from "@/components/marketing/theme-toggle";
@@ -50,7 +49,7 @@ export function Landing() {
               href="/signin"
               className="inline-flex h-11 items-center px-1.5 text-[12px] text-text-secondary transition-colors hover:text-text-primary fine:h-8 sm:px-2"
             >
-              Log in
+              Sign in
             </Link>
             <Link
               href={SIGN_UP}
@@ -63,9 +62,7 @@ export function Landing() {
       </header>
 
       <main id="main-content">
-        <section className="relative overflow-hidden">
-          <Crates className="pointer-events-none absolute right-[max(74px,calc(50%-526px))] top-[-350px] hidden w-[380px] opacity-20 lg:block xl:w-[420px]" />
-
+        <section>
           <div className="page-shell relative grid items-center gap-9 pb-14 pt-12 sm:gap-12 sm:py-16 lg:grid-cols-[minmax(0,3fr)_minmax(0,4fr)] lg:gap-10 lg:py-20 xl:gap-16">
             <div className="min-w-0 max-w-[34rem]">
               <h1
@@ -75,7 +72,7 @@ export function Landing() {
                 Demand forecasting for teams that plan ahead
               </h1>
               <p
-                className="rise-in mt-6 max-w-[23rem] text-[14px] leading-[1.65] text-text-secondary"
+                className="rise-in mt-6 max-w-[27rem] text-[16px] leading-[1.6] text-text-secondary"
                 style={delay(80)}
               >
                 Purpose-built for demand planners. Forecast, compare, and order against demand
@@ -119,8 +116,8 @@ export function Landing() {
                   <div className="flex h-28 items-center justify-center rounded-card border border-border bg-surface/40 px-6">
                     {feature.figure}
                   </div>
-                  <h3 className="mt-7 text-[14px] font-medium">{feature.title}</h3>
-                  <p className="mt-2.5 text-[12.5px] leading-[1.6] text-text-secondary">{feature.body}</p>
+                  <h3 className="mt-7 text-[15px] font-medium">{feature.title}</h3>
+                  <p className="mt-2.5 text-[14px] leading-[1.6] text-text-secondary">{feature.body}</p>
                 </article>
               ))}
             </div>
@@ -135,7 +132,7 @@ export function Landing() {
             >
               Your demand isn&apos;t going to forecast itself.
             </h2>
-            <p className="mx-auto mt-5 max-w-[40ch] text-[13px] leading-[1.6] text-text-secondary">
+            <p className="mx-auto mt-5 max-w-[46ch] text-[15px] leading-[1.6] text-text-secondary">
               Request an account and an administrator approves it.
               <br />
               From there, two minutes to upload. No credit card. No sales call.
@@ -175,10 +172,10 @@ function delay(ms: number): CSSProperties {
 function ModelBars() {
   return (
     <div className="w-full space-y-2" aria-hidden>
-      <span className="block h-1.5 w-full rounded-full bg-negative" />
-      <span className="block h-1.5 w-[76%] rounded-full bg-warning" />
-      <span className="block h-1.5 w-[50%] rounded-full bg-sand" />
-      <span className="block h-1.5 w-[25%] rounded-full bg-positive" />
+      <span className="block h-1.5 w-full rounded-full bg-navy opacity-40" />
+      <span className="block h-1.5 w-[76%] rounded-full bg-navy opacity-60" />
+      <span className="block h-1.5 w-[50%] rounded-full bg-navy opacity-80" />
+      <span className="block h-1.5 w-[25%] rounded-full bg-gold" />
     </div>
   );
 }
@@ -186,10 +183,10 @@ function ModelBars() {
 function SourceDots() {
   return (
     <div className="flex w-full items-start justify-between px-4" aria-hidden>
-      {["bg-teal", "bg-warning", "bg-positive"].map((tone) => (
-        <div key={tone} className="flex flex-col items-center gap-3">
-          <span className={cn("size-7 rounded-full", tone)} />
-          <span className="h-1 w-8 rounded-full bg-border-strong" />
+      {["sheet", "database", "upload"].map((source) => (
+        <div key={source} className="flex flex-col items-center gap-3">
+          <span className="size-7 rounded-full bg-navy" />
+          <span className="h-1 w-8 rounded-full bg-gold" />
         </div>
       ))}
     </div>

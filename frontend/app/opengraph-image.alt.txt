@@ -1,0 +1,1 @@
+Forecast Hub: demand forecasting for teams that plan ahead, beside a 3D chart of monthly actuals and forecast ranges.

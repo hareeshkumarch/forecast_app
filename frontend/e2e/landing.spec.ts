@@ -37,7 +37,11 @@ test("every call to action opens sign in, on the right tab", async ({ page }) =>
   for (const link of [...(await requests.all()), page.getByRole("link", { name: "Sign up" })]) {
     await expect(link).toHaveAttribute("href", "/signin?mode=signup");
   }
-  await expect(page.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/signin");
+  const signIns = page.getByRole("link", { name: "Sign in" });
+  await expect(signIns).toHaveCount(2);
+  for (const link of await signIns.all()) {
+    await expect(link).toHaveAttribute("href", "/signin");
+  }
 });
 
 test("the workspace link opens the dashboard route", async ({ page }) => {
