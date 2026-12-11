@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.deps import current_user, permitted
 from app.api.routes import (
+    activity,
     alerts,
     audit,
     auth,
@@ -218,6 +219,7 @@ api.include_router(dashboard.insights_router, dependencies=guarded)
 api.include_router(exports.router, dependencies=guarded)
 api.include_router(reports.router, dependencies=guarded)
 api.include_router(audit.router, dependencies=guarded)
+api.include_router(activity.router, dependencies=guarded)
 api.include_router(usage.router, dependencies=guarded)
 api.include_router(workspaces.router, dependencies=guarded)
 

@@ -72,6 +72,10 @@ const UsageWorkspace = dynamic(
   () => import("@/components/usage/usage-workspace").then((module) => module.UsageWorkspace),
   { loading: WorkspaceFallback },
 );
+const ActivityWorkspace = dynamic(
+  () => import("@/components/activity/activity-workspace").then((module) => module.ActivityWorkspace),
+  { loading: WorkspaceFallback },
+);
 const SettingsWorkspace = dynamic(
   () => import("@/components/settings/settings-workspace").then((module) => module.SettingsWorkspace),
   { loading: WorkspaceFallback },
@@ -116,6 +120,7 @@ const WORKSPACES: Record<AppSection, ComponentType> = {
   scenarios: ScenariosWorkspace,
   connectors: ConnectorsWorkspace,
   usage: UsageWorkspace,
+  activity: ActivityWorkspace,
   account: AccountWorkspace,
   settings: SettingsWorkspace,
 };

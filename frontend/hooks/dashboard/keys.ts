@@ -4,6 +4,7 @@ import type {
   AuditQuery,
   CombinedSelection,
   DatasetQuery,
+  LogQuery,
   RunQuery,
 } from "@/lib/api";
 import type { DashboardFilters, SeriesSort, SeriesStatus } from "@/types/api";
@@ -76,4 +77,6 @@ export const queryKeys = {
   accuracyReport: (id: string) => ["forecasts", id, "accuracy"] as const,
   insights: (f: DashboardFilters) => ["dashboard", "insights", filterKey(f)] as const,
   llmUsage: (days: number) => ["usage", "llm", days] as const,
+  activity: ["activity"] as const,
+  serverLogs: (query: LogQuery) => ["activity", "logs", query] as const,
 };

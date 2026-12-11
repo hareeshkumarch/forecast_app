@@ -19,7 +19,9 @@ logger = get_logger(__name__)
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
-_QUIET_PATHS = frozenset({"/api/health", "/openapi.json", "/docs", "/redoc", "/"})
+_QUIET_PATHS = frozenset(
+    {"/api/health", "/api/activity", "/api/activity/logs", "/openapi.json", "/docs", "/redoc", "/"}
+)
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):

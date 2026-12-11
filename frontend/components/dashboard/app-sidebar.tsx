@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   Layers,
   LogOut,
+  Radar,
   Search,
   Settings,
   UserRound,
@@ -22,6 +23,7 @@ import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 
 import { WorkspaceSwitcher } from "@/components/dashboard/workspace-switcher";
+import { useCurrentUser } from "@/hooks/use-dashboard";
 import { MENU_CONTENT, MENU_ITEM } from "@/components/ui/primitives";
 import { signOut } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
@@ -29,7 +31,13 @@ import { useAuth } from "@/stores/auth-store";
 import { usePrefsStore } from "@/stores/prefs-store";
 import { useUiStore } from "@/stores/ui-store";
 
-const APP_NAV: { href: string; label: string; description: string; icon: LucideIcon }[] = [
+const APP_NAV: {
+  href: string;
+  label: string;
+  description: string;
+  icon: LucideIcon;
+  adminOnly?: boolean;
+}[] = [
   { href: "/dashboard", label: "Dashboard", description: "Forecast overview", icon: LayoutDashboard },
   { href: "/series", label: "Series", description: "Triage by value at risk", icon: Layers },
   { href: "/datasets", label: "Data", description: "Files you have uploaded", icon: FileSpreadsheet },
@@ -37,6 +45,7 @@ const APP_NAV: { href: string; label: string; description: string; icon: LucideI
   { href: "/scenarios", label: "Scenarios", description: "What-if, compare and monitor", icon: FlaskConical },
   { href: "/connectors", label: "Connectors", description: "Data sources", icon: Database },
   { href: "/usage", label: "LLM Usage", description: "Tokens and cost", icon: Activity },
+  { href: "/activity", label: "Activity", description: "Live runs, people and server logs", icon: Radar, adminOnly: true },
   { href: "/account", label: "Account", description: "You, and who else may sign in", icon: UserRound },
   { href: "/settings", label: "Settings", description: "Theme and providers", icon: Settings },
 ];
@@ -49,6 +58,7 @@ export type AppSection =
   | "scenarios"
   | "connectors"
   | "usage"
+  | "activity"
   | "account"
   | "settings";
 
@@ -261,6 +271,8 @@ export function AppSidebarBody({
   const pathname = usePathname();
   const closeRail = useUiStore((state) => state.closeRail);
   const setCommandOpen = useUiStore((state) => state.setCommandOpen);
+  const { data: me } = useCurrentUser();
+  const administers = Boolean(me?.is_admin || me?.authenticated === false);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col pb-3">
@@ -332,7 +344,7 @@ export function AppSidebarBody({
           {!collapsed ? <p className="eyebrow px-2.5">Manage workspace</p> : null}
         </div>
         <ul className="space-y-1">
-          {APP_NAV.slice(6).map((item) => (
+          {APP_NAV.slice(6).filter((item) => administers || !item.adminOnly).map((item) => (
             <NavLink
               key={item.href}
               item={item}
