@@ -284,6 +284,51 @@ def _make_factory(
     return factory
 
 
+@dataclass(frozen=True, slots=True)
+class _Backtester:
+    observed: FloatArray
+    periods: list[date]
+    frequency: ForecastFrequency
+    weights: FloatArray | None
+    confidence_level: float
+    preparation: Preparation
+    censored: npt.NDArray[np.bool_] | None
+    model_options: dict[str, object]
+    source: DriverSource
+    feature_cache: WindowFeatureCache
+
+    def factory(self, kind: ModelKind) -> ModelFactory:
+        return _make_factory(
+            kind, self.frequency, self.model_options, self.source, self.feature_cache
+        )
+
+    def __call__(
+        self,
+        kind: ModelKind,
+        plan: BacktestPlan,
+        *,
+        budget: FitBudget | None = None,
+        impute: bool = True,
+    ) -> BacktestResult:
+        return run_backtest(
+            self.factory(kind),
+            kind,
+            self.observed,
+            self.periods,
+            plan,
+            self.frequency,
+            self.weights,
+            self.confidence_level,
+            prepare=self.preparation,
+            budget=budget,
+            censored=self.censored,
+            impute=impute,
+        )
+
+    def drawing_on(self, source: DriverSource) -> _Backtester:
+        return replace(self, source=source, feature_cache=WindowFeatureCache())
+
+
 class _InFlight:
     __slots__ = ("_done", "_lanes", "_lock", "_running", "_total")
 
@@ -460,6 +505,106 @@ def _backtest_candidates(
     return serial
 
 
+def _training_policy(
+    winner: ScoredCandidate,
+    plan: BacktestPlan,
+    backtest: _Backtester,
+    budget: FitBudget | None,
+    weights: dict[str, float],
+    progress_callback: ProgressCallback | None,
+) -> tuple[BacktestPlan, list[str]]:
+    kind = winner.result.model
+    if progress_callback is not None:
+        progress_callback(
+            "fitting",
+            0,
+            1,
+            f"Checking whether {kind.value.replace('_', ' ')} forecasts better "
+            "from recent history or from all of it...",
+        )
+    challenger_plan = with_scheme(plan, "expanding" if plan.scheme == "rolling" else "rolling")
+    challenger = backtest(kind, challenger_plan, budget=budget)
+    if challenger.failed:
+        return plan, [plan.scheme]
+    preferred = _preferred_policy(winner.result, challenger, weights)
+    if preferred is not None:
+        winner.result = preferred
+        return challenger_plan, [plan.scheme, challenger_plan.scheme]
+    return plan, [plan.scheme, challenger_plan.scheme]
+
+
+def _winner_metrics(
+    winner: BacktestResult,
+    point_forecast: FloatArray,
+    bands: IntervalBands,
+    recorded: FloatArray,
+    profile: SeriesProfile,
+    results: list[BacktestResult],
+) -> dict[str, float]:
+    return {
+        "mae": winner.mae,
+        "rmse": winner.rmse,
+        "smape": winner.smape,
+        "wmape": winner.wmape,
+        "mase": winner.mase,
+        "accuracy": accuracy_from_wmape(winner.wmape),
+        "forecast_total": float(np.sum(point_forecast)),
+        "best_case_total": float(np.sum(bands.best_case)),
+        "worst_case_total": float(np.sum(bands.worst_case)),
+        "history_total": float(np.nansum(recorded)),
+        "backtest_folds": float(winner.n_folds),
+        "seasonal_period": float(profile.seasonal_period),
+        "seasonal_strength": round(profile.seasonal_strength * 100.0, 2),
+        "forecast_value_add": _value_add(results, winner),
+    }
+
+
+def _planned_report(
+    known: KnownFuture,
+    panel: DriverPanel,
+    used: list[str],
+    winner: BacktestResult,
+    without: dict[str, object] | None,
+) -> dict[str, object]:
+    return {
+        "requested": sorted(known.vintages),
+        "offered": [link.name for link in panel.links if link.lag == 0],
+        "used": used,
+        "versions": known.versions,
+        "with": _scores(winner),
+        "without": without,
+    }
+
+
+def _stockout_report(
+    censored: npt.NDArray[np.bool_],
+    periods: list[date],
+    plan: BacktestPlan,
+    winner: BacktestResult,
+    as_recorded: dict[str, object] | None,
+) -> dict[str, object]:
+    flagged = np.flatnonzero(censored)
+    return {
+        "periods": int(censored.sum()),
+        "first": periods[int(flagged[0])].isoformat(),
+        "last": periods[int(flagged[-1])].isoformat(),
+        "below_availability": STOCKED_OUT_BELOW,
+        "training_imputed": int(censored.sum()),
+        "validation_excluded": _validation_excluded(plan, censored),
+        "imputed": _scores(winner),
+        "as_recorded": as_recorded,
+    }
+
+
+def _stockout_note(censored: npt.NDArray[np.bool_] | None) -> str:
+    if censored is None:
+        return ""
+    return (
+        f"{int(censored.sum())} period(s) were out of stock, so their sales were read as a "
+        "floor on demand rather than as demand, and no backtest was scored on them."
+    )
+
+
 def run_forecast(
     payload: ForecastInput, progress_callback: ProgressCallback | None = None
 ) -> ForecastOutput:
@@ -510,6 +655,19 @@ def run_forecast(
         panels={full_window: panel},
     )
 
+    backtest = _Backtester(
+        observed=observed,
+        periods=periods,
+        frequency=frequency,
+        weights=weights,
+        confidence_level=payload.confidence_level,
+        preparation=payload.preparation,
+        censored=censored,
+        model_options=model_options,
+        source=source,
+        feature_cache=feature_cache,
+    )
+
     used_fallback = False
     fallback_reason: str | None = None
 
@@ -540,20 +698,7 @@ def run_forecast(
         return None if kind in BASELINE_MODELS else budget
 
     def evaluate_candidate(candidate: Forecaster) -> BacktestResult:
-        kind = candidate.kind
-        return run_backtest(
-            _make_factory(kind, frequency, model_options, source, feature_cache),
-            kind,
-            observed,
-            periods,
-            plan,
-            frequency,
-            weights,
-            payload.confidence_level,
-            prepare=payload.preparation,
-            budget=budget_for(kind),
-            censored=censored,
-        )
+        return backtest(candidate.kind, plan, budget=budget_for(candidate.kind))
 
     work = [
         (
@@ -582,20 +727,7 @@ def run_forecast(
             "Every model this run was allowed to try ran past its time budget, so the "
             f"forecast falls back to a {baseline.value.replace('_', ' ')} baseline."
         )
-        results.append(
-            run_backtest(
-                _make_factory(baseline, frequency, model_options, source, feature_cache),
-                baseline,
-                observed,
-                periods,
-                plan,
-                frequency,
-                weights,
-                payload.confidence_level,
-                prepare=payload.preparation,
-                censored=censored,
-            )
-        )
+        results.append(backtest(baseline, plan))
 
     windows = compare_on_common_windows(results)
     combined = combination.blend(
@@ -629,37 +761,18 @@ def run_forecast(
         )
 
     winner_kind = selection.winner.result.model
-    training = plan
-    policies = [plan.scheme]
-    if winner_kind is not ModelKind.ENSEMBLE and not used_fallback:
-        if progress_callback is not None:
-            progress_callback(
-                "fitting",
-                0,
-                1,
-                f"Checking whether {winner_kind.value.replace('_', ' ')} forecasts better "
-                "from recent history or from all of it...",
-            )
-        challenger_plan = with_scheme(plan, "expanding" if plan.scheme == "rolling" else "rolling")
-        challenger = run_backtest(
-            _make_factory(winner_kind, frequency, model_options, source, feature_cache),
-            winner_kind,
-            observed,
-            periods,
-            challenger_plan,
-            frequency,
-            weights,
-            payload.confidence_level,
-            prepare=payload.preparation,
-            budget=budget_for(winner_kind),
-            censored=censored,
+    training, policies = (
+        _training_policy(
+            selection.winner,
+            plan,
+            backtest,
+            budget_for(winner_kind),
+            scoring_weights,
+            progress_callback,
         )
-        if not challenger.failed:
-            policies.append(challenger_plan.scheme)
-            preferred = _preferred_policy(selection.winner.result, challenger, scoring_weights)
-            if preferred is not None:
-                selection.winner.result = preferred
-                training = challenger_plan
+        if winner_kind is not ModelKind.ENSEMBLE and not used_fallback
+        else (plan, [plan.scheme])
+    )
 
     start = training_start(training, values.size)
     train_values = (
@@ -685,9 +798,7 @@ def run_forecast(
         def build_member(
             member: ModelKind, window: FloatArray, window_periods: list[date]
         ) -> Forecaster:
-            return _make_factory(member, frequency, model_options, source, feature_cache)(
-                window, window_periods
-            )
+            return backtest.factory(member)(window, window_periods)
 
         final_model = EnsembleForecaster(
             frequency,
@@ -697,13 +808,7 @@ def run_forecast(
             member_builder=build_member,
         )
     else:
-        final_model = _make_factory(
-            winner_kind,
-            frequency,
-            model_options,
-            source,
-            feature_cache,
-        )(train_values, train_periods)
+        final_model = backtest.factory(winner_kind)(train_values, train_periods)
 
     forecast_index = future_periods(periods[-1], horizon, frequency)
     non_negative = nonnegative_target(values)
@@ -755,18 +860,7 @@ def run_forecast(
         measured = next(
             (r for r in results if r.model is ModelKind.NAIVE and not r.failed and r.folds),
             None,
-        ) or run_backtest(
-            _make_factory(ModelKind.NAIVE, frequency, model_options, source, feature_cache),
-            ModelKind.NAIVE,
-            observed,
-            periods,
-            plan,
-            frequency,
-            weights,
-            payload.confidence_level,
-            prepare=payload.preparation,
-            censored=censored,
-        )
+        ) or backtest(ModelKind.NAIVE, plan)
         _serve_instead(selection, measured)
         served_fallback = {
             "won_backtest": backtest_winner.value,
@@ -803,22 +897,7 @@ def run_forecast(
             profile.demand_class,
         )
 
-    metrics = {
-        "mae": winner_result.mae,
-        "rmse": winner_result.rmse,
-        "smape": winner_result.smape,
-        "wmape": winner_result.wmape,
-        "mase": winner_result.mase,
-        "accuracy": accuracy_from_wmape(winner_result.wmape),
-        "forecast_total": float(np.sum(point_forecast)),
-        "best_case_total": float(np.sum(bands.best_case)),
-        "worst_case_total": float(np.sum(bands.worst_case)),
-        "history_total": float(np.nansum(recorded)),
-        "backtest_folds": float(winner_result.n_folds),
-        "seasonal_period": float(profile.seasonal_period),
-        "seasonal_strength": round(profile.seasonal_strength * 100.0, 2),
-        "forecast_value_add": _value_add(results, winner_result),
-    }
+    metrics = _winner_metrics(winner_result, point_forecast, bands, recorded, profile, results)
 
     fitted = _in_sample_fit(values, final_model, winner_kind, profile, start)
 
@@ -838,29 +917,20 @@ def run_forecast(
         payload.metric_weights,
         penalty_scale,
     )
-    regions = _forecast_segments(
-        payload.regions,
-        point_forecast,
-        winner_result,
-        frequency,
-        horizon,
-        payload.max_folds,
-        payload.confidence_level,
-        payload.preparation,
-        payload.aggregation,
-        segment_settings,
-    )
-    categories = _forecast_segments(
-        payload.categories,
-        point_forecast,
-        winner_result,
-        frequency,
-        horizon,
-        payload.max_folds,
-        payload.confidence_level,
-        payload.preparation,
-        payload.aggregation,
-        segment_settings,
+    regions, categories = (
+        _forecast_segments(
+            group,
+            point_forecast,
+            winner_result,
+            frequency,
+            horizon,
+            payload.max_folds,
+            payload.confidence_level,
+            payload.preparation,
+            payload.aggregation,
+            segment_settings,
+        )
+        for group in (payload.regions, payload.categories)
     )
 
     if progress_callback is not None:
@@ -870,65 +940,44 @@ def run_forecast(
     comparable = not used_fallback and winner_kind is not ModelKind.ENSEMBLE
 
     def rerun(drivers: DriverSource, *, impute: bool = True) -> dict[str, object]:
-        return _scores(
-            run_backtest(
-                _make_factory(winner_kind, frequency, model_options, drivers, WindowFeatureCache()),
-                winner_kind,
-                observed,
-                periods,
-                training,
-                frequency,
-                weights,
-                payload.confidence_level,
-                prepare=payload.preparation,
-                censored=censored,
-                impute=impute,
-            )
-        )
+        return _scores(backtest.drawing_on(drivers)(winner_kind, training, impute=impute))
 
     planned_used = [link.name for link in leading if link.lag == 0]
     planned_report = (
-        {
-            "requested": sorted(payload.known_future.vintages),
-            "offered": [link.name for link in panel.links if link.lag == 0],
-            "used": planned_used,
-            "versions": payload.known_future.versions,
-            "with": _scores(winner_result),
-            "without": rerun(source.without_known()) if planned_used and comparable else None,
-        }
+        _planned_report(
+            payload.known_future,
+            panel,
+            planned_used,
+            winner_result,
+            rerun(source.without_known()) if planned_used and comparable else None,
+        )
         if payload.known_future is not None
         else None
     )
     stockout_report = (
-        {
-            "periods": int(censored.sum()),
-            "first": periods[int(np.flatnonzero(censored)[0])].isoformat(),
-            "last": periods[int(np.flatnonzero(censored)[-1])].isoformat(),
-            "below_availability": STOCKED_OUT_BELOW,
-            "training_imputed": int(censored.sum()),
-            "validation_excluded": _validation_excluded(plan, censored),
-            "imputed": _scores(winner_result),
-            "as_recorded": rerun(source, impute=False) if comparable else None,
-        }
+        _stockout_report(
+            censored,
+            periods,
+            plan,
+            winner_result,
+            rerun(source, impute=False) if comparable else None,
+        )
         if censored is not None
         else None
     )
 
-    rationale = (
-        selection.rationale if not used_fallback else f"{fallback_reason} {selection.rationale}"
-    )
-    lead_sentence = describe(leading, frequency, payload.target_label)
-    if lead_sentence:
-        rationale = f"{rationale} {lead_sentence}"
-    if censored is not None:
-        rationale = (
-            f"{rationale} {int(censored.sum())} period(s) were out of stock, so their sales "
-            "were read as a floor on demand rather than as demand, and no backtest was scored "
-            "on them."
+    rationale = " ".join(
+        part
+        for part in (
+            fallback_reason if used_fallback else None,
+            selection.rationale,
+            describe(leading, frequency, payload.target_label),
+            _stockout_note(censored),
+            changepoint_note,
+            _training_note(training, policies, train_values.size, start),
         )
-    if changepoint_note:
-        rationale = f"{rationale} {changepoint_note}"
-    rationale = f"{rationale} {_training_note(training, policies, train_values.size, start)}"
+        if part
+    )
 
     return ForecastOutput(
         leading_columns=leading,
