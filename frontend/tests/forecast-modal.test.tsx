@@ -22,6 +22,7 @@ const hooks = vi.hoisted(() => ({
     "ensemble",
   ] as ModelKind[],
   dataset: null as DatasetDetail | null,
+  capabilities: null as unknown,
   start: vi.fn(),
   batch: vi.fn(),
   plan: vi.fn(),
@@ -68,10 +69,6 @@ vi.mock("@/components/dashboard/batch-progress", () => ({ BatchProgress: () => n
 
 vi.mock("@/hooks/use-dashboard", () => {
   const mutation = (mutate: unknown) => ({ mutate, reset: vi.fn(), isPending: false });
-  const capabilities = {
-    models: hooks.models.map((model) => ({ model, label: model, available: true, reason: null })),
-    unavailable_models: [],
-  };
   const quality = {
     data: { blocked: false, issues: [], grouping: null },
     isLoading: false,
@@ -88,7 +85,7 @@ vi.mock("@/hooks/use-dashboard", () => {
     }),
     useDatasetDrivers: () => ({ data: [] }),
     useDatasetQuality: () => quality,
-    useCapabilities: () => ({ data: capabilities }),
+    useCapabilities: () => ({ data: hooks.capabilities }),
     useStartForecast: () => mutation(hooks.start),
     useStartForecastBatch: () => mutation(hooks.batch),
     useCreateForecastPlan: () => mutation(hooks.plan),
@@ -154,6 +151,8 @@ function dataset(runDefaults: RunDefaults | null = null): DatasetDetail {
   };
 }
 
+const FAST: ModelKind[] = ["naive", "seasonal_naive", "ets", "theta", "croston"];
+
 const NO_LLM = {
   llm_provider: null,
   llm_api_key: null,
@@ -180,7 +179,7 @@ const DEFAULT_RUN = {
   metric_weights: undefined,
   gbm_max_depth: undefined,
   gbm_learning_rate: undefined,
-  candidate_models: undefined,
+  candidate_models: FAST,
   driver_columns: undefined,
   known_future_drivers: undefined,
   availability_driver: undefined,
@@ -192,8 +191,17 @@ const DEFAULT_RUN = {
   aggregation: "sum",
 };
 
-async function openDialog(runDefaults: RunDefaults | null = null) {
+async function openDialog(runDefaults: RunDefaults | null = null, missing: ModelKind[] = []) {
   hooks.dataset = dataset(runDefaults);
+  hooks.capabilities = {
+    models: hooks.models.map((model) => ({
+      model,
+      label: model,
+      available: !missing.includes(model),
+      reason: missing.includes(model) ? "Not installed on this server" : null,
+    })),
+    unavailable_models: [],
+  };
   act(() => useUiStore.getState().openModal("configure-forecast"));
   render(<ForecastModal />);
   await waitFor(() => expect(labelled("Run name")).toHaveValue("Sales forecast"));
@@ -241,6 +249,14 @@ describe("the run dialog", () => {
     expect(labelled("Split by")).toHaveValue("region");
     expect(labelled("Level 2, within the one above")).toHaveValue("product");
     expect(labelled("Weight by")).toHaveValue("volume");
+    expect(screen.getByRole("button", { name: /^Fast/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Fast mode")).toBeInTheDocument();
+    expect(
+      hooks.models.filter((model) =>
+        (screen.getByRole("checkbox", { name: new RegExp(`^${model}\\b`) }) as HTMLInputElement)
+          .checked,
+      ),
+    ).toEqual(FAST);
 
     press("Run forecast");
 
@@ -340,8 +356,6 @@ describe("the run dialog", () => {
 
   it("turns a manual change after a preset into a custom selection", async () => {
     await openDialog();
-    press(/^Fast/);
-    expect(screen.getByText("Fast mode")).toBeInTheDocument();
     tick("theta");
     expect(screen.getByText("4 of 10 selected")).toBeInTheDocument();
     press("Advanced settings & Hyperparameters");
@@ -396,9 +410,20 @@ describe("the run dialog", () => {
     expect(hooks.start).not.toHaveBeenCalled();
   });
 
+  it("leaves out a preset's models that the server cannot run", async () => {
+    await openDialog(null, ["croston"]);
+
+    expect(screen.getByRole("checkbox", { name: /^croston\b/ })).toBeDisabled();
+    press("Run forecast");
+
+    expect(lastCall(hooks.start)).toMatchObject({
+      candidate_models: ["naive", "seasonal_naive", "ets", "theta"],
+    });
+  });
+
   it("refuses to run with nothing to backtest", async () => {
     await openDialog();
-    for (const model of hooks.models) tick(model);
+    for (const model of FAST) tick(model);
 
     press("Run forecast");
 

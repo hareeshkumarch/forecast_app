@@ -214,18 +214,6 @@ export function ForecastModal() {
   const availableModels = useMemo(() => models.filter((m) => m.available), [models]);
   const blockedModels = useMemo(() => models.filter((m) => !m.available), [models]);
 
-  const seededModels = useRef(false);
-  useEffect(() => {
-    if (!capabilities || seededModels.current) return;
-    seededModels.current = true;
-    dispatch({
-      type: "patch",
-      changes: {
-        selectedModels: capabilities.models.filter((m) => m.available).map((m) => m.model),
-      },
-    });
-  }, [capabilities]);
-
   const runnableSelection = useMemo(
     () => selectedModels.filter((m) => availableModels.some((a) => a.model === m)),
     [selectedModels, availableModels],
