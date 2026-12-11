@@ -1,12 +1,18 @@
-import { AuthApiError, AuthRetryableFetchError } from "@supabase/supabase-js";
-import type * as SupabaseJs from "@supabase/supabase-js";
+import { AuthApiError, AuthRetryableFetchError } from "@supabase/auth-js";
+import type * as AuthJs from "@supabase/auth-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const signInWithPassword = vi.hoisted(() => vi.fn());
+const constructed = vi.hoisted(() => [] as unknown[]);
 
-vi.mock("@supabase/supabase-js", async (original) => ({
-  ...(await original<typeof SupabaseJs>()),
-  createClient: () => ({ auth: { signInWithPassword } }),
+vi.mock("@supabase/auth-js", async (original) => ({
+  ...(await original<typeof AuthJs>()),
+  GoTrueClient: class {
+    signInWithPassword = signInWithPassword;
+    constructor(options: unknown) {
+      constructed.push(options);
+    }
+  },
 }));
 
 async function load() {
@@ -19,6 +25,23 @@ async function load() {
 afterEach(() => {
   vi.unstubAllEnvs();
   signInWithPassword.mockReset();
+  constructed.length = 0;
+});
+
+describe("the auth client", () => {
+  it("keeps the session under the key supabase-js used, so signed-in people stay signed in", async () => {
+    const { supabase } = await load();
+
+    supabase();
+
+    expect(constructed).toEqual([
+      expect.objectContaining({
+        url: "https://example.supabase.co/auth/v1",
+        storageKey: "sb-example-auth-token",
+        headers: { Authorization: "Bearer anon", apikey: "anon" },
+      }),
+    ]);
+  });
 });
 
 describe("email sign-in errors", () => {

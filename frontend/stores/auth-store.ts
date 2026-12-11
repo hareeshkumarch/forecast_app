@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import type { Session, User } from "@supabase/supabase-js";
+import type { Session, User } from "@supabase/auth-js";
 
 import { authConfigured, supabase } from "@/lib/supabase";
 
@@ -45,8 +45,8 @@ export function useAuth(): AuthState {
       setReady(true);
     };
 
-    void sdk.auth.getSession().then(({ data }) => adopt(data.session));
-    const { data: subscription } = sdk.auth.onAuthStateChange((_event, session) =>
+    void sdk.getSession().then(({ data }) => adopt(data.session));
+    const { data: subscription } = sdk.onAuthStateChange((_event, session) =>
       adopt(session),
     );
 
