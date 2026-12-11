@@ -398,6 +398,68 @@ def _columns_used(model: Forecaster, panel: DriverPanel) -> list[DriverLink]:
 ProgressCallback = Callable[[str, int, int, str], None]
 
 
+def _backtest_candidates(
+    candidates: list[Forecaster],
+    evaluate: Callable[[Forecaster], BacktestResult],
+    work: list[tuple[Any, ...]],
+    progress_callback: ProgressCallback | None,
+) -> list[BacktestResult]:
+    total = len(candidates)
+
+    def announce(done: int, label: str) -> None:
+        if progress_callback is not None:
+            progress_callback("backtesting", done, total, label)
+
+    model_workers = min(settings.forecast_model_concurrency, total)
+    lanes = min(settings.forecast_candidate_workers, total)
+
+    if model_workers > 1:
+        indexed: dict[int, BacktestResult] = {}
+        watch = _InFlight(total, model_workers)
+        announce(0, watch.opening())
+
+        def run_candidate(candidate: Forecaster) -> BacktestResult:
+            watch.started(candidate.kind)
+            try:
+                return evaluate(candidate)
+            finally:
+                watch.finished(candidate.kind)
+
+        with ThreadPoolExecutor(
+            max_workers=model_workers,
+            thread_name_prefix="forecast-model",
+        ) as pool:
+            futures = {
+                pool.submit(run_candidate, candidate): (index, candidate.kind)
+                for index, candidate in enumerate(candidates)
+            }
+            for completed, future in enumerate(as_completed(futures), start=1):
+                index, kind = futures[future]
+                indexed[index] = future.result()
+                announce(completed, watch.line(kind))
+        return [indexed[index] for index in range(total)]
+
+    if lanes > 1:
+        results: list[BacktestResult] = [None] * total  # type: ignore[list-item]
+        announce(0, f"Backtesting {total} candidate models...")
+        with ProcessPoolExecutor(max_workers=lanes, mp_context=_SPAWN) as process_pool:
+            queued = {
+                process_pool.submit(_backtest_candidate, item): i for i, item in enumerate(work)
+            }
+            for done, future in enumerate(as_completed(queued), start=1):
+                results[queued[future]] = future.result()
+                announce(done, f"Backtested {done} of {total} candidate models.")
+        return results
+
+    serial: list[BacktestResult] = []
+    for index, candidate in enumerate(candidates, start=1):
+        name = candidate.kind.value.replace("_", " ")
+        announce(index - 1, f"Backtesting {name} ({index} of {total})...")
+        serial.append(evaluate(candidate))
+        announce(index, f"Backtested {index} of {total} candidate models.")
+    return serial
+
+
 def run_forecast(
     payload: ForecastInput, progress_callback: ProgressCallback | None = None
 ) -> ForecastOutput:
@@ -469,8 +531,6 @@ def run_forecast(
     else:
         candidates = build_candidates(frequency, model_options, profile, panel)
 
-    results: list[BacktestResult] = []
-    candidate_total = len(candidates)
     fit_started = time.perf_counter()
     budget = FitBudget.starting_now(
         settings.forecast_candidate_budget_seconds, settings.forecast_fit_budget_seconds
@@ -513,68 +573,7 @@ def run_forecast(
         for candidate in candidates
     ]
 
-    def announce(done: int, label: str) -> None:
-        if progress_callback is not None:
-            progress_callback("backtesting", done, candidate_total, label)
-
-    model_workers = min(settings.forecast_model_concurrency, candidate_total)
-    lanes = min(settings.forecast_candidate_workers, candidate_total)
-
-    if model_workers > 1:
-        indexed: dict[int, BacktestResult] = {}
-        watch = _InFlight(candidate_total, model_workers)
-        if progress_callback is not None:
-            progress_callback("backtesting", 0, candidate_total, watch.opening())
-
-        def run_candidate(candidate: Forecaster) -> BacktestResult:
-            watch.started(candidate.kind)
-            try:
-                return evaluate_candidate(candidate)
-            finally:
-                watch.finished(candidate.kind)
-
-        with ThreadPoolExecutor(
-            max_workers=model_workers,
-            thread_name_prefix="forecast-model",
-        ) as pool:
-            futures = {
-                pool.submit(run_candidate, candidate): (index, candidate.kind)
-                for index, candidate in enumerate(candidates)
-            }
-            for completed, future in enumerate(as_completed(futures), start=1):
-                index, kind = futures[future]
-                indexed[index] = future.result()
-                if progress_callback is not None:
-                    progress_callback("backtesting", completed, candidate_total, watch.line(kind))
-        results = [indexed[index] for index in range(candidate_total)]
-    elif lanes > 1:
-        results = [None] * candidate_total  # type: ignore[list-item]
-        announce(0, f"Backtesting {candidate_total} candidate models...")
-        with ProcessPoolExecutor(max_workers=lanes, mp_context=_SPAWN) as process_pool:
-            queued = {
-                process_pool.submit(_backtest_candidate, item): i for i, item in enumerate(work)
-            }
-            for done, future in enumerate(as_completed(queued), start=1):
-                index = queued[future]
-                results[index] = future.result()
-                announce(done, f"Backtested {done} of {candidate_total} candidate models.")
-    else:
-        for candidate_index, candidate in enumerate(candidates, start=1):
-            if progress_callback is not None:
-                progress_callback(
-                    "backtesting",
-                    candidate_index - 1,
-                    candidate_total,
-                    f"Backtesting {candidate.kind.value.replace('_', ' ')} ({candidate_index} of {candidate_total})...",
-                )
-            results.append(evaluate_candidate(candidate))
-            if progress_callback is not None:
-                progress_callback(
-                    "backtesting",
-                    candidate_index,
-                    candidate_total,
-                    f"Backtested {candidate_index} of {candidate_total} candidate models.",
-                )
+    results = _backtest_candidates(candidates, evaluate_candidate, work, progress_callback)
 
     if any(r.stopped_by_budget for r in results) and all(r.failed for r in results):
         baseline = _baseline_kind(profile, values.size)
