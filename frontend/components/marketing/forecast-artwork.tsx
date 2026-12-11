@@ -48,6 +48,10 @@ const REST = { yaw: -0.28, pitch: 0.46 };
 const GROW_MS = 1500;
 const BAR_STAGGER = 0.085;
 const BAR_SPAN = 0.46;
+const RANGE_LAG = 2.2;
+const INTRO_MS = GROW_MS * ((PERIODS.length - 1 + RANGE_LAG) * BAR_STAGGER + BAR_SPAN);
+const SETTLED = 0.001;
+const AMBIENT_FRAME_DELAY_MS = 25;
 
 const periodCenter = (index: number) => (index - (PERIODS.length - 1) / 2) * PERIOD_SPACING;
 const FORECAST_BOUNDARY = periodCenter(PERIODS.findIndex((period) => period.range)) - PERIOD_SPACING / 2;
@@ -209,7 +213,7 @@ function drawScene(context: CanvasRenderingContext2D, width: number, height: num
       period.range ? FORECAST : ACTUAL,
     );
     if (!period.range) continue;
-    const reveal = growth(grow, index + 2.2);
+    const reveal = growth(grow, index + RANGE_LAG);
     if (reveal <= 0) continue;
     const [low, high] = period.range;
     const spread = 1 + 0.045 * Math.sin(time * 1.7 + index * 0.9 + 1.2);
@@ -247,6 +251,7 @@ export function ForecastArtwork() {
     let width = 0;
     let height = 0;
     let frame = 0;
+    let pause = 0;
 
     const paint = (now = began) => {
       if (!width || !height) return;
@@ -270,17 +275,29 @@ export function ForecastArtwork() {
       paint(performance.now());
     };
 
+    const halt = () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(pause);
+      frame = 0;
+      pause = 0;
+    };
+
     const tick = (now: number) => {
       const yaw = target.yaw - current.yaw;
       const pitch = target.pitch - current.pitch;
       current = { yaw: current.yaw + yaw * 0.08, pitch: current.pitch + pitch * 0.08 };
       paint(now);
-      frame = window.requestAnimationFrame(tick);
+      if (now - began > INTRO_MS && Math.abs(yaw) + Math.abs(pitch) < SETTLED) {
+        pause = window.setTimeout(() => {
+          frame = window.requestAnimationFrame(tick);
+        }, AMBIENT_FRAME_DELAY_MS);
+      } else {
+        frame = window.requestAnimationFrame(tick);
+      }
     };
 
     const sync = () => {
-      window.cancelAnimationFrame(frame);
-      frame = 0;
+      halt();
       if (reducedMotion.matches) {
         current = REST;
         target = REST;
@@ -322,7 +339,7 @@ export function ForecastArtwork() {
       resizeObserver.disconnect();
       visibility.disconnect();
       theme.disconnect();
-      window.cancelAnimationFrame(frame);
+      halt();
       canvas.removeEventListener("pointermove", aim);
       canvas.removeEventListener("pointerleave", release);
       reducedMotion.removeEventListener("change", sync);
