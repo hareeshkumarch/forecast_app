@@ -7,7 +7,7 @@ import polars as pl
 
 from app.core.config import MAX_GROUPING_DEPTH
 
-MAX_KEY_CANDIDATES = 6
+MAX_KEY_CANDIDATES = max(6, MAX_GROUPING_DEPTH)
 
 
 @dataclass(slots=True)

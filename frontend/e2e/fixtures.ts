@@ -278,6 +278,8 @@ const CAPABILITIES = {
     { model: "gradient_boosting", label: "Gradient Boosting", available: true, reason: null },
     { model: "ensemble", label: "Ensemble", available: true, reason: null },
   ],
+  max_grouping_depth: 6,
+  max_covariates: 24,
   unavailable_models: [],
 };
 
