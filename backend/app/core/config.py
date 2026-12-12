@@ -153,6 +153,7 @@ class Settings(BaseSettings):
     forecast_model_concurrency: int = Field(default=2, ge=1, le=8)
     forecast_blas_threads: int = Field(default=1, ge=1, le=64, alias="FORECAST_BLAS_THREADS")
     forecast_candidate_workers: int = Field(default=1, ge=1, le=8)
+    forecast_max_series: int = Field(default=500, ge=1, le=20_000, alias="FORECAST_MAX_SERIES")
 
     celery_broker_url: str = ""
     celery_result_backend: str = ""

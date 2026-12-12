@@ -11,6 +11,7 @@ from typing import Any
 import duckdb
 import numpy as np
 
+from app.core.config import settings
 from app.core.errors import ValidationError
 from app.forecasting.frequency import comparison_window, periods_per_year
 from app.forecasting.hierarchy import weighted_means
@@ -492,7 +493,7 @@ class GroupedSeries:
     counts: list[int] = field(default_factory=list)
 
 
-DEFAULT_MAX_SERIES = 500
+DEFAULT_MAX_SERIES = settings.forecast_max_series
 SERIES_LABEL_SEPARATOR = " · "
 
 

@@ -433,3 +433,67 @@ async def test_a_failed_queue_announcement_does_not_strand_the_slot(two_slots) -
     fresh = uuid.uuid4()
     await asyncio.wait_for(two_slots.acquire(fresh, MODEL_SEARCH), timeout=1.0)
     assert two_slots.running == 1
+
+
+async def _hold_in(scheduler: Scheduler, workspace_id: uuid.UUID, run_id: uuid.UUID):
+    from app.core.workspace import in_workspace
+
+    with in_workspace(workspace_id):
+        await scheduler.acquire(run_id, MODEL_SEARCH)
+    return run_id
+
+
+class TestBetweenWorkspaces:
+    async def test_a_quiet_workspace_goes_ahead_of_a_busy_one(self, two_slots) -> None:
+        busy, quiet = uuid.uuid4(), uuid.uuid4()
+        held = [uuid.uuid4(), uuid.uuid4()]
+        for run_id in held:
+            await _hold_in(two_slots, busy, run_id)
+
+        backlog = [asyncio.create_task(_hold_in(two_slots, busy, uuid.uuid4())) for _ in range(3)]
+        await asyncio.sleep(0)
+        newcomer_id = uuid.uuid4()
+        newcomer = asyncio.create_task(_hold_in(two_slots, quiet, newcomer_id))
+        await asyncio.sleep(0)
+
+        assert two_slots.position_of(newcomer_id) == 0
+
+        two_slots.release(held[0])
+        await asyncio.sleep(0)
+
+        assert newcomer.done()
+        assert not any(task.done() for task in backlog)
+
+        two_slots.forget_all()
+        for task in backlog:
+            task.cancel()
+        await asyncio.gather(*backlog, return_exceptions=True)
+
+    async def test_within_one_workspace_the_queue_stays_first_come(self, two_slots) -> None:
+        workspace = uuid.uuid4()
+        for _ in range(2):
+            await _hold_in(two_slots, workspace, uuid.uuid4())
+
+        first_id, second_id = uuid.uuid4(), uuid.uuid4()
+        first = asyncio.create_task(_hold_in(two_slots, workspace, first_id))
+        await asyncio.sleep(0)
+        second = asyncio.create_task(_hold_in(two_slots, workspace, second_id))
+        await asyncio.sleep(0)
+
+        assert two_slots.position_of(first_id) == 0
+        assert two_slots.position_of(second_id) == 1
+
+        two_slots.forget_all()
+        for task in (first, second):
+            task.cancel()
+        await asyncio.gather(first, second, return_exceptions=True)
+
+    async def test_a_finished_run_stops_counting_against_its_workspace(self, two_slots) -> None:
+        workspace = uuid.uuid4()
+        run_id = uuid.uuid4()
+        await _hold_in(two_slots, workspace, run_id)
+
+        assert two_slots._held_by_workspace(workspace) == 1
+        two_slots.release(run_id)
+        assert two_slots._held_by_workspace(workspace) == 0
+        assert run_id not in two_slots._owners

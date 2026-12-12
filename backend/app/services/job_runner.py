@@ -21,6 +21,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.workspace import active as active_workspace
 from app.models.enums import RunStatus
 
 logger = get_logger(__name__)
@@ -324,6 +325,7 @@ class Waiting:
     queued_at: float
     sequence: int
     admitted: asyncio.Future[None]
+    workspace_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +341,7 @@ class Scheduler:
     def __init__(self) -> None:
         self._slots = 0
         self._held: dict[uuid.UUID, int] = {}
+        self._owners: dict[uuid.UUID, uuid.UUID | None] = {}
         self._waiting: list[Waiting] = []
         self._sequence = 0
         self._closed = False
@@ -355,8 +358,23 @@ class Scheduler:
     def queued(self) -> int:
         return len(self._waiting)
 
+    def _held_by_workspace(self, workspace_id: uuid.UUID | None) -> int:
+        return sum(
+            count
+            for run_id, count in self._held.items()
+            if self._owners.get(run_id) == workspace_id
+        )
+
+    def _priority(self, waiter: Waiting) -> tuple[int, int, int]:
+        return (
+            self._held_by_workspace(waiter.workspace_id),
+            self._held.get(waiter.run_id, 0),
+            waiter.sequence,
+        )
+
     def _ahead_of(self, waiter: Waiting) -> int:
-        return sum(1 for other in self._waiting if other.sequence < waiter.sequence)
+        mine = self._priority(waiter)
+        return sum(1 for other in self._waiting if self._priority(other) < mine)
 
     def snapshot(self) -> list[SlotSnapshot]:
         runs = set(self._held) | {waiter.run_id for waiter in self._waiting}
@@ -393,8 +411,10 @@ class Scheduler:
                 "retryable and will say so."
             )
 
+        workspace_id = active_workspace()
         if not self._waiting and self.running < self.slots:
             self._held[run_id] = self._held.get(run_id, 0) + 1
+            self._owners[run_id] = workspace_id
             return
 
         self._sequence += 1
@@ -404,6 +424,7 @@ class Scheduler:
             queued_at=time.monotonic(),
             sequence=self._sequence,
             admitted=asyncio.get_running_loop().create_future(),
+            workspace_id=workspace_id,
         )
         self._waiting.append(waiter)
         try:
@@ -434,19 +455,18 @@ class Scheduler:
             self._held[run_id] = remaining
         else:
             self._held.pop(run_id, None)
+            self._owners.pop(run_id, None)
         self._promote()
 
     def _promote(self) -> None:
         promoted = False
         while self._waiting and self.running < self.slots:
-            waiter = min(
-                self._waiting,
-                key=lambda item: (self._held.get(item.run_id, 0), item.sequence),
-            )
+            waiter = min(self._waiting, key=self._priority)
             self._waiting.remove(waiter)
             if waiter.admitted.done():
                 continue
             self._held[waiter.run_id] = self._held.get(waiter.run_id, 0) + 1
+            self._owners[waiter.run_id] = waiter.workspace_id
             waiter.admitted.set_result(None)
             promoted = True
         if promoted or self._waiting:
@@ -469,6 +489,7 @@ class Scheduler:
                 waiter.admitted.cancel()
         self._waiting.clear()
         self._held.clear()
+        self._owners.clear()
         self._closed = False
 
 
