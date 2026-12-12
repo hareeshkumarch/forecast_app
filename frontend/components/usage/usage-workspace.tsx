@@ -87,6 +87,7 @@ function buildTrendOption(data: LlmUsageResponse): ChartOption {
         splitLine: { show: false },
       },
     ],
+    color: [colors.navy, colors.accent],
     series: [
       {
         name: "Tokens",
