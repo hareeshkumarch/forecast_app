@@ -22,6 +22,7 @@ TRUNCATE_EVERY: dict[ForecastFrequency, str] = {
     ForecastFrequency.WEEKLY: "1w",
     ForecastFrequency.MONTHLY: "1mo",
     ForecastFrequency.QUARTERLY: "1q",
+    ForecastFrequency.YEARLY: "1y",
 }
 
 assert set(TRUNCATE_EVERY) == set(ForecastFrequency), "every frequency needs a truncation window"

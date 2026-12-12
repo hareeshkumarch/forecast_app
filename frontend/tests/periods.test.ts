@@ -9,6 +9,7 @@ describe("addPeriods", () => {
     expect(addPeriods("2026-01-01", 3, "weekly")).toBe("2026-01-22");
     expect(addPeriods("2026-01-01", 3, "monthly")).toBe("2026-04-01");
     expect(addPeriods("2026-01-01", 3, "quarterly")).toBe("2026-10-01");
+    expect(addPeriods("2026-01-01", 3, "yearly")).toBe("2029-01-01");
   });
 
   it("crosses year boundaries", () => {
@@ -38,6 +39,7 @@ describe("periodWord", () => {
     expect(periodWord("weekly", 6)).toBe("weeks");
     expect(periodWord("monthly", 6)).toBe("months");
     expect(periodWord("quarterly", 6)).toBe("quarters");
+    expect(periodWord("yearly", 6)).toBe("years");
   });
 
   it("takes the singular for one, and falls back to months", () => {
@@ -53,6 +55,7 @@ describe("labelGranularity", () => {
     expect(labelGranularity("weekly")).toBe("day");
     expect(labelGranularity("monthly")).toBe("month");
     expect(labelGranularity("quarterly")).toBe("month");
+    expect(labelGranularity("yearly")).toBe("month");
     expect(labelGranularity(null)).toBe("month");
   });
 

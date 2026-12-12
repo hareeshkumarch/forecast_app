@@ -351,6 +351,7 @@ def _default_horizon(frequency: ForecastFrequency | None) -> int:
         ForecastFrequency.WEEKLY: settings.default_horizon_weekly,
         ForecastFrequency.MONTHLY: settings.default_horizon_monthly,
         ForecastFrequency.QUARTERLY: settings.default_horizon_quarterly,
+        ForecastFrequency.YEARLY: settings.default_horizon_yearly,
     }.get(frequency or ForecastFrequency.MONTHLY, settings.default_horizon_monthly)
 
 

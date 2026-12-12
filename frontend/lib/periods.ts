@@ -14,6 +14,9 @@ export function addPeriods(iso: string, periods: number, frequency: ForecastFreq
     case "quarterly":
       date.setUTCMonth(date.getUTCMonth() + periods * 3);
       break;
+    case "yearly":
+      date.setUTCFullYear(date.getUTCFullYear() + periods);
+      break;
     case "monthly":
     default:
       date.setUTCMonth(date.getUTCMonth() + periods);
@@ -43,6 +46,8 @@ export function periodsPerYear(frequency: ForecastFrequency | null | undefined):
       return 52;
     case "quarterly":
       return 4;
+    case "yearly":
+      return 1;
     case "monthly":
     default:
       return 12;
@@ -54,6 +59,7 @@ const PERIOD_WORDS: Record<ForecastFrequency, [string, string]> = {
   weekly: ["week", "weeks"],
   monthly: ["month", "months"],
   quarterly: ["quarter", "quarters"],
+  yearly: ["year", "years"],
 };
 
 export function periodWord(

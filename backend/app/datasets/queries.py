@@ -27,6 +27,7 @@ DATE_TRUNC_PART: dict[ForecastFrequency, str] = {
     ForecastFrequency.WEEKLY: "week",
     ForecastFrequency.MONTHLY: "month",
     ForecastFrequency.QUARTERLY: "quarter",
+    ForecastFrequency.YEARLY: "year",
 }
 
 assert set(DATE_TRUNC_PART) == set(ForecastFrequency), "every frequency needs a truncation part"

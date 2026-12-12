@@ -178,7 +178,7 @@ def _decompose(
 ) -> tuple[FloatArray, FloatArray, FloatArray]:
     period = seasonal_period(frequency)
 
-    if values.size >= 2 * period + 1:
+    if period > 1 and values.size >= 2 * period + 1:
         try:
             from statsmodels.tsa.seasonal import STL
 

@@ -20,6 +20,7 @@ FREQUENCY_LABEL: dict[ForecastFrequency, str] = {
     ForecastFrequency.WEEKLY: "weeks",
     ForecastFrequency.MONTHLY: "months",
     ForecastFrequency.QUARTERLY: "quarters",
+    ForecastFrequency.YEARLY: "years",
 }
 
 

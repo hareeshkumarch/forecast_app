@@ -43,6 +43,7 @@ _APPROX_DAYS: dict[ForecastFrequency, float] = {
     ForecastFrequency.WEEKLY: 7.0,
     ForecastFrequency.MONTHLY: 30.44,
     ForecastFrequency.QUARTERLY: 91.31,
+    ForecastFrequency.YEARLY: 365.25,
 }
 
 

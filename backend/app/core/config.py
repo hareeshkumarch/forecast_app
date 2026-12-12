@@ -196,6 +196,7 @@ class Settings(BaseSettings):
     default_horizon_weekly: int = Field(default=13, ge=1, le=365)
     default_horizon_monthly: int = Field(default=6, ge=1, le=365)
     default_horizon_quarterly: int = Field(default=4, ge=1, le=365)
+    default_horizon_yearly: int = Field(default=3, ge=1, le=365)
     scenario_confidence: float = Field(default=0.95, gt=0.0, lt=1.0)
 
     fiscal_year_start_month: int = Field(default=1, ge=1, le=12)

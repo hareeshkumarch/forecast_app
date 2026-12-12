@@ -10,6 +10,7 @@ SEASONAL_PERIODS: dict[ForecastFrequency, int] = {
     ForecastFrequency.WEEKLY: 52,
     ForecastFrequency.MONTHLY: 12,
     ForecastFrequency.QUARTERLY: 4,
+    ForecastFrequency.YEARLY: 1,
 }
 
 SEASONAL_CANDIDATES: dict[ForecastFrequency, tuple[int, ...]] = {
@@ -17,6 +18,7 @@ SEASONAL_CANDIDATES: dict[ForecastFrequency, tuple[int, ...]] = {
     ForecastFrequency.WEEKLY: (4, 13, 26, 52),
     ForecastFrequency.MONTHLY: (3, 4, 6, 12),
     ForecastFrequency.QUARTERLY: (4,),
+    ForecastFrequency.YEARLY: (),
 }
 
 APPROX_DAYS: dict[ForecastFrequency, float] = {
@@ -24,6 +26,7 @@ APPROX_DAYS: dict[ForecastFrequency, float] = {
     ForecastFrequency.WEEKLY: 7.0,
     ForecastFrequency.MONTHLY: 30.44,
     ForecastFrequency.QUARTERLY: 91.31,
+    ForecastFrequency.YEARLY: 365.25,
 }
 
 MIN_OBSERVATIONS: dict[ForecastFrequency, int] = {
@@ -31,6 +34,7 @@ MIN_OBSERVATIONS: dict[ForecastFrequency, int] = {
     ForecastFrequency.WEEKLY: 12,
     ForecastFrequency.MONTHLY: 8,
     ForecastFrequency.QUARTERLY: 6,
+    ForecastFrequency.YEARLY: 5,
 }
 
 
@@ -61,13 +65,19 @@ def min_observations(frequency: ForecastFrequency) -> int:
     return MIN_OBSERVATIONS[frequency]
 
 
+MONTHS_PER_PERIOD: dict[ForecastFrequency, int] = {
+    ForecastFrequency.QUARTERLY: 3,
+    ForecastFrequency.YEARLY: 12,
+}
+
+
 def add_periods(anchor: date, count: int, frequency: ForecastFrequency) -> date:
     if frequency is ForecastFrequency.DAILY:
         return anchor + timedelta(days=count)
     if frequency is ForecastFrequency.WEEKLY:
         return anchor + timedelta(weeks=count)
 
-    months = count * (3 if frequency is ForecastFrequency.QUARTERLY else 1)
+    months = count * MONTHS_PER_PERIOD.get(frequency, 1)
     total = (anchor.year * 12 + anchor.month - 1) + months
     year, month = divmod(total, 12)
     month += 1
@@ -90,6 +100,8 @@ def period_start(day: date, frequency: ForecastFrequency) -> date:
         return day - timedelta(days=day.weekday())
     if frequency is ForecastFrequency.QUARTERLY:
         return date(day.year, 3 * ((day.month - 1) // 3) + 1, 1)
+    if frequency is ForecastFrequency.YEARLY:
+        return date(day.year, 1, 1)
     return date(day.year, day.month, 1)
 
 
@@ -108,6 +120,7 @@ FREQUENCY_BANDS: tuple[tuple[ForecastFrequency, int, int], ...] = (
     (ForecastFrequency.WEEKLY, 6, 8),
     (ForecastFrequency.MONTHLY, 27, 32),
     (ForecastFrequency.QUARTERLY, 88, 93),
+    (ForecastFrequency.YEARLY, 360, 370),
 )
 
 MIN_GRID_COVERAGE = 0.3

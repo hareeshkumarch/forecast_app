@@ -113,6 +113,7 @@ PERIOD_WORDS: dict[ForecastFrequency, tuple[str, str]] = {
     ForecastFrequency.WEEKLY: ("week", "weeks"),
     ForecastFrequency.MONTHLY: ("month", "months"),
     ForecastFrequency.QUARTERLY: ("quarter", "quarters"),
+    ForecastFrequency.YEARLY: ("year", "years"),
 }
 
 

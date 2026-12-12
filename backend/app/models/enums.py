@@ -118,6 +118,7 @@ class ForecastFrequency(StrEnum):
     WEEKLY = "weekly"
     MONTHLY = "monthly"
     QUARTERLY = "quarterly"
+    YEARLY = "yearly"
 
 
 class RunStatus(StrEnum):
