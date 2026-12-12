@@ -234,3 +234,31 @@ def test_no_setting_is_declared_without_being_read() -> None:
     ]
 
     assert not unread, f"declared but never read: {', '.join(sorted(unread))}"
+
+
+def test_the_grouped_series_cap_comes_from_the_environment() -> None:
+    import subprocess
+    import sys
+
+    script = (
+        "from app.datasets import queries; "
+        "import uuid; "
+        "from app.schemas.forecast import ForecastRunRequest; "
+        "print(queries.series_limit(None), queries.series_limit(50_000)); "
+        "print(ForecastRunRequest(dataset_id=uuid.uuid4(), max_series=1_800).max_series)"
+    )
+    shown = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=str(Path(__file__).resolve().parents[1]),
+        env={**os.environ, "FORECAST_MAX_SERIES": "2000"},
+    ).stdout.split()
+
+    assert shown == ["2000", "2000", "1800"]
+
+
+@pytest.mark.parametrize("compose", COMPOSE_FILES[1:], ids=lambda p: p.name)
+def test_the_production_compose_passes_the_series_cap(compose: Path) -> None:
+    assert "FORECAST_MAX_SERIES:" in compose.read_text()
