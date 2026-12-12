@@ -1,5 +1,7 @@
 "use client";
 
+import { ScatterChart } from "echarts/charts";
+import { use as registerCharts } from "echarts/core";
 import { useMemo } from "react";
 
 import { EChart, type ChartOption } from "@/components/charts/echart";
@@ -16,6 +18,8 @@ import {
 import { formatCompact, formatPercent, humanizeModel } from "@/lib/format";
 import { useThemeRevision } from "@/stores/prefs-store";
 import type { SeriesRow } from "@/types/api";
+
+registerCharts([ScatterChart]);
 
 const LABELLED = 5;
 const MIN_SYMBOL = 7;

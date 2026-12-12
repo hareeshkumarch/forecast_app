@@ -106,7 +106,7 @@ export function KpiCards() {
           className="mt-1 sm:hidden"
         >
           {expanded ? "Fewer metrics" : "More metrics"}
-          <ChevronDown className={cn("size-3.5", expanded && "rotate-180")} aria-hidden />
+          <ChevronDown className={cn("size-3.5 motion-safe:transition-transform", expanded && "rotate-180")} aria-hidden />
         </Button>
       ) : null}
     </>
@@ -118,12 +118,12 @@ function KpiTile({ kpi, className }: { kpi: KpiCardModel; className?: string }) 
   const Arrow = kpi.direction === "up" ? ArrowUpRight : ArrowDownRight;
 
   return (
-    <Card className={cn("kpi-tile flex min-w-0 flex-col p-3 sm:p-4", kpi.key === "total_forecast" && "kpi-tile--primary", className)}>
+    <Card className={cn("kpi-tile group flex min-w-0 flex-col p-3 sm:p-4", kpi.key === "total_forecast" && "kpi-tile--primary", className)}>
       <div className="flex min-h-9 items-start justify-between gap-2">
         <p className="min-w-0 text-caption font-medium leading-relaxed text-text-secondary">{kpi.label}</p>
         <span
           className={cn(
-            "flex h-7 w-7 shrink-0 items-center justify-center rounded-input",
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-input motion-safe:transition-transform motion-safe:group-hover:scale-110",
             TONE_BG[kpi.tone],
           )}
           aria-hidden
@@ -132,7 +132,7 @@ function KpiTile({ kpi, className }: { kpi: KpiCardModel; className?: string }) 
         </span>
       </div>
 
-      <p className="kpi-value mt-4 text-kpi font-semibold tracking-[-0.04em] text-text-primary num">
+      <p key={kpi.display_value} className="kpi-value mt-4 text-kpi font-semibold tracking-[-0.04em] text-text-primary num">
         {kpi.display_value}
       </p>
 

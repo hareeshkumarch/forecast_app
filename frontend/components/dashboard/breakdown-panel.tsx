@@ -17,6 +17,7 @@ import {
   axisLabel,
   categoricalPalette,
   chartColors,
+  dashboardBarMotion,
   splitLine,
   tooltipStyle,
 } from "@/lib/chart-theme";
@@ -59,7 +60,7 @@ export function BreakdownPanel({ breakdown }: { breakdown: BreakdownRef }) {
       }
     >
       <BreakdownChart
-        rows={rows.slice(0, PANEL_ROWS)}
+        rows={rows}
         currency={currency}
         ariaLabel={`Forecast by ${breakdown.label}`}
       />
@@ -71,19 +72,21 @@ function BreakdownChart({
   rows,
   currency,
   ariaLabel,
+  enlarged = false,
 }: {
   rows: BreakdownRow[];
   currency: boolean;
   ariaLabel: string;
+  enlarged?: boolean;
 }) {
   const revision = useThemeRevision();
   const option = useMemo(
-    () => buildOption(rows, currency),
+    () => buildOption(rows.slice(0, enlarged ? 24 : PANEL_ROWS), currency),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, currency, revision],
+    [rows, enlarged, currency, revision],
   );
 
-  return <EChart option={option} className="chart-box" ariaLabel={ariaLabel} />;
+  return <EChart option={option} defer={!enlarged} ariaLabel={ariaLabel} />;
 }
 
 const LEGEND_TEXT = (colors: ChartPalette) => ({
@@ -94,7 +97,7 @@ const LEGEND_TEXT = (colors: ChartPalette) => ({
 
 function buildOption(rows: BreakdownRow[], currency: boolean): ChartOption {
   const colors = chartColors();
-  const palette = categoricalPalette();
+  const palette = categoricalPalette(colors);
 
   if (rows.length <= READABLE_SLICES) {
     const byLabel = new Map(rows.map((row) => [row.label, row]));
@@ -121,6 +124,9 @@ function buildOption(rows: BreakdownRow[], currency: boolean): ChartOption {
       series: [
         {
           type: "pie",
+          animationDuration: 300,
+          animationEasing: "cubicOut",
+          emphasis: { scaleSize: 4 },
           left: 0,
           top: 0,
           bottom: 0,
@@ -159,6 +165,8 @@ function buildOption(rows: BreakdownRow[], currency: boolean): ChartOption {
     series: [
       {
         type: "bar",
+        ...dashboardBarMotion,
+        animationDelay: (index) => dashboardBarMotion.animationDelay(ordered.length - 1 - index),
         data: ordered.map((row) => Number(row.forecast.toFixed(2))),
         itemStyle: { color: colors.accent },
         barMaxWidth: 14,
@@ -248,7 +256,8 @@ function Enlarged({
         <>
           <div className="h-[260px]">
             <BreakdownChart
-              rows={shown.slice(0, 24)}
+              enlarged
+              rows={shown}
               currency={currency}
               ariaLabel={`Forecast by ${label}, enlarged`}
             />

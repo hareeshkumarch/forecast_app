@@ -409,6 +409,23 @@ input[type="range"]::-moz-range-thumb {
   color: var(--accent);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .dashboard-workspace .kpi-value {
+    animation: metric-in 220ms var(--ease-out);
+  }
+}
+
+@keyframes metric-in {
+  from {
+    opacity: 0.65;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .kpi-value {
   overflow-wrap: anywhere;
 }

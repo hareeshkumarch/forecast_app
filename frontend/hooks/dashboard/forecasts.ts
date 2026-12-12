@@ -2,6 +2,7 @@
 
 import {
   keepPreviousData,
+  queryOptions,
   useMutation,
   useQuery,
   useQueryClient,
@@ -14,6 +15,7 @@ import { toast } from "@/stores/toast-store";
 import { useDashboardFilters } from "@/stores/ui-store";
 import type { SeriesQuery } from "@/hooks/dashboard/keys";
 import type { RunQuery } from "@/lib/api";
+import type { DashboardFilters } from "@/types/api";
 
 const ACTIVE_RUN_POLL_MS = 2_000;
 
@@ -31,18 +33,23 @@ export function useForecastRuns(query: RunQuery = {}) {
   });
 }
 
-export function useForecastPoints(runId: string | null | undefined, seriesId?: string | null) {
-  const filters = useDashboardFilters();
-  return useQuery({
-    queryKey: queryKeys.runPoints(runId ?? "none", filters.start, filters.end, seriesId),
+export function forecastPointsOptions(runId: string, filters: DashboardFilters, seriesId?: string | null) {
+  return queryOptions({
+    queryKey: queryKeys.runPoints(runId, filters.start, filters.end, seriesId),
     queryFn: ({ signal }) =>
-      api.getForecastPoints(runId as string, {
+      api.getForecastPoints(runId, {
         ...(filters.start ? { start: filters.start } : {}),
         ...(filters.end ? { end: filters.end } : {}),
         ...(seriesId ? { series_id: seriesId } : {}),
       }, signal),
-    enabled: Boolean(runId),
+  });
+}
 
+export function useForecastPoints(runId: string | null | undefined, seriesId?: string | null) {
+  const filters = useDashboardFilters();
+  return useQuery({
+    ...forecastPointsOptions(runId ?? "none", filters, seriesId),
+    enabled: Boolean(runId),
     placeholderData: keepPreviousData,
   });
 }

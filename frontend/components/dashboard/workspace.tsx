@@ -18,6 +18,11 @@ import { humanizeModel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 
+function DashboardRefresh() {
+  const live = useDashboardRefresh();
+  return <RefreshButton updatedAt={live.updatedAt} isFetching={live.isFetching} onRefresh={live.refresh} />;
+}
+
 export function Workspace() {
   const {
     data: summary,
@@ -27,7 +32,6 @@ export function Workspace() {
     error,
     refetch,
   } = useSummary();
-  const live = useDashboardRefresh();
   const openModal = useUiStore((state) => state.openModal);
 
   const firstRun = isSuccess && !summary.has_data;
@@ -50,13 +54,7 @@ export function Workspace() {
         </div>
 
         <div className="workspace-actions flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          {isSuccess && summary.has_data ? (
-            <RefreshButton
-              updatedAt={live.updatedAt}
-              isFetching={live.isFetching}
-              onRefresh={live.refresh}
-            />
-          ) : null}
+          {isSuccess && summary.has_data ? <DashboardRefresh /> : null}
 
           {summary?.selected_model ? (
             <button

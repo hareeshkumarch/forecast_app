@@ -54,7 +54,10 @@ const SETTLED = 0.001;
 const AMBIENT_FRAME_DELAY_MS = 25;
 
 const periodCenter = (index: number) => (index - (PERIODS.length - 1) / 2) * PERIOD_SPACING;
-const FORECAST_BOUNDARY = periodCenter(PERIODS.findIndex((period) => period.range)) - PERIOD_SPACING / 2;
+const FIRST_FORECAST = PERIODS.findIndex((period) => period.range);
+const FORECAST_BOUNDARY = periodCenter(FIRST_FORECAST) - PERIOD_SPACING / 2;
+const ACTUAL_MONTHS = `${PERIODS[0]!.month}–${PERIODS[FIRST_FORECAST - 1]!.month}`;
+const FORECAST_MONTHS = `${PERIODS[FIRST_FORECAST]!.month}–${PERIODS.at(-1)!.month}`;
 const DESCRIPTION = "Three-dimensional demand forecast in illustrative monthly units. " + PERIODS.map(
   ({ month, value, range }) => range
     ? month + " forecast " + value + ", range " + range.join(" to ")
@@ -347,13 +350,20 @@ export function ForecastArtwork() {
   }, []);
 
   return (
-    <div className="relative aspect-[8/5] min-w-0">
+    <figure className="min-w-0">
       <canvas
         ref={illustration}
         role="img"
         aria-label={DESCRIPTION}
-        className="absolute inset-0 size-full"
+        className="block aspect-[8/5] w-full"
       />
-    </div>
+      <figcaption className="text-center text-meta text-text-secondary">
+        Sample sales in units
+        <span className="max-[365px]:hidden"> · </span>
+        <span className="inline-block max-[365px]:block">
+          {ACTUAL_MONTHS} actuals · {FORECAST_MONTHS} forecast
+        </span>
+      </figcaption>
+    </figure>
   );
 }

@@ -1,5 +1,8 @@
 "use client";
 
+import { HeatmapChart } from "echarts/charts";
+import { VisualMapComponent } from "echarts/components";
+import { use as registerCharts } from "echarts/core";
 import { useMemo } from "react";
 
 import { EChart, type ChartOption } from "@/components/charts/echart";
@@ -16,6 +19,8 @@ import {
 import { formatCompact, formatDayMonth, formatMonth } from "@/lib/format";
 import { useThemeRevision } from "@/stores/prefs-store";
 import type { CoverageResponse } from "@/types/api";
+
+registerCharts([HeatmapChart, VisualMapComponent]);
 
 const ROW_HEIGHT = 13;
 const MIN_HEIGHT = 220;

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePrefetchQuery } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 
 import {
@@ -10,7 +11,7 @@ import {
 } from "@/components/auth/sign-in-gate";
 import { useAccessStream } from "@/hooks/use-access-stream";
 import { ApiError } from "@/lib/api";
-import { useCurrentUser } from "@/hooks/use-dashboard";
+import { forecastPointsOptions, useCurrentUser, useSummary } from "@/hooks/use-dashboard";
 import { useAuth } from "@/stores/auth-store";
 import type { ComponentType } from "react";
 
@@ -27,7 +28,7 @@ import { ConnectionBanner } from "@/components/ui/connection-banner";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { Skeleton } from "@/components/ui/primitives";
 import { Toaster } from "@/components/ui/toaster";
-import { useUiStore } from "@/stores/ui-store";
+import { useDashboardFilters, useUiStore } from "@/stores/ui-store";
 
 function WorkspaceFallback() {
   return (
@@ -44,9 +45,25 @@ function WorkspaceFallback() {
   );
 }
 
+function ForecastPrefetch({ runId }: { runId: string }) {
+  const filters = useDashboardFilters();
+  usePrefetchQuery(forecastPointsOptions(runId, filters));
+  return null;
+}
+
+function DashboardFallback() {
+  const { data } = useSummary();
+  return (
+    <>
+      {data?.has_data && data.run_id ? <ForecastPrefetch runId={data.run_id} /> : null}
+      <WorkspaceFallback />
+    </>
+  );
+}
+
 const Workspace = dynamic(
   () => import("@/components/dashboard/workspace").then((module) => module.Workspace),
-  { loading: WorkspaceFallback },
+  { loading: DashboardFallback },
 );
 const SeriesWorkspace = dynamic(
   () => import("@/components/series/series-workspace").then((module) => module.SeriesWorkspace),
@@ -79,6 +96,12 @@ const SettingsWorkspace = dynamic(
 
 const InsightsRail = dynamic(
   () => import("@/components/insights/insights-rail").then((module) => module.InsightsRail),
+  {
+    ssr: false,
+    loading: () => (
+      <div aria-hidden className="hidden w-insights shrink-0 border-l border-border bg-surface min-[1440px]:block" />
+    ),
+  },
 );
 const RailDrawer = dynamic(
   () => import("@/components/dashboard/rail-drawer").then((module) => module.RailDrawer),

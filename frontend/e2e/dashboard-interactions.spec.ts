@@ -46,6 +46,28 @@ test("the expanded chart, tooltip and forecast row show the selected scenario", 
   }
 });
 
+test("offscreen charts keep their space and mount once when scrolled into view", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await loadDashboard(page);
+  const forecast = page.getByRole("img", { name: "Forecast versus actual over time" });
+  const accuracy = page.getByRole("img", { name: /^Forecast accuracy and bias/ });
+  await expect(forecast.locator("canvas").first()).toBeVisible();
+  await expect(accuracy).not.toBeInViewport();
+  await expect(accuracy.locator("canvas")).toHaveCount(0);
+  const height = await accuracy.evaluate((node) => node.clientHeight);
+  expect(height).toBeGreaterThan(0);
+
+  await accuracy.scrollIntoViewIfNeeded();
+  const canvas = accuracy.locator("canvas").first();
+  await expect(canvas).toBeVisible();
+  expect(await accuracy.evaluate((node) => node.clientHeight)).toBe(height);
+  const original = await canvas.elementHandle();
+  await forecast.scrollIntoViewIfNeeded();
+  await expect(accuracy).not.toBeInViewport();
+  await accuracy.scrollIntoViewIfNeeded();
+  expect(await canvas.evaluate((node, initial) => node === initial, original)).toBe(true);
+});
+
 test("clicking a chart itself enlarges it, every time, without hunting for the icon", async ({ page }) => {
   await loadDashboard(page);
   const dialog = page.getByRole("dialog");

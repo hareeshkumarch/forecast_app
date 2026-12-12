@@ -60,7 +60,7 @@ function buildOption(
   data: ForecastPointsResponse,
   view: ForecastView,
   colors: ChartPalette,
-  options: { history?: number; band?: boolean } = {},
+  options: { history?: number; band?: boolean; animate?: boolean } = {},
 ): ChartOption {
   const { confidence_level: confidence } = data;
 
@@ -85,22 +85,24 @@ function buildOption(
     return forecastValue(point, view);
   });
 
-  const bandBase = points.map((point, index) => {
+  const bandBase = options.band === false ? [] : points.map((point, index) => {
     if (index === lastActualIndex) return lastActual;
     return index < boundary ? null : point.lower_bound;
   });
-  const bandSpan = points.map((point, index) => {
+  const bandSpan = options.band === false ? [] : points.map((point, index) => {
     if (index === lastActualIndex) return 0;
     if (index < boundary) return null;
     if (point.upper_bound === null || point.lower_bound === null) return null;
     return point.upper_bound - point.lower_bound;
   });
 
-  const boundaryLabel = points[boundary]?.period;
+  const boundaryLabel = labels[boundary];
 
   return {
     backgroundColor: "transparent",
-    animation: false,
+    animation: Boolean(options.animate) && points.length <= 120,
+    animationDuration: 240,
+    animationDurationUpdate: 140,
 
     grid: { left: 8, right: 28, top: 42, bottom: points.length > 40 ? 26 : 4, containLabel: true },
     dataZoom: [
@@ -156,7 +158,7 @@ function buildOption(
         const point = points[index];
         if (!point) return "";
 
-        let html = tooltipHeader(period(point.period), colors);
+        let html = tooltipHeader(labels[index]!, colors);
 
         if (point.actual !== null) {
           html += tooltipRow(colors.navy, "Actual", formatCompact(point.actual), colors);
@@ -198,7 +200,8 @@ function buildOption(
       {
         name: `${Math.round(confidence * 100)}% confidence`,
         type: "line",
-        data: options.band === false ? [] : bandBase,
+        data: bandBase,
+        animationEasing: "cubicOut",
         lineStyle: { opacity: 0 },
 
         itemStyle: { color: colors.sand },
@@ -210,7 +213,8 @@ function buildOption(
       {
         name: "confidence-span",
         type: "line",
-        data: options.band === false ? [] : bandSpan,
+        data: bandSpan,
+        animationEasing: "cubicOut",
         lineStyle: { opacity: 0 },
         stack: "confidence",
         symbol: "none",
@@ -222,6 +226,7 @@ function buildOption(
       {
         name: "Actual",
         type: "line",
+        animation: false,
         data: actuals,
         showSymbol: false,
         smooth: 0.18,
@@ -247,7 +252,7 @@ function buildOption(
                   align: "center",
                 },
                 lineStyle: { color: colors.borderStrong, width: 1, type: "dashed" },
-                data: [{ xAxis: period(boundaryLabel) }],
+                data: [{ xAxis: boundaryLabel }],
               },
             }
           : {}),
@@ -255,6 +260,7 @@ function buildOption(
       {
         name: "Forecast",
         type: "line",
+        animationEasing: "cubicOut",
         data: forecasts,
         showSymbol: false,
         smooth: 0.18,
@@ -286,7 +292,7 @@ export function ForecastVsActual({
 
   const revision = useThemeRevision();
   const option = useMemo(
-    () => (data ? buildOption(data, view, chartColors()) : null),
+    () => (data ? buildOption(data, view, chartColors(), { animate: true }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, view, revision],
   );

@@ -4,23 +4,19 @@ import type { EChartsOption } from "echarts";
 import { BarChart, type BarSeriesOption } from "echarts/charts";
 import { LineChart, type LineSeriesOption } from "echarts/charts";
 import { PieChart, type PieSeriesOption } from "echarts/charts";
-import { HeatmapChart, type HeatmapSeriesOption } from "echarts/charts";
-import { ScatterChart, type ScatterSeriesOption } from "echarts/charts";
+import type { HeatmapSeriesOption, ScatterSeriesOption } from "echarts/charts";
 import {
   DataZoomComponent,
   GridComponent,
   LegendComponent,
-  MarkAreaComponent,
   MarkLineComponent,
-  MarkPointComponent,
   TooltipComponent,
-  VisualMapComponent,
 } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import { Maximize2 } from "lucide-react";
-import { useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { Modal } from "@/components/ui/modal";
 import { IconButton } from "@/components/ui/primitives";
@@ -30,16 +26,10 @@ echarts.use([
   LineChart,
   BarChart,
   PieChart,
-  HeatmapChart,
-  ScatterChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,
   MarkLineComponent,
-  MarkAreaComponent,
-  MarkPointComponent,
-  VisualMapComponent,
-
   DataZoomComponent,
   CanvasRenderer,
 ]);
@@ -53,14 +43,7 @@ export type ChartOption = echarts.ComposeOption<
 > &
   EChartsOption;
 
-export function EChart({
-  option,
-  className,
-  ariaLabel,
-  onEvents,
-  fill = false,
-  enlarge,
-}: {
+type ChartProps = {
   option: ChartOption;
   className?: string;
   ariaLabel: string;
@@ -68,20 +51,70 @@ export function EChart({
   onEvents?: Record<string, (params: any) => void>;
   fill?: boolean;
   enlarge?: string;
-}) {
-  const [open, setOpen] = useState(false);
+  defer?: boolean;
+};
 
-  const chart = (
-    <ReactEChartsCore
-      echarts={echarts}
-      option={option}
-      style={{ height: "100%", width: "100%" }}
-      opts={{ renderer: "canvas" }}
-      onEvents={onEvents}
-      notMerge
-      lazyUpdate
-    />
+const reducedMotion = typeof window === "undefined" ? null : window.matchMedia?.("(prefers-reduced-motion: reduce)");
+const prefersReducedMotion = () => reducedMotion?.matches ?? false;
+
+function subscribeToMotion(update: () => void) {
+  reducedMotion?.addEventListener("change", update);
+  return () => reducedMotion?.removeEventListener("change", update);
+}
+
+const ChartCanvas = memo(function ChartCanvas({
+  option, onEvents, defer,
+}: Pick<ChartProps, "option" | "onEvents" | "defer">) {
+  const container = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(!defer);
+  const reduce = useSyncExternalStore(subscribeToMotion, prefersReducedMotion, prefersReducedMotion);
+  const settings = useMemo(() => reduce ? { ...option, animation: false } : option, [option, reduce]);
+
+  useEffect(() => {
+    const node = container.current;
+    if (ready || !node) return;
+    if (!defer || typeof IntersectionObserver === "undefined") {
+      setReady(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        setReady(true);
+      }
+    }, { root: node.closest(".workspace"), rootMargin: "96px 0px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ready, defer]);
+
+  return (
+    <div ref={container} className="size-full">
+      {ready && (
+        <ReactEChartsCore
+          echarts={echarts}
+          option={settings}
+          style={{ height: "100%", width: "100%" }}
+          opts={{ renderer: "canvas" }}
+          onEvents={onEvents}
+          notMerge
+          lazyUpdate
+        />
+      )}
+    </div>
   );
+});
+
+export function EChart({
+  option,
+  className,
+  ariaLabel,
+  onEvents,
+  fill = false,
+  enlarge,
+  defer,
+}: ChartProps) {
+  const [open, setOpen] = useState(false);
+  const chart = <ChartCanvas option={option} onEvents={onEvents} defer={defer} />;
   const sizing = fill ? "h-full w-full" : "chart-box w-full";
 
   if (!enlarge) {

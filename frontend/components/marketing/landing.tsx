@@ -9,18 +9,18 @@ import { cn } from "@/lib/utils";
 
 const FEATURES: { title: string; body: string; figure: ReactNode }[] = [
   {
-    title: "Model selection",
-    body: "Statistical and machine-learning models compete on weeks they never saw. The lowest error wins, and every score stays on the page.",
-    figure: <ModelBars />,
-  },
-  {
     title: "Connected data",
-    body: "Upload a spreadsheet or connect Google Sheets and your database. Imports run on a schedule, and every version is kept.",
+    body: "Upload a spreadsheet, or schedule imports from Google Sheets or your database.",
     figure: <SourceDots />,
   },
   {
+    title: "Model selection",
+    body: "Compare models on past sales. See which one had the lowest error and how the others scored.",
+    figure: <ModelBars />,
+  },
+  {
     title: "Accuracy you can check",
-    body: "Each forecast is scored against what actually sold. Error, bias and coverage — numbers that change an order.",
+    body: "Check forecasts against sales to spot products with repeated overestimates or shortfalls.",
     figure: <HatchedColumns />,
   },
 ];
@@ -37,7 +37,7 @@ export function Landing() {
       <header className="sticky top-0 z-40 border-b border-border bg-canvas">
         <nav
           aria-label="Primary"
-          className="page-shell flex h-[var(--nav-height)] items-center justify-between gap-1.5 sm:gap-4"
+          className="page-shell flex h-[var(--nav-height)] items-center justify-between gap-1.5 max-[360px]:gap-0.5 max-[360px]:[--shell-gutter:10px] sm:gap-4"
         >
           <Link href="/" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2.5" aria-label="Forecast Hub home">
             <Mark size={18} />
@@ -47,15 +47,15 @@ export function Landing() {
             <ThemeToggle />
             <Link
               href="/signin"
-              className="inline-flex h-11 items-center px-1.5 text-[12px] text-text-secondary transition-colors hover:text-text-primary fine:h-8 sm:px-2"
+              className="inline-flex h-11 items-center px-1.5 text-[12px] text-text-secondary transition-colors hover:text-text-primary fine:h-8 max-[360px]:px-1 sm:px-2"
             >
               Sign in
             </Link>
             <Link
               href={SIGN_UP}
-              className="inline-flex h-11 items-center rounded-button border border-border-strong px-2 text-[12px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted fine:h-8 sm:px-3"
+              className="inline-flex h-11 items-center rounded-button border border-border-strong px-2 text-[11px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted fine:h-8 max-[360px]:px-1 sm:px-3 sm:text-[12px]"
             >
-              Sign up
+              Request access
             </Link>
           </div>
         </nav>
@@ -63,20 +63,20 @@ export function Landing() {
 
       <main id="main-content">
         <section>
-          <div className="page-shell relative grid items-center gap-9 pb-14 pt-12 sm:gap-12 sm:py-16 lg:grid-cols-[minmax(0,3fr)_minmax(0,4fr)] lg:gap-10 lg:py-20 xl:gap-16">
+          <div className="page-shell relative grid items-center gap-5 py-12 sm:gap-12 sm:py-16 lg:grid-cols-[minmax(0,3fr)_minmax(0,4fr)] lg:gap-10 lg:py-20 xl:gap-16">
             <div className="min-w-0 max-w-[34rem]">
               <h1
-                className="rise-in text-balance text-[clamp(2.25rem,3.3vw,3rem)] font-medium leading-[1.1] tracking-[-0.035em]"
+                className="rise-in text-balance text-[clamp(2.25rem,3.3vw,3rem)] font-medium leading-[1.1] tracking-[-0.035em] max-[360px]:text-[31px]"
                 style={delay(0)}
               >
-                Demand forecasting for teams that plan ahead
+                Forecast demand. Plan what to order.
               </h1>
               <p
                 className="rise-in mt-6 max-w-[27rem] text-[16px] leading-[1.6] text-text-secondary"
                 style={delay(80)}
               >
-                Purpose-built for demand planners. Forecast, compare, and order against demand
-                without living in spreadsheets.
+                Compare forecasts against past sales and see how much demand could vary
+                before you place your next order.
               </p>
               <div className="rise-in mt-8" style={delay(160)}>
                 <Link
@@ -93,7 +93,7 @@ export function Landing() {
         </section>
 
         <section aria-labelledby="features-heading" className="border-t border-border">
-          <div className="page-shell py-20 sm:py-24">
+          <div className="page-shell py-12 sm:py-16">
             <p className="eyebrow">Built for planners</p>
             <h2
               id="features-heading"
@@ -104,12 +104,12 @@ export function Landing() {
               Better orders.
             </h2>
 
-            <div className="mt-14 grid border border-border md:grid-cols-3">
+            <div className="mt-9 grid border border-border md:grid-cols-3">
               {FEATURES.map((feature, index) => (
                 <article
                   key={feature.title}
                   className={cn(
-                    "p-7",
+                    "px-7 py-[22px] sm:py-7",
                     index > 0 && "border-t border-border md:border-l md:border-t-0",
                   )}
                 >
@@ -125,17 +125,17 @@ export function Landing() {
         </section>
 
         <section aria-labelledby="closing-heading" className="border-t border-border">
-          <div className="page-shell py-24 text-center sm:py-28">
+          <div className="page-shell py-14 text-center sm:py-20">
             <h2
               id="closing-heading"
               className="mx-auto max-w-[17ch] text-balance text-[clamp(2.25rem,4vw,3rem)] font-medium leading-[1.15] tracking-[-0.03em]"
             >
-              Your demand isn&apos;t going to forecast itself.
+              Ready to forecast with your own data?
             </h2>
             <p className="mx-auto mt-5 max-w-[46ch] text-[15px] leading-[1.6] text-text-secondary">
-              Request an account and an administrator approves it.
+              An admin reviews each request.
               <br />
-              From there, two minutes to upload. No credit card. No sales call.
+              No credit card or sales call required.
             </p>
             <Link
               href={SIGN_UP}

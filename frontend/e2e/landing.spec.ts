@@ -25,7 +25,7 @@ async function movePointerAcrossArtwork(page: Page) {
 test("the landing page is the root and the app has moved to /dashboard", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Demand forecasting");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Forecast demand. Plan what to order.");
   await expect(page.getByRole("heading", { name: "Overview" })).toBeHidden();
 });
 
@@ -33,8 +33,8 @@ test("every call to action opens sign in, on the right tab", async ({ page }) =>
   await page.goto("/");
 
   const requests = page.getByRole("link", { name: "Request access" });
-  await expect(requests).toHaveCount(2);
-  for (const link of [...(await requests.all()), page.getByRole("link", { name: "Sign up" })]) {
+  await expect(requests).toHaveCount(3);
+  for (const link of await requests.all()) {
     await expect(link).toHaveAttribute("href", "/signin?mode=signup");
   }
   const signIns = page.getByRole("link", { name: "Sign in" });
@@ -66,19 +66,21 @@ test("it never scrolls sideways, at any width", async ({ page }) => {
 test("every section is readable once scrolled to", async ({ page }) => {
   await page.goto("/");
 
-  for (const name of [/Fewer spreadsheets/, /isn't going to forecast itself/]) {
+  for (const name of [/Fewer spreadsheets/, /Ready to forecast with your own data/]) {
     const heading = page.getByRole("heading", { name });
     await heading.scrollIntoViewIfNeeded();
     await expect(heading).toBeVisible();
   }
-  await expect(page.getByRole("heading", { level: 3 })).toHaveCount(3);
+  await expect(page.getByRole("heading", { level: 3 })).toHaveText([
+    "Connected data", "Model selection", "Accuracy you can check",
+  ]);
 });
 
 test("the header and primary call to action fit on the narrowest phones", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
 
-  const cta = page.getByRole("link", { name: "Request access" }).first();
+  const cta = page.getByRole("main").getByRole("link", { name: "Request access" }).first();
   await expect(cta).toBeVisible();
   expect(await cta.evaluate((node) => node.scrollHeight <= node.clientHeight)).toBe(true);
 
@@ -99,8 +101,9 @@ test("the home page draws actuals and forecast ranges in a responsive 3D view th
   const settled = await artworkFingerprint(page);
   await expect.poll(() => artworkFingerprint(page)).not.toBe(settled);
   await expect(artworkOn(page)).toHaveAccessibleName(/Apr actual 106.*May forecast 116, range 101 to 132/);
-  await expect(page.getByText("Illustrative monthly units")).toHaveCount(0);
-  await expect(page.getByText("Forecast range", { exact: true })).toHaveCount(0);
+  const caption = page.locator("figcaption");
+  await expect(caption).toBeVisible();
+  await expect(caption).toHaveText("Sample sales in units · Jan–Apr actuals · May–Jul forecast");
 });
 
 test("the page opens dark whatever the operating system prefers", async ({ browser }) => {

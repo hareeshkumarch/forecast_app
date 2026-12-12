@@ -46,6 +46,14 @@ const VARIABLES: Record<keyof typeof FALLBACK, string> = {
 
 export type ChartPalette = Record<keyof typeof FALLBACK, string>;
 
+export const dashboardBarMotion = {
+  animationDuration: 210,
+  animationDelay: (index: number) => Math.min(index, 8) * 10,
+  animationEasing: "cubicOut",
+  animationDurationUpdate: 140,
+  animationThreshold: 120,
+} as const;
+
 export function chartColors(): ChartPalette {
   if (typeof window === "undefined" || typeof document === "undefined") {
     return { ...FALLBACK };

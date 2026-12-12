@@ -22,6 +22,7 @@ import {
   axisLabel,
   axisLine,
   chartColors,
+  dashboardBarMotion,
   hatchedBar,
   splitLine,
   tooltipHeader,
@@ -133,6 +134,9 @@ function buildOption(
       {
         name: "Accuracy",
         type: "line",
+        animationDuration: 280,
+        animationEasing: "cubicOut",
+        animationThreshold: 120,
         smooth: false,
         symbol: "circle",
         symbolSize: 5,
@@ -143,6 +147,7 @@ function buildOption(
       {
         name: "Bias",
         type: "bar",
+        ...dashboardBarMotion,
         yAxisIndex: 1,
         barWidth: "36%",
         barMaxWidth: 40,
@@ -212,6 +217,7 @@ function buildSpreadOption(
       {
         name: "Range width",
         type: "bar",
+        ...dashboardBarMotion,
         barWidth: "52%",
         barMaxWidth: 40,
         data: rows.map((row) => ({
@@ -229,6 +235,7 @@ function buildSpreadOption(
             ? undefined
             : {
                 silent: true,
+                animation: false,
                 symbol: "none",
                 label: {
                   formatter: "planning stops here",
@@ -308,6 +315,7 @@ export function AccuracyPanel({ className }: { className?: string } = {}) {
       <div className="min-h-0 flex-1 px-3 pb-3">
         {option ? (
           <EChart
+            defer
             option={option}
             enlarge={scored ? "How accuracy holds up" : "How far ahead this holds"}
             ariaLabel={

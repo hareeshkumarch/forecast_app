@@ -22,6 +22,9 @@ const SCALES: [number, string, number][] = [
 const EXPONENT_BELOW = 1e-4;
 
 const SIGNIFICANT = 3;
+const WHOLE_NUMBER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const MONTH_YEAR = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 export function formatCompact(value: number | null | undefined, currency = true): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
@@ -37,7 +40,7 @@ export function formatCompact(value: number | null | undefined, currency = true)
   }
 
   if (magnitude >= 1) {
-    return `${sign}${prefix}${magnitude.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+    return `${sign}${prefix}${WHOLE_NUMBER.format(magnitude)}`;
   }
   if (magnitude === 0) return `${prefix}0`;
   if (magnitude < EXPONENT_BELOW) {
@@ -61,17 +64,17 @@ export function formatSignedPercent(value: number | null | undefined, digits = 1
 
 export function formatInteger(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  return value.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  return WHOLE_NUMBER.format(value);
 }
 
 export function formatMonth(iso: string): string {
   const date = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
-  return date.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+  return Number.isNaN(date.getTime()) ? "Invalid Date" : MONTH_YEAR.format(date);
 }
 
 export function formatDayMonth(iso: string): string {
   const date = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return Number.isNaN(date.getTime()) ? "Invalid Date" : MONTH_DAY.format(date);
 }
 
 export function formatDateRange(

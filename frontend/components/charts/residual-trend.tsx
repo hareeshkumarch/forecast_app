@@ -1,5 +1,7 @@
 "use client";
 
+import { MarkAreaComponent } from "echarts/components";
+import { use as registerCharts } from "echarts/core";
 import { useMemo } from "react";
 
 import { EChart, type ChartOption } from "@/components/charts/echart";
@@ -16,6 +18,8 @@ import {
 import { formatCompact } from "@/lib/format";
 import { useThemeRevision } from "@/stores/prefs-store";
 import type { Residual } from "@/types/api";
+
+registerCharts([MarkAreaComponent]);
 
 export function ResidualTrend({
   residuals,
