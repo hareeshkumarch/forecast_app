@@ -114,6 +114,7 @@ class ColumnKind(StrEnum):
 
 
 class ForecastFrequency(StrEnum):
+    HOURLY = "hourly"
     DAILY = "daily"
     WEEKLY = "weekly"
     MONTHLY = "monthly"

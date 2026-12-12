@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.errors import ValidationError
 from app.core.logging import get_logger
 from app.database.base import utcnow
+from app.forecasting.frequency import as_moment
 from app.forecasting.hierarchy import leaf_depth
 from app.models.entities import (
     CategoryForecast,
@@ -24,7 +25,14 @@ from app.models.entities import (
     ForecastSeries,
     RegionalForecast,
 )
-from app.models.enums import ActualsCheck, ArtifactKind, ExportFormat, ExportStatus, PointKind
+from app.models.enums import (
+    ActualsCheck,
+    ArtifactKind,
+    ExportFormat,
+    ExportStatus,
+    ForecastFrequency,
+    PointKind,
+)
 from app.services import artifact_service, forecast_service, lineage_service
 
 logger = get_logger(__name__)
@@ -100,7 +108,7 @@ async def _collect_rows(
     return [
         {
             "series": label or TOP_LINE,
-            "period": point.period.isoformat() if isinstance(point.period, date) else point.period,
+            "period": _period_text(point.period, run.frequency),
             "kind": point.kind.value,
             "actual": point.actual,
             "forecast": point.forecast,
@@ -162,6 +170,10 @@ def _lineage_rows(lineage: lineage_service.Lineage) -> list[dict]:
             }
         )
     return rows
+
+
+def _period_text(value: date, frequency: ForecastFrequency) -> str:
+    return (as_moment(value) if frequency is ForecastFrequency.HOURLY else value).isoformat()
 
 
 def _day(value: date | None) -> str:

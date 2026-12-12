@@ -109,6 +109,7 @@ class DriverPanel:
 
 
 PERIOD_WORDS: dict[ForecastFrequency, tuple[str, str]] = {
+    ForecastFrequency.HOURLY: ("hour", "hours"),
     ForecastFrequency.DAILY: ("day", "days"),
     ForecastFrequency.WEEKLY: ("week", "weeks"),
     ForecastFrequency.MONTHLY: ("month", "months"),

@@ -80,7 +80,12 @@ def _calendar_features(periods: list[date], frequency: ForecastFrequency) -> dic
         "quarter": np.array([(p.month - 1) // 3 + 1 for p in periods], dtype=float),
     }
 
-    if frequency in (ForecastFrequency.DAILY, ForecastFrequency.WEEKLY):
+    if frequency is ForecastFrequency.HOURLY:
+        hours = np.array([getattr(p, "hour", 0) for p in periods], dtype=float)
+        out["hour_sin"] = np.sin(2 * np.pi * hours / 24.0)
+        out["hour_cos"] = np.cos(2 * np.pi * hours / 24.0)
+
+    if frequency in (ForecastFrequency.HOURLY, ForecastFrequency.DAILY, ForecastFrequency.WEEKLY):
         weekdays = np.array([p.weekday() for p in periods], dtype=float)
         weeks = np.array([p.isocalendar().week for p in periods], dtype=float)
         out["weekday_sin"] = np.sin(2 * np.pi * weekdays / 7.0)
@@ -88,7 +93,7 @@ def _calendar_features(periods: list[date], frequency: ForecastFrequency) -> dic
         out["week_of_year_sin"] = np.sin(2 * np.pi * weeks / 52.0)
         out["week_of_year_cos"] = np.cos(2 * np.pi * weeks / 52.0)
 
-    if frequency is ForecastFrequency.DAILY:
+    if frequency in (ForecastFrequency.HOURLY, ForecastFrequency.DAILY):
         out["day_of_month"] = np.array([p.day for p in periods], dtype=float)
         out["is_weekend"] = np.array([1.0 if p.weekday() >= 5 else 0.0 for p in periods])
 

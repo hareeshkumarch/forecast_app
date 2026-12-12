@@ -4,7 +4,7 @@ import math
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +13,7 @@ import numpy as np
 
 from app.core.config import settings
 from app.core.errors import ValidationError
-from app.forecasting.frequency import comparison_window, periods_per_year
+from app.forecasting.frequency import as_moment, comparison_window, periods_per_year
 from app.forecasting.hierarchy import weighted_means
 from app.models.enums import ForecastFrequency, MeasureAggregation
 
@@ -23,6 +23,7 @@ POOLED_KEY = "(others)"
 MISSING_KEY = "(none)"
 
 DATE_TRUNC_PART: dict[ForecastFrequency, str] = {
+    ForecastFrequency.HOURLY: "hour",
     ForecastFrequency.DAILY: "day",
     ForecastFrequency.WEEKLY: "week",
     ForecastFrequency.MONTHLY: "month",
@@ -50,12 +51,25 @@ def _quote(identifier: str) -> str:
     return '"' + identifier.replace('"', '""') + '"'
 
 
-def _as_date(value: object) -> date:
+def _as_period(value: object, frequency: ForecastFrequency) -> date:
     if isinstance(value, datetime):
+        if frequency is ForecastFrequency.HOURLY:
+            return value.replace(tzinfo=None)
         return value.date()
     if isinstance(value, date):
-        return value
+        return as_moment(value) if frequency is ForecastFrequency.HOURLY else value
     raise ValidationError(f"Expected a date from the time column, got {type(value).__name__}.")
+
+
+def _stamp(time_sql: str, frequency: ForecastFrequency) -> str:
+    kind = "TIMESTAMP" if frequency is ForecastFrequency.HOURLY else "DATE"
+    return f"TRY_CAST({time_sql} AS {kind})"
+
+
+def _until(end: date, frequency: ForecastFrequency) -> tuple[str, date]:
+    if frequency is ForecastFrequency.HOURLY and not isinstance(end, datetime):
+        return "<", as_moment(end) + timedelta(days=1)
+    return "<=", end
 
 
 @contextmanager
@@ -107,18 +121,19 @@ def aggregate_candidate_drivers(
     part = DATE_TRUNC_PART[frequency]
     chosen = per_column or {}
     time_sql = _quote(time_column)
+    stamp = _stamp(time_sql, frequency)
 
     def projection(index: int, name: str) -> str:
         reducer = AGGREGATIONS[chosen.get(name, aggregation)]
-        order = f" ORDER BY TRY_CAST({time_sql} AS DATE)" if reducer == "LAST" else ""
+        order = f" ORDER BY {stamp}" if reducer == "LAST" else ""
         return f"{reducer}(TRY_CAST({_quote(name)} AS DOUBLE){order}) AS c{index}"
 
     projections = ", ".join(projection(index, name) for index, name in enumerate(columns))
 
     sql = f"""
-        SELECT date_trunc('{part}', TRY_CAST({time_sql} AS DATE)) AS period, {projections}
+        SELECT date_trunc('{part}', {stamp}) AS period, {projections}
         FROM {_source(parquet_path)}
-        WHERE TRY_CAST({time_sql} AS DATE) IS NOT NULL
+        WHERE {stamp} IS NOT NULL
         GROUP BY ALL
         ORDER BY 1
     """
@@ -126,7 +141,7 @@ def aggregate_candidate_drivers(
     with connect() as connection:
         rows = connection.execute(sql).fetchall()
 
-    by_period = {_as_date(row[0]): row[1:] for row in rows}
+    by_period = {_as_period(row[0], frequency): row[1:] for row in rows}
 
     out: dict[str, list[float]] = {}
     for index, name in enumerate(columns):
@@ -153,6 +168,7 @@ def aggregate_series(
     part = DATE_TRUNC_PART[frequency]
     reducer = AGGREGATIONS[aggregation]
     time_sql = _quote(time_column)
+    stamp = _stamp(time_sql, frequency)
     target_sql = _quote(target_column)
 
     select_weight = (
@@ -160,22 +176,23 @@ def aggregate_series(
     )
 
     where = [
-        f"TRY_CAST({time_sql} AS DATE) IS NOT NULL",
+        f"{stamp} IS NOT NULL",
         f"TRY_CAST({target_sql} AS DOUBLE) IS NOT NULL",
     ]
     params: list[Any] = []
     if start is not None:
-        where.append(f"TRY_CAST({time_sql} AS DATE) >= ?")
+        where.append(f"{stamp} >= ?")
         params.append(start)
     if end is not None:
-        where.append(f"TRY_CAST({time_sql} AS DATE) <= ?")
-        params.append(end)
+        operator, bound = _until(end, frequency)
+        where.append(f"{stamp} {operator} ?")
+        params.append(bound)
 
-    order_for_last = f" ORDER BY TRY_CAST({time_sql} AS DATE)" if reducer == "LAST" else ""
+    order_for_last = f" ORDER BY {stamp}" if reducer == "LAST" else ""
 
     sql = f"""
         SELECT
-            date_trunc('{part}', TRY_CAST({time_sql} AS DATE)) AS period,
+            date_trunc('{part}', {stamp}) AS period,
             {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value,
             COUNT(*) AS row_count
             {select_weight}
@@ -189,7 +206,7 @@ def aggregate_series(
         SELECT
             COUNT(*) AS scanned,
             COUNT(*) FILTER (
-                WHERE TRY_CAST({time_sql} AS DATE) IS NOT NULL
+                WHERE {stamp} IS NOT NULL
                   AND TRY_CAST({target_sql} AS DOUBLE) IS NOT NULL
             ) AS usable
         FROM {_source(parquet_path)}
@@ -207,7 +224,7 @@ def aggregate_series(
             f"'{target_column}' as numbers. Check the column selection."
         )
 
-    periods = [_as_date(row[0]) for row in rows]
+    periods = [_as_period(row[0], frequency) for row in rows]
     values = [float(row[1]) for row in rows]
     row_counts = [int(row[2]) for row in rows]
     weights = [float(row[3] or 0.0) for row in rows] if weight_column else None
@@ -250,27 +267,29 @@ def aggregate_segments(
     part = DATE_TRUNC_PART[frequency]
     reducer = AGGREGATIONS[aggregation]
     time_sql = _quote(time_column)
+    stamp = _stamp(time_sql, frequency)
     target_sql = _quote(target_column)
     segment_sql = _quote(segment_column)
-    order_for_last = f" ORDER BY TRY_CAST({time_sql} AS DATE)" if reducer == "LAST" else ""
+    order_for_last = f" ORDER BY {stamp}" if reducer == "LAST" else ""
 
     where = [
-        f"TRY_CAST({time_sql} AS DATE) IS NOT NULL",
+        f"{stamp} IS NOT NULL",
         f"TRY_CAST({target_sql} AS DOUBLE) IS NOT NULL",
         f"{segment_sql} IS NOT NULL",
     ]
     params: list[Any] = []
     if start is not None:
-        where.append(f"TRY_CAST({time_sql} AS DATE) >= ?")
+        where.append(f"{stamp} >= ?")
         params.append(start)
     if end is not None:
-        where.append(f"TRY_CAST({time_sql} AS DATE) <= ?")
-        params.append(end)
+        operator, bound = _until(end, frequency)
+        where.append(f"{stamp} {operator} ?")
+        params.append(bound)
 
     sql = f"""
         SELECT
             CAST({segment_sql} AS VARCHAR) AS label,
-            date_trunc('{part}', TRY_CAST({time_sql} AS DATE)) AS period,
+            date_trunc('{part}', {stamp}) AS period,
             {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value,
             COUNT(*) AS observations
         FROM {_source(parquet_path)}
@@ -288,8 +307,8 @@ def aggregate_segments(
     by_label: dict[str, list[tuple[date, float]]] = {}
     observations: dict[str, dict[date, int]] = {}
     for label, period, value, count in rows:
-        by_label.setdefault(str(label), []).append((_as_date(period), float(value)))
-        observations.setdefault(str(label), {})[_as_date(period)] = int(count)
+        by_label.setdefault(str(label), []).append((_as_period(period, frequency), float(value)))
+        observations.setdefault(str(label), {})[_as_period(period, frequency)] = int(count)
 
     all_periods = sorted({period for series in by_label.values() for period, _ in series})
     window = window_periods or comparison_window(frequency, len(all_periods))
@@ -421,19 +440,21 @@ def observed_window(
     part = DATE_TRUNC_PART[frequency]
     reducer = AGGREGATIONS[aggregation]
     time_sql = _quote(time_column)
+    stamp = _stamp(time_sql, frequency)
     target_sql = _quote(target_column)
-    order_for_last = f" ORDER BY TRY_CAST({time_sql} AS DATE)" if reducer == "LAST" else ""
+    order_for_last = f" ORDER BY {stamp}" if reducer == "LAST" else ""
+    operator, bound = _until(end, frequency)
 
     where = (
-        f"TRY_CAST({time_sql} AS DATE) IS NOT NULL "
+        f"{stamp} IS NOT NULL "
         f"AND TRY_CAST({target_sql} AS DOUBLE) IS NOT NULL "
-        f"AND TRY_CAST({time_sql} AS DATE) BETWEEN ? AND ?"
+        f"AND {stamp} >= ? AND {stamp} {operator} ?"
     )
-    window: list[Any] = [start, end]
+    window: list[Any] = [start, bound]
 
     totals_sql = f"""
         SELECT
-            date_trunc('{part}', TRY_CAST({time_sql} AS DATE)) AS period,
+            date_trunc('{part}', {stamp}) AS period,
             {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value
         FROM {_source(parquet_path)}
         WHERE {where}
@@ -442,15 +463,15 @@ def observed_window(
     """
 
     reach_sql = f"""
-        SELECT MAX(TRY_CAST({time_sql} AS DATE))
+        SELECT MAX({stamp})
         FROM {_source(parquet_path)}
-        WHERE TRY_CAST({time_sql} AS DATE) IS NOT NULL
+        WHERE {stamp} IS NOT NULL
     """
 
     by_key: dict[tuple[str, ...], dict[date, float]] = {}
     with _using(connection) as db:
         totals = {
-            _as_date(row[0]): float(row[1] or 0.0)
+            _as_period(row[0], frequency): float(row[1] or 0.0)
             for row in db.execute(totals_sql, list(window)).fetchall()
         }
         reach = db.execute(reach_sql).fetchone()
@@ -464,7 +485,7 @@ def observed_window(
             keyed_sql = f"""
                 SELECT
                     {select_keys},
-                    date_trunc('{part}', TRY_CAST({time_sql} AS DATE)) AS period,
+                    date_trunc('{part}', {stamp}) AS period,
                     {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value
                 FROM {_source(parquet_path)}
                 WHERE {where}
@@ -472,11 +493,13 @@ def observed_window(
             """
             for row in db.execute(keyed_sql, list(window)).fetchall():
                 key = tuple(str(value) for value in row[:depth])
-                by_key.setdefault(key, {})[_as_date(row[depth])] = float(row[depth + 1] or 0.0)
+                by_key.setdefault(key, {})[_as_period(row[depth], frequency)] = float(
+                    row[depth + 1] or 0.0
+                )
 
     covered = reach[0] if reach else None
     return ObservedWindow(
-        covered_through=_as_date(covered) if covered is not None else None,
+        covered_through=_as_period(covered, frequency) if covered is not None else None,
         totals=totals,
         by_key=by_key,
     )
@@ -552,22 +575,24 @@ def grouped_sql(
     part = DATE_TRUNC_PART[frequency]
     reducer = AGGREGATIONS[aggregation]
     time_sql = _quote(time_column)
+    stamp = _stamp(time_sql, frequency)
     target_sql = _quote(target_column)
     group_sql = [_quote(column) for column in group_columns]
 
     where = [
-        f"TRY_CAST({time_sql} AS DATE) IS NOT NULL",
+        f"{stamp} IS NOT NULL",
         f"TRY_CAST({target_sql} AS DOUBLE) IS NOT NULL",
     ]
     params: list[Any] = []
     if start is not None:
-        where.append(f"TRY_CAST({time_sql} AS DATE) >= ?")
+        where.append(f"{stamp} >= ?")
         params.append(start)
     if end is not None:
-        where.append(f"TRY_CAST({time_sql} AS DATE) <= ?")
-        params.append(end)
+        operator, bound = _until(end, frequency)
+        where.append(f"{stamp} {operator} ?")
+        params.append(bound)
 
-    order_for_last = f" ORDER BY TRY_CAST({time_sql} AS DATE)" if reducer == "LAST" else ""
+    order_for_last = f" ORDER BY {stamp}" if reducer == "LAST" else ""
     select_keys = ", ".join(
         f"COALESCE(CAST({column} AS VARCHAR), '{MISSING_KEY}') AS k{index}"
         for index, column in enumerate(group_sql)
@@ -604,7 +629,7 @@ def grouped_sql(
         WITH values_by_period AS (
             SELECT
                 {select_keys},
-                date_trunc('{part}', TRY_CAST({time_sql} AS DATE)) AS period,
+                date_trunc('{part}', {stamp}) AS period,
                 {reducer}(TRY_CAST({target_sql} AS DOUBLE){order_for_last}) AS value,
                 SUM(TRY_CAST({target_sql} AS DOUBLE)) AS amount,
                 COUNT(*) AS observations
@@ -684,7 +709,8 @@ def assemble_grouped(
     row_series = np.cumsum(starts) - 1
 
     stamps, slots = np.unique(columns["period"], return_inverse=True)
-    calendar: list[date] = stamps.astype("datetime64[D]").tolist()
+    unit = "datetime64[s]" if frequency is ForecastFrequency.HOURLY else "datetime64[D]"
+    calendar: list[date] = stamps.astype(unit).tolist()
     value, observations, pooled_from = (
         np.ma.filled(columns[name], 0) for name in ("value", "observations", "pooled_from")
     )

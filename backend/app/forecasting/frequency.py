@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from app.models.enums import ForecastFrequency
 
 SEASONAL_PERIODS: dict[ForecastFrequency, int] = {
+    ForecastFrequency.HOURLY: 24,
     ForecastFrequency.DAILY: 7,
     ForecastFrequency.WEEKLY: 52,
     ForecastFrequency.MONTHLY: 12,
@@ -14,6 +15,7 @@ SEASONAL_PERIODS: dict[ForecastFrequency, int] = {
 }
 
 SEASONAL_CANDIDATES: dict[ForecastFrequency, tuple[int, ...]] = {
+    ForecastFrequency.HOURLY: (24, 168),
     ForecastFrequency.DAILY: (7, 14, 30, 91, 365),
     ForecastFrequency.WEEKLY: (4, 13, 26, 52),
     ForecastFrequency.MONTHLY: (3, 4, 6, 12),
@@ -22,6 +24,7 @@ SEASONAL_CANDIDATES: dict[ForecastFrequency, tuple[int, ...]] = {
 }
 
 APPROX_DAYS: dict[ForecastFrequency, float] = {
+    ForecastFrequency.HOURLY: 1 / 24,
     ForecastFrequency.DAILY: 1.0,
     ForecastFrequency.WEEKLY: 7.0,
     ForecastFrequency.MONTHLY: 30.44,
@@ -30,6 +33,7 @@ APPROX_DAYS: dict[ForecastFrequency, float] = {
 }
 
 MIN_OBSERVATIONS: dict[ForecastFrequency, int] = {
+    ForecastFrequency.HOURLY: 48,
     ForecastFrequency.DAILY: 14,
     ForecastFrequency.WEEKLY: 12,
     ForecastFrequency.MONTHLY: 8,
@@ -71,7 +75,30 @@ MONTHS_PER_PERIOD: dict[ForecastFrequency, int] = {
 }
 
 
+def as_moment(value: date) -> datetime:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None)
+    return datetime.combine(value, time())
+
+
+def last_hour(value: date) -> datetime:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None)
+    return datetime.combine(value, time(23))
+
+
+def parse_period(text: str) -> date:
+    return datetime.fromisoformat(text) if len(text) > 10 else date.fromisoformat(text)
+
+
+def as_day(value: date) -> date:
+    return value.date() if isinstance(value, datetime) else value
+
+
 def add_periods(anchor: date, count: int, frequency: ForecastFrequency) -> date:
+    if frequency is ForecastFrequency.HOURLY:
+        return as_moment(anchor) + timedelta(hours=count)
+    anchor = as_day(anchor)
     if frequency is ForecastFrequency.DAILY:
         return anchor + timedelta(days=count)
     if frequency is ForecastFrequency.WEEKLY:
@@ -94,6 +121,9 @@ def future_periods(last_period: date, horizon: int, frequency: ForecastFrequency
 
 
 def period_start(day: date, frequency: ForecastFrequency) -> date:
+    if frequency is ForecastFrequency.HOURLY:
+        return as_moment(day).replace(minute=0, second=0, microsecond=0)
+    day = as_day(day)
     if frequency is ForecastFrequency.DAILY:
         return day
     if frequency is ForecastFrequency.WEEKLY:
@@ -106,14 +136,20 @@ def period_start(day: date, frequency: ForecastFrequency) -> date:
 
 
 def period_end(period: date, frequency: ForecastFrequency) -> date:
+    if frequency is ForecastFrequency.HOURLY:
+        return period_start(period, frequency)
     return add_periods(period_start(period, frequency), 1, frequency) - timedelta(days=1)
 
 
 def period_is_settled(period: date, covered_through: date, frequency: ForecastFrequency) -> bool:
+    if frequency is ForecastFrequency.HOURLY:
+        return period_start(period, frequency) <= period_start(covered_through, frequency)
     if period_end(period, frequency) <= covered_through:
         return True
     return period_start(period, frequency) < period_start(covered_through, frequency)
 
+
+HOURLY_GAP_SECONDS = 3600
 
 FREQUENCY_BANDS: tuple[tuple[ForecastFrequency, int, int], ...] = (
     (ForecastFrequency.DAILY, 1, 1),
@@ -138,11 +174,26 @@ class Cadence:
     standard: bool = False
 
 
+def _hourly(periods: list[date]) -> bool:
+    moments = sorted({as_moment(value) for value in periods if isinstance(value, datetime)})
+    if len(moments) < 3 or all(moment.time() == time() for moment in moments):
+        return False
+    gaps = sorted((moments[i + 1] - moments[i]).total_seconds() for i in range(len(moments) - 1))
+    agreeing = sum(1 for gap in gaps if gap == HOURLY_GAP_SECONDS)
+    if agreeing < MIN_GAP_AGREEMENT * len(gaps):
+        return False
+    span_hours = (moments[-1] - moments[0]).total_seconds() / HOURLY_GAP_SECONDS
+    return len(moments) >= MIN_GRID_COVERAGE * (span_hours + 1)
+
+
 def infer_cadence(periods: list[date]) -> Cadence:
     if len(periods) < 3:
         return Cadence(None)
 
-    ordered = sorted(set(periods))
+    if _hourly(periods):
+        return Cadence(ForecastFrequency.HOURLY, standard=True)
+
+    ordered = sorted({as_day(value) for value in periods})
     if len(ordered) < 3:
         return Cadence(None)
 

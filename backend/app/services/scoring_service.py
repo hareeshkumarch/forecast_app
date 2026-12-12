@@ -24,7 +24,14 @@ from app.core.numbers import finite
 from app.datasets import queries
 from app.forecasting.frequency import period_end, period_is_settled
 from app.forecasting.metrics import accuracy_from_wmape, mae, wmape
-from app.models.entities import ActualsFeed, Dataset, ForecastPoint, ForecastRun, ForecastSeries
+from app.models.entities import (
+    ActualsFeed,
+    Dataset,
+    ForecastPoint,
+    ForecastRun,
+    ForecastSeries,
+    with_hours,
+)
 from app.models.enums import (
     ActualsCheck,
     ForecastFrequency,
@@ -647,7 +654,7 @@ async def _forecast_points(session: AsyncSession, run_id: uuid.UUID) -> list[For
             ForecastPoint.run_id == run_id, ForecastPoint.kind == PointKind.FORECAST
         )
     )
-    return list(result.scalars().all())
+    return with_hours(list(result.scalars().all()))
 
 
 async def _store(session: AsyncSession, run: ForecastRun, card: Scorecard) -> None:

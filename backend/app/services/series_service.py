@@ -28,7 +28,7 @@ from app.forecasting.engine import (
     assemble_grouped,
     fit_leaf,
 )
-from app.forecasting.frequency import comparison_window
+from app.forecasting.frequency import comparison_window, parse_period
 from app.forecasting.preparation import Preparation
 from app.models.entities import ForecastPoint, ForecastRun, ForecastSeries
 from app.models.enums import (
@@ -302,7 +302,7 @@ def fit_chunk(
     return [
         fit_leaf(
             str(payload["label"]),
-            [date.fromisoformat(period) for period in payload["periods"]],
+            [parse_period(period) for period in payload["periods"]],
             [float(value) for value in payload["values"]],
             frequency,
             horizon,

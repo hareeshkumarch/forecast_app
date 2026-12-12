@@ -25,7 +25,7 @@ from app.datasets.profiler import is_currency_like
 from app.forecasting import decisions
 from app.forecasting.decisions import GRADE_MEANING, Decision, Grade
 from app.forecasting.drivers import PERIOD_WORDS
-from app.forecasting.frequency import comparison_window
+from app.forecasting.frequency import comparison_window, parse_period
 from app.forecasting.metrics import accuracy_from_wmape, intervals_held
 from app.models.entities import ForecastRun
 from app.models.enums import MeasureAggregation
@@ -607,7 +607,7 @@ def _decision_for(
     ]
     periods = [
         decisions.Period(
-            period=date.fromisoformat(str(row["period"])),
+            period=parse_period(str(row["period"])),
             forecast=float(row["forecast"]),
             lower=None if row.get("lower_bound") is None else float(row["lower_bound"]),
             upper=None if row.get("upper_bound") is None else float(row["upper_bound"]),
@@ -910,7 +910,7 @@ def _lineage_section(
 def _graded_periods(rows: list[dict[str, Any]]) -> list[tuple[date, float, float]]:
     graded = [
         (
-            date.fromisoformat(str(row["period"])),
+            parse_period(str(row["period"])),
             float(row["forecast"]),
             float(row["actual"]),
         )
@@ -951,7 +951,7 @@ def _forecast_chart(
     top_line = [row for row in rows if row.get("series", TOP_LINE) == TOP_LINE]
 
     history = [
-        (date.fromisoformat(str(row["period"])), float(row["actual"]))
+        (parse_period(str(row["period"])), float(row["actual"]))
         for row in top_line
         if row.get("kind") == "actual" and row.get("actual") is not None
     ]
@@ -959,7 +959,7 @@ def _forecast_chart(
     history = history[-context:] if len(history) > context else history
 
     horizon = [
-        (date.fromisoformat(str(row["period"])), float(row["forecast"]))
+        (parse_period(str(row["period"])), float(row["forecast"]))
         for row in top_line
         if row.get("kind") == "forecast" and row.get("forecast") is not None
     ]

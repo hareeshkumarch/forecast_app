@@ -192,6 +192,7 @@ class Settings(BaseSettings):
     ensemble_min_improvement: float = Field(default=0.02, ge=0.0, lt=1.0)
     divergence_sigmas: float = Field(default=12.0, gt=0.0)
 
+    default_horizon_hourly: int = Field(default=48, ge=1, le=720)
     default_horizon_daily: int = Field(default=30, ge=1, le=365)
     default_horizon_weekly: int = Field(default=13, ge=1, le=365)
     default_horizon_monthly: int = Field(default=6, ge=1, le=365)

@@ -11,6 +11,8 @@ from app.core.errors import ValidationError
 from app.models.entities import (
     ForecastDriver,
     ForecastPoint,
+    period_through,
+    with_hours,
 )
 from app.models.enums import (
     PointKind,
@@ -38,10 +40,10 @@ async def points_for_run(
     if start is not None:
         statement = statement.where(ForecastPoint.period >= start)
     if end is not None:
-        statement = statement.where(ForecastPoint.period <= end)
+        statement = statement.where(period_through(ForecastPoint.period, end))
 
     result = await session.execute(statement.order_by(ForecastPoint.period, ForecastPoint.kind))
-    return list(result.scalars().all())
+    return with_hours(list(result.scalars().all()))
 
 
 async def driver_leverage(session: AsyncSession, run_id: uuid.UUID) -> dict[str, float]:

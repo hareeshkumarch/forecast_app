@@ -5,7 +5,7 @@ from datetime import date
 
 import numpy as np
 
-from app.forecasting.frequency import add_periods
+from app.forecasting.frequency import add_periods, as_moment, last_hour
 from app.forecasting.preparation import INTERMITTENT_ZERO_SHARE, OUTLIER_SIGMAS, FillDecision
 from app.forecasting.preparation import decide_fill as _decide_fill
 from app.forecasting.preparation import fill_gaps as _fill_gaps
@@ -107,6 +107,8 @@ class QualityReport:
 
 
 def expected_periods(start: date, end: date, frequency: ForecastFrequency) -> list[date]:
+    if frequency is ForecastFrequency.HOURLY:
+        start, end = as_moment(start), last_hour(end)
     periods: list[date] = []
     cursor = start
     guard = 0

@@ -63,7 +63,7 @@ def test_an_uncertain_cadence_is_flagged_by_the_profile_the_mapping_and_the_inta
 
     assert profile.detected_frequency is ForecastFrequency.WEEKLY
     assert profile.frequency_uncertain is True
-    assert any("not spaced a day, a week" in warning for warning in profile.warnings)
+    assert any("not spaced an hour, a day, a week" in warning for warning in profile.warnings)
     assert "frequency_from_calendar" in [warning.code for warning in proposal.warnings]
     assert proposal.needs_confirmation is True
     assert "uncertain_spacing" in [question.code for question in verdict.questions]

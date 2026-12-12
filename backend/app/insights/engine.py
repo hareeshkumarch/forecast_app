@@ -16,6 +16,7 @@ from app.models.enums import ForecastFrequency, InsightSeverity
 logger = get_logger(__name__)
 
 FREQUENCY_LABEL: dict[ForecastFrequency, str] = {
+    ForecastFrequency.HOURLY: "hours",
     ForecastFrequency.DAILY: "days",
     ForecastFrequency.WEEKLY: "weeks",
     ForecastFrequency.MONTHLY: "months",

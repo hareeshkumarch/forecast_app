@@ -39,6 +39,7 @@ MAX_STATE_SPACE_PERIOD = 24
 MAX_FOURIER_HARMONICS = 3
 
 _APPROX_DAYS: dict[ForecastFrequency, float] = {
+    ForecastFrequency.HOURLY: 1 / 24,
     ForecastFrequency.DAILY: 1.0,
     ForecastFrequency.WEEKLY: 7.0,
     ForecastFrequency.MONTHLY: 30.44,

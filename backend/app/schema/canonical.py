@@ -18,6 +18,7 @@ from app.schema.contract import (
 )
 
 TRUNCATE_EVERY: dict[ForecastFrequency, str] = {
+    ForecastFrequency.HOURLY: "1h",
     ForecastFrequency.DAILY: "1d",
     ForecastFrequency.WEEKLY: "1w",
     ForecastFrequency.MONTHLY: "1mo",
@@ -74,6 +75,10 @@ class CanonicalConfig(BaseModel):
         )
 
 
+def period_dtype(frequency: ForecastFrequency) -> pl.DataType:
+    return pl.Datetime("us") if frequency is ForecastFrequency.HOURLY else pl.Date()
+
+
 def to_canonical(frame: pl.DataFrame, config: CanonicalConfig) -> pl.DataFrame:
     missing = [
         name
@@ -101,7 +106,7 @@ def to_canonical(frame: pl.DataFrame, config: CanonicalConfig) -> pl.DataFrame:
     prepared = (
         frame.select(
             identity.alias(SERIES_ID),
-            pl.col(config.date_col).cast(pl.Date, strict=False).alias(DS),
+            pl.col(config.date_col).cast(period_dtype(config.frequency), strict=False).alias(DS),
             pl.col(config.target_col).cast(pl.Float64, strict=False).alias(Y),
             *[pl.col(name).cast(pl.Float64, strict=False) for name in config.covariates],
         )
@@ -132,9 +137,9 @@ def _escaped(key: pl.Expr) -> pl.Expr:
 
 
 def assert_canonical(frame: pl.DataFrame, *, covariates: list[str] | None = None) -> None:
-    expected: dict[str, type[pl.DataType]] = {
+    expected: dict[str, pl.DataType | type[pl.DataType]] = {
         SERIES_ID: pl.Utf8,
-        DS: pl.Date,
+        DS: pl.Datetime("us") if isinstance(frame.schema.get(DS), pl.Datetime) else pl.Date,
         Y: pl.Float64,
         **dict.fromkeys(covariates or [], pl.Float64),
     }
