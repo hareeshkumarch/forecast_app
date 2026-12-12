@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 from typing_extensions import Self  # noqa: UP035
 
-from app.core.config import MAX_GROUPING_DEPTH
+from app.core.config import MAX_COVARIATES, MAX_GROUPING_DEPTH
 from app.datasets.profiler import natural_aggregation
 from app.datasets.queries import DEFAULT_MAX_SERIES
 from app.models.enums import (
@@ -270,7 +270,7 @@ class MappingAcceptRequest(StrictModel):
     date_col: Identifier
     target_col: Identifier
     series_keys: list[Identifier] = Field(default_factory=list, max_length=MAX_GROUPING_DEPTH)
-    covariates: list[Identifier] = Field(default_factory=list, max_length=16)
+    covariates: list[Identifier] = Field(default_factory=list, max_length=MAX_COVARIATES)
     frequency: ForecastFrequency | None = None
     aggregation: MeasureAggregation | None = None
 

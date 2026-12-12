@@ -121,7 +121,7 @@ class TestRolesAreCheckedBeforeAnythingIsSaved:
 
 
 class TestOneGroupingDepthEverywhere:
-    async def test_four_keys_survive_from_the_mapping_into_the_run(
+    async def test_the_deepest_allowed_keys_survive_from_the_mapping_into_the_run(
         self, client, session: AsyncSession
     ) -> None:
         dataset = await _upload(session, _panel())
@@ -142,7 +142,7 @@ class TestOneGroupingDepthEverywhere:
 
         assert run.group_by == keys
 
-    @pytest.mark.parametrize("width", [5, 8])
+    @pytest.mark.parametrize("width", [MAX_GROUPING_DEPTH + 1, len(DIMENSIONS)])
     async def test_a_wider_mapping_is_refused_at_acceptance(
         self, client, session: AsyncSession, width: int
     ) -> None:
@@ -164,13 +164,20 @@ class TestOneGroupingDepthEverywhere:
 
         response = await client.post(
             "/api/forecasts/run",
-            json={"dataset_id": str(dataset_id), "horizon": 3, "group_by": DIMENSIONS[:5]},
+            json={
+                "dataset_id": str(dataset_id),
+                "horizon": 3,
+                "group_by": DIMENSIONS[: MAX_GROUPING_DEPTH + 1],
+            },
         )
         assert response.status_code == 422, response.text
 
         with pytest.raises(ValidationError, match=f"at most {MAX_GROUPING_DEPTH} columns"):
             await forecast_service.create_run(
-                session, dataset_id=dataset_id, horizon=3, group_by=DIMENSIONS[:5]
+                session,
+                dataset_id=dataset_id,
+                horizon=3,
+                group_by=DIMENSIONS[: MAX_GROUPING_DEPTH + 1],
             )
 
     async def test_a_saved_mapping_wider_than_a_run_asks_instead_of_dropping_keys(
@@ -180,26 +187,27 @@ class TestOneGroupingDepthEverywhere:
         frame = pl.read_parquet(dataset.parquet_path)
         proposal, _ = propose(frame)
         proposal.date_col, proposal.target_col = "month", "sales"
-        proposal.series_keys = DIMENSIONS[:5]
+        proposal.series_keys = DIMENSIONS[: MAX_GROUPING_DEPTH + 1]
         await mapping_service.remember(session, proposal, frame)
         await session.commit()
 
         recalled = (await client.get(f"/api/datasets/{dataset.id}/mapping")).json()
 
         assert recalled["source"] == "remembered"
-        assert recalled["series_keys"] == DIMENSIONS[:5]
+        assert recalled["series_keys"] == DIMENSIONS[: MAX_GROUPING_DEPTH + 1]
         assert "remembered_keys_too_deep" in [warning["code"] for warning in recalled["warnings"]]
         assert recalled["needs_confirmation"] is True
 
     def test_inference_never_proposes_more_keys_than_a_run_can_take(self) -> None:
+        width = MAX_GROUPING_DEPTH + 1
         dates = [date(2024, 1, 1) + timedelta(weeks=week) for week in range(3)]
         rows = [
-            {"week": day, **{f"d{bit}": f"v{(combo >> bit) & 1}" for bit in range(5)}, "y": 1.0}
+            {"week": day, **{f"d{bit}": f"v{(combo >> bit) & 1}" for bit in range(width)}, "y": 1.0}
             for day in dates
-            for combo in range(32)
+            for combo in range(2**width)
         ]
 
-        resolution = resolve_keys(pl.DataFrame(rows), "week", [f"d{bit}" for bit in range(5)])
+        resolution = resolve_keys(pl.DataFrame(rows), "week", [f"d{bit}" for bit in range(width)])
 
         assert len(resolution.series_keys) <= MAX_GROUPING_DEPTH
         assert resolution.duplicate_rows > 0

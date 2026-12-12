@@ -132,6 +132,8 @@ services:
       # wanted all along.
       CREDENTIAL_SECRET_KEY: ${CREDENTIAL_SECRET_KEY:-}
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-20971520}
+      MAX_GROUPING_DEPTH: ${MAX_GROUPING_DEPTH:-6}
+      MAX_COVARIATES: ${MAX_COVARIATES:-24}
       # Connectors resolve their destination before connecting. Link-local
       # (cloud instance metadata) and loopback are always refused. Private
       # networks need approval: list the warehouse hosts or CIDRs connectors
