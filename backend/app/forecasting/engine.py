@@ -3,7 +3,13 @@ from __future__ import annotations
 import multiprocessing
 import time
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    wait,
+)
 from dataclasses import dataclass, field, replace
 from datetime import date
 from threading import Lock
@@ -92,6 +98,9 @@ FloatArray = npt.NDArray[np.float64]
 logger = get_logger(__name__)
 
 SCALABLE_FRACTION = 1e-6
+
+PROGRESS_TICK_SECONDS = 2.0
+IN_FLIGHT_SHARE = 0.9
 
 RECONCILABLE_AGGREGATIONS = frozenset({MeasureAggregation.SUM, MeasureAggregation.MEAN})
 MIN_EXPECTED_OBSERVATIONS = 1e-3
@@ -440,7 +449,66 @@ def _columns_used(model: Forecaster, panel: DriverPanel) -> list[DriverLink]:
     return [link for link in panel.links if any(link.name in str(entry) for entry in used)]
 
 
-ProgressCallback = Callable[[str, int, int, str], None]
+ProgressCallback = Callable[[str, float, int, str], None]
+
+
+def _in_flight_share(elapsed: float, budget_seconds: float) -> float:
+    if budget_seconds <= 0:
+        return 0.0
+    return min(IN_FLIGHT_SHARE, max(0.0, elapsed) / budget_seconds)
+
+
+def _ticking_line(running: dict[str, float], completed: int, total: int) -> str:
+    names = " and ".join(sorted(running))
+    longest = max(running.values(), default=0.0)
+    queued = total - completed - len(running)
+    tail = f"; {queued} still to start" if queued > 0 else ""
+    return (
+        f"Fitting {names}, {longest:.0f}s so far "
+        f"({completed} of {total} candidate models done{tail})."
+    )
+
+
+def _collect(
+    futures: dict[Future[BacktestResult], int],
+    total: int,
+    lanes: int,
+    names: list[str],
+    on_done: Callable[[int, int], None],
+    on_tick: Callable[[float, str], None],
+    clock: Callable[[], float] = time.monotonic,
+    tick_seconds: float = PROGRESS_TICK_SECONDS,
+) -> list[BacktestResult]:
+    results: list[BacktestResult | None] = [None] * total
+    pending: set[Future[BacktestResult]] = set(futures)
+    started: dict[Future[BacktestResult], float] = {}
+    completed = 0
+    budget_seconds = settings.forecast_candidate_budget_seconds
+
+    while pending:
+        finished, pending = wait(pending, timeout=tick_seconds, return_when=FIRST_COMPLETED)
+        for future in finished:
+            index = futures[future]
+            results[index] = future.result()
+            started.pop(future, None)
+            completed += 1
+            on_done(completed, index)
+        if finished or not pending:
+            continue
+
+        now = clock()
+        for future in sorted(pending, key=futures.__getitem__):
+            if future not in started and future.running() and len(started) < lanes:
+                started[future] = now
+        if not started:
+            continue
+
+        elapsed = {future: now - since for future, since in started.items()}
+        share = sum(_in_flight_share(seconds, budget_seconds) for seconds in elapsed.values())
+        running = {names[futures[future]]: seconds for future, seconds in elapsed.items()}
+        on_tick(completed + share, _ticking_line(running, completed, total))
+
+    return [result for result in results if result is not None]
 
 
 def _backtest_candidates(
@@ -450,8 +518,9 @@ def _backtest_candidates(
     progress_callback: ProgressCallback | None,
 ) -> list[BacktestResult]:
     total = len(candidates)
+    names = [_InFlight._name(candidate.kind) for candidate in candidates]
 
-    def announce(done: int, label: str) -> None:
+    def announce(done: float, label: str) -> None:
         if progress_callback is not None:
             progress_callback("backtesting", done, total, label)
 
@@ -459,7 +528,6 @@ def _backtest_candidates(
     lanes = min(settings.forecast_candidate_workers, total)
 
     if model_workers > 1:
-        indexed: dict[int, BacktestResult] = {}
         watch = _InFlight(total, model_workers)
         announce(0, watch.opening())
 
@@ -474,27 +542,36 @@ def _backtest_candidates(
             max_workers=model_workers,
             thread_name_prefix="forecast-model",
         ) as pool:
-            futures = {
-                pool.submit(run_candidate, candidate): (index, candidate.kind)
+            threaded = {
+                pool.submit(run_candidate, candidate): index
                 for index, candidate in enumerate(candidates)
             }
-            for completed, future in enumerate(as_completed(futures), start=1):
-                index, kind = futures[future]
-                indexed[index] = future.result()
-                announce(completed, watch.line(kind))
-        return [indexed[index] for index in range(total)]
+            return _collect(
+                threaded,
+                total,
+                model_workers,
+                names,
+                lambda done, index: announce(done, watch.line(candidates[index].kind)),
+                announce,
+            )
 
     if lanes > 1:
-        results: list[BacktestResult] = [None] * total  # type: ignore[list-item]
         announce(0, f"Backtesting {total} candidate models...")
         with ProcessPoolExecutor(max_workers=lanes, mp_context=_SPAWN) as process_pool:
             queued = {
-                process_pool.submit(_backtest_candidate, item): i for i, item in enumerate(work)
+                process_pool.submit(_backtest_candidate, item): index
+                for index, item in enumerate(work)
             }
-            for done, future in enumerate(as_completed(queued), start=1):
-                results[queued[future]] = future.result()
-                announce(done, f"Backtested {done} of {total} candidate models.")
-        return results
+            return _collect(
+                queued,
+                total,
+                lanes,
+                names,
+                lambda done, _index: announce(
+                    done, f"Backtested {done} of {total} candidate models."
+                ),
+                announce,
+            )
 
     serial: list[BacktestResult] = []
     for index, candidate in enumerate(candidates, start=1):

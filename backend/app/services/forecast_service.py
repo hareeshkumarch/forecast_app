@@ -976,7 +976,7 @@ async def checkpoint_progress(
 def _run_forecast_with_progress(
     payload: ForecastInput, run_id: uuid.UUID, grouped: bool
 ) -> ForecastOutput:
-    def report(stage: str, done: int, total: int, message: str) -> None:
+    def report(stage: str, done: float, total: int, message: str) -> None:
         if stage == "backtesting":
             start, end = (0.30, 0.52) if grouped else (0.30, 0.76)
             progress = start + (end - start) * (done / total if total else 1.0)
