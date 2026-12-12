@@ -16,7 +16,8 @@ import {
   tooltipRow,
   tooltipStyle,
 } from "@/lib/chart-theme";
-import { formatCompact, formatDayMonth, formatMonth } from "@/lib/format";
+import { formatCompact, periodFormatter } from "@/lib/format";
+import { labelGranularity } from "@/lib/periods";
 import { useThemeRevision } from "@/stores/prefs-store";
 import type { CoverageResponse } from "@/types/api";
 
@@ -60,8 +61,7 @@ export function CoverageGrid({
   const ramp = useMemo(() => sequentialRamp(colors), [colors]);
 
   const option = useMemo<ChartOption>(() => {
-    const fine = coverage.frequency === "daily" || coverage.frequency === "weekly";
-    const period = (iso: string) => (fine ? formatDayMonth(iso) : formatMonth(iso));
+    const period = periodFormatter(labelGranularity(coverage.frequency));
 
     const present = coverage.rows.flatMap((row) =>
       row.values.filter((value): value is number => value !== null && value > 0),

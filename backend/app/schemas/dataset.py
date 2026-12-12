@@ -307,7 +307,7 @@ class CoverageResponse(BaseModel):
 
     dataset_id: uuid.UUID
     frequency: ForecastFrequency
-    periods: list[date] = Field(default_factory=list)
+    periods: list[datetime | date] = Field(default_factory=list)
     rows: list[CoverageRowRead] = Field(default_factory=list)
     series_total: NonNegativeInt
     series_shown: NonNegativeInt

@@ -25,6 +25,14 @@ const SIGNIFICANT = 3;
 const WHOLE_NUMBER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const MONTH_YEAR = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const MONTH_DAY_HOUR = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+});
 
 export function formatCompact(value: number | null | undefined, currency = true): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
@@ -77,13 +85,24 @@ export function formatDayMonth(iso: string): string {
   return Number.isNaN(date.getTime()) ? "Invalid Date" : MONTH_DAY.format(date);
 }
 
+export function formatHour(iso: string): string {
+  if (iso.length <= 10) return formatDayMonth(iso);
+  const date = new Date(`${iso.slice(0, 19)}Z`);
+  return Number.isNaN(date.getTime()) ? "Invalid Date" : MONTH_DAY_HOUR.format(date);
+}
+
+export function periodFormatter(granularity: "hour" | "day" | "month"): (iso: string) => string {
+  if (granularity === "hour") return formatHour;
+  return granularity === "day" ? formatDayMonth : formatMonth;
+}
+
 export function formatDateRange(
   start: string | null,
   end: string | null,
-  granularity: "day" | "month" = "month",
+  granularity: "hour" | "day" | "month" = "month",
 ): string {
   if (!start || !end) return "All dates";
-  const format = granularity === "day" ? formatDayMonth : formatMonth;
+  const format = periodFormatter(granularity);
   return `${format(start)} – ${format(end)}`;
 }
 

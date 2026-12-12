@@ -17,6 +17,7 @@ from typing_extensions import Self  # noqa: UP035
 
 from app.core.config import MAX_BACKTEST_FOLDS, MAX_GROUPING_DEPTH
 from app.datasets.queries import DEFAULT_MAX_SERIES
+from app.forecasting.frequency import as_moment
 from app.models.enums import (
     ForecastFrequency,
     GapFill,
@@ -263,7 +264,7 @@ class ForecastMetricRead(ORMModel):
 
 
 class ForecastPointRead(ORMModel):
-    period: date
+    period: datetime | date
     kind: PointKind
     actual: float | None
     forecast: float | None
@@ -387,7 +388,7 @@ class MetricPlanRead(BaseModel):
 class ResidualRead(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    period: date
+    period: datetime | date
     actual: float
     predicted: float
     residual: float
@@ -427,7 +428,7 @@ class ScorecardResponse(BaseModel):
     scored_periods: NonNegativeInt
     pending_periods: NonNegativeInt
     unobserved_periods: NonNegativeInt = 0
-    covered_through: date | None
+    covered_through: datetime | date | None
 
     forecast_total: float
     actual_total: float
@@ -489,10 +490,10 @@ class ForecastRunRead(ORMModel):
     leading_columns: list[LeadingColumn] = Field(default_factory=list)
     used_fallback: bool
     fallback_reason: str | None
-    history_start: date | None
-    history_end: date | None
-    forecast_start: date | None
-    forecast_end: date | None
+    history_start: datetime | date | None
+    history_end: datetime | date | None
+    forecast_start: datetime | date | None
+    forecast_end: datetime | date | None
     started_at: datetime | None
     completed_at: datetime | None
     error_message: str | None
@@ -509,6 +510,15 @@ class ForecastRunRead(ORMModel):
     realized_wmape: float | None = None
     realized_bias: float | None = None
     realized_coverage: float | None = None
+
+    @model_validator(mode="after")
+    def _hours_on_every_range(self) -> Self:
+        if self.frequency is ForecastFrequency.HOURLY:
+            for name in ("history_start", "history_end", "forecast_start", "forecast_end"):
+                value = getattr(self, name)
+                if value is not None:
+                    setattr(self, name, as_moment(value))
+        return self
 
     @computed_field
     @property
@@ -662,6 +672,13 @@ class ForecastPointsResponse(BaseModel):
     boundary_index: NonNegativeInt | None
     points: list[ForecastPointRead]
 
+    @model_validator(mode="after")
+    def _hours_on_every_point(self) -> Self:
+        if self.frequency is ForecastFrequency.HOURLY:
+            for point in self.points:
+                point.period = as_moment(point.period)
+        return self
+
     @computed_field
     @property
     def horizon(self) -> int:
@@ -701,7 +718,7 @@ class WhatIfSimulationRequest(StrictModel):
 class PointSimulationResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    period: date
+    period: datetime | date
     baseline_forecast: float
     simulated_forecast: float
     simulated_lower_bound: float | None
@@ -795,7 +812,7 @@ class ForecastMonitorItem(BaseModel):
     status: RunStatus
     model: ModelKind | None
     completed_at: datetime | None
-    forecast_end: date | None
+    forecast_end: datetime | date | None
     scored_at: datetime | None
     scored_periods: NonNegativeInt
     realized_accuracy: float | None

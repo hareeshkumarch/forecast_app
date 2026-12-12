@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from enum import Enum
 from typing import Any
 
@@ -28,6 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.workspace import DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME
 from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, utcnow
@@ -100,6 +101,39 @@ class RobustEnum(TypeDecorator[Any]):
         raise LookupError(
             f"'{value}' is not among defined enum values for {self.enum_cls.__name__}"
         )
+
+
+class Period(TypeDecorator[date]):
+    impl = DateTime(timezone=False)
+    cache_ok = True
+
+    def process_bind_param(self, value: date | None, _dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value.replace(tzinfo=None)
+        return datetime.combine(value, time())
+
+    def process_result_value(self, value: Any, _dialect: Dialect) -> date | None:
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value.date() if value.time() == time() else value
+        return value
+
+
+def period_through(column: Any, end: date) -> Any:
+    if isinstance(end, datetime):
+        return column <= end
+    return column < datetime.combine(end + timedelta(days=1), time())
+
+
+def with_hours(points: list[ForecastPoint]) -> list[ForecastPoint]:
+    if any(isinstance(point.period, datetime) for point in points):
+        for point in points:
+            if not isinstance(point.period, datetime):
+                set_committed_value(point, "period", datetime.combine(point.period, time()))
+    return points
 
 
 def _enum(enum_cls: type, name: str) -> RobustEnum:
@@ -503,10 +537,10 @@ class ForecastRun(WorkspaceScoped, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     used_fallback: Mapped[bool] = mapped_column(Boolean, default=False)
     fallback_reason: Mapped[str | None] = mapped_column(Text)
 
-    history_start: Mapped[date | None] = mapped_column(Date)
-    history_end: Mapped[date | None] = mapped_column(Date)
-    forecast_start: Mapped[date | None] = mapped_column(Date)
-    forecast_end: Mapped[date | None] = mapped_column(Date)
+    history_start: Mapped[date | None] = mapped_column(Period)
+    history_end: Mapped[date | None] = mapped_column(Period)
+    forecast_start: Mapped[date | None] = mapped_column(Period)
+    forecast_end: Mapped[date | None] = mapped_column(Period)
 
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -708,7 +742,7 @@ class ForecastPoint(UUIDPrimaryKeyMixin, Base):
     series_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("forecast_series.id", ondelete="CASCADE")
     )
-    period: Mapped[date] = mapped_column(Date, nullable=False)
+    period: Mapped[date] = mapped_column(Period, nullable=False)
     kind: Mapped[PointKind] = mapped_column(_enum(PointKind, "point_kind"))
 
     actual: Mapped[float | None] = mapped_column(Float)

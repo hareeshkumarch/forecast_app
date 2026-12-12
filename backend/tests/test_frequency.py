@@ -31,8 +31,10 @@ AWKWARD_DAYS = [
     date(2024, 3, 4),
 ]
 
+DAY_FREQUENCIES = [f for f in ForecastFrequency if f is not ForecastFrequency.HOURLY]
 
-@pytest.mark.parametrize("frequency", list(ForecastFrequency))
+
+@pytest.mark.parametrize("frequency", DAY_FREQUENCIES)
 @pytest.mark.parametrize("day", AWKWARD_DAYS)
 def test_python_and_duckdb_agree_on_which_period_a_date_is_in(
     frequency: ForecastFrequency, day: date
@@ -50,7 +52,7 @@ def test_python_and_duckdb_agree_on_which_period_a_date_is_in(
     ), f"{frequency.value} disagrees on {day}"
 
 
-@pytest.mark.parametrize("frequency", list(ForecastFrequency))
+@pytest.mark.parametrize("frequency", DAY_FREQUENCIES)
 @pytest.mark.parametrize("day", AWKWARD_DAYS)
 def test_a_period_ends_the_day_before_the_next_one_starts(
     frequency: ForecastFrequency, day: date
@@ -79,7 +81,7 @@ def test_a_period_is_settled_once_a_later_one_has_data() -> None:
 
 
 def test_the_period_still_being_lived_through_is_never_settled() -> None:
-    for frequency in ForecastFrequency:
+    for frequency in DAY_FREQUENCIES:
         for day in AWKWARD_DAYS:
             current = period_start(day, frequency)
             end = period_end(current, frequency)

@@ -210,6 +210,8 @@ UNAMBIGUOUS_FORMATS: tuple[tuple[str, str], ...] = (
     ("%Y-%m-%dT%H:%M:%S", "ISO timestamp"),
     ("%Y-%m-%d %H:%M:%S%.f", "ISO timestamp"),
     ("%Y-%m-%d %H:%M:%S", "ISO timestamp"),
+    ("%Y-%m-%dT%H:%M", "ISO timestamp"),
+    ("%Y-%m-%d %H:%M", "ISO timestamp"),
     ("%Y-%m", "YYYY-MM"),
     ("%Y%m%d", "YYYYMMDD"),
     ("%d %b %Y", "DD Mon YYYY"),
@@ -228,6 +230,10 @@ DAY_FIRST_FORMATS: tuple[str, ...] = (
     "%d/%m/%y",
     "%d-%m-%y",
     "%d.%m.%y",
+    "%d/%m/%Y %H:%M",
+    "%d/%m/%Y %H:%M:%S",
+    "%d-%m-%Y %H:%M",
+    "%d-%m-%Y %H:%M:%S",
 )
 MONTH_FIRST_FORMATS: tuple[str, ...] = (
     "%m/%d/%Y",
@@ -236,6 +242,10 @@ MONTH_FIRST_FORMATS: tuple[str, ...] = (
     "%m/%d/%y",
     "%m-%d-%y",
     "%m.%d.%y",
+    "%m/%d/%Y %H:%M",
+    "%m/%d/%Y %H:%M:%S",
+    "%m-%d-%Y %H:%M",
+    "%m-%d-%Y %H:%M:%S",
 )
 
 _TWO_PART = re.compile(r"^\s*(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{2,4})")
@@ -257,12 +267,23 @@ def _plausible(parsed: pl.Series) -> bool:
     return lowest >= MIN_YEAR and highest <= MAX_YEAR
 
 
+def keep_time(parsed: pl.Series) -> pl.Series:
+    if not isinstance(parsed.dtype, pl.Datetime):
+        return parsed.cast(pl.Date, strict=False)
+    if parsed.dtype.time_zone is not None:
+        parsed = parsed.dt.replace_time_zone(None)
+    if parsed.drop_nulls().dt.time().n_unique() > 1:
+        return parsed.dt.cast_time_unit("us")
+    return parsed.cast(pl.Date, strict=False)
+
+
 def _try_format(text: pl.Series, fmt: str) -> pl.Series | None:
+    dtype = pl.Datetime if "%H" in fmt else pl.Date
     try:
-        parsed = text.str.strptime(pl.Date, format=fmt, strict=False)
+        parsed = text.str.strptime(dtype, format=fmt, strict=False)
     except Exception:
         return None
-    return parsed if _plausible(parsed) else None
+    return keep_time(parsed) if _plausible(parsed) else None
 
 
 def _rate(parsed: pl.Series | None, total: int) -> float:
@@ -408,8 +429,8 @@ def parse_dates(
     name_suggests_date: bool = False,
     fiscal_start_month: int | None = None,
 ) -> DateParse | None:
-    if series.dtype in (pl.Date, pl.Datetime):
-        values = series.cast(pl.Date, strict=False)
+    if series.dtype == pl.Date or isinstance(series.dtype, pl.Datetime):
+        values = keep_time(series)
         return DateParse(values, "native date", int(values.drop_nulls().len()))
 
     non_null_count = int(series.drop_nulls().len())
@@ -490,6 +511,8 @@ def _mixed_formats(text: pl.Series, total: int, day_first: bool) -> DateParse | 
     ]
     if len(readings) < 2:
         return None
+    if any(isinstance(reading.dtype, pl.Datetime) for reading in readings):
+        readings = [reading.cast(pl.Datetime("us")) for reading in readings]
 
     merged = readings[0]
     for other in readings[1:]:

@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.core.numbers import compact
 from app.datasets.profiler import currency_symbol, is_currency_like
 from app.forecasting import decisions
+from app.forecasting.frequency import as_day
 from app.forecasting.hierarchy import leaf_depth
 from app.forecasting.metrics import accuracy_from_wmape
 from app.models.entities import (
@@ -20,6 +21,8 @@ from app.models.entities import (
     ForecastRun,
     ForecastSeries,
     Insight,
+    period_through,
+    with_hours,
 )
 from app.models.enums import PointKind
 from app.schemas.dashboard import (
@@ -106,7 +109,7 @@ async def _scenario_total(
     if start is not None:
         statement = statement.where(ForecastPoint.period >= start)
     if end is not None:
-        statement = statement.where(ForecastPoint.period <= end)
+        statement = statement.where(period_through(ForecastPoint.period, end))
 
     result = await session.execute(statement)
     return float(sum(value for (value,) in result.all() if value is not None))
@@ -237,7 +240,7 @@ async def _actual_total(
     if lower is not None:
         statement = statement.where(ForecastPoint.period >= lower)
     if ytd_end is not None:
-        statement = statement.where(ForecastPoint.period <= ytd_end)
+        statement = statement.where(period_through(ForecastPoint.period, ytd_end))
 
     result = await session.execute(statement)
     return float(sum(value for (value,) in result.all() if value is not None))
@@ -253,7 +256,7 @@ async def _prior_year_actual_total(
     prior_start = date(start.year - 1, 1, 1)
     prior_end = date(end.year - 1, end.month, end.day)
 
-    if run.history_start and prior_start < run.history_start:
+    if run.history_start and prior_start < as_day(run.history_start):
         return None
 
     result = await session.execute(
@@ -262,7 +265,7 @@ async def _prior_year_actual_total(
             ForecastPoint.series_id.is_(None),
             ForecastPoint.kind == PointKind.ACTUAL,
             ForecastPoint.period >= prior_start,
-            ForecastPoint.period <= prior_end,
+            period_through(ForecastPoint.period, prior_end),
         )
     )
     total = sum(value for (value,) in result.all() if value is not None)
@@ -511,7 +514,7 @@ async def _forecast_periods(
     if start is not None:
         statement = statement.where(ForecastPoint.period >= start)
     if end is not None:
-        statement = statement.where(ForecastPoint.period <= end)
+        statement = statement.where(period_through(ForecastPoint.period, end))
 
     result = await session.execute(statement)
     return [
@@ -522,7 +525,7 @@ async def _forecast_periods(
             upper=None if point.upper_bound is None else float(point.upper_bound),
             worst=None if point.worst_case is None else float(point.worst_case),
         )
-        for point in result.scalars().all()
+        for point in with_hours(list(result.scalars().all()))
     ]
 
 

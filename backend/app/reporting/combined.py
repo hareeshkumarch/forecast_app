@@ -17,7 +17,13 @@ from app.core.config import settings
 from app.core.errors import NotFoundError, ValidationError
 from app.forecasting.decisions import Grade, grade_for
 from app.forecasting.metrics import accuracy_from_wmape
-from app.models.entities import ForecastMetric, ForecastPoint, ForecastRun, ForecastSeries
+from app.models.entities import (
+    ForecastMetric,
+    ForecastPoint,
+    ForecastRun,
+    ForecastSeries,
+    with_hours,
+)
 from app.models.enums import ExportFormat, PointKind, RunStatus
 from app.reporting import exporter
 from app.services import batch_service, lineage_service
@@ -274,8 +280,11 @@ async def _rows(session: AsyncSession, report: CombinedReport) -> dict[uuid.UUID
         .order_by(ForecastSeries.label.nulls_first(), ForecastPoint.period, ForecastPoint.kind)
     )
 
+    pairs = result.all()
+    for run in runs:
+        with_hours([point for point, _ in pairs if point.run_id == run.id])
     rows: dict[uuid.UUID, list[dict]] = {run.id: [] for run in runs}
-    for point, label in result.all():
+    for point, label in pairs:
         rows[point.run_id].append(
             {
                 "series": label or TOP_LINE,

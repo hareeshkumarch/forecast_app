@@ -64,8 +64,8 @@ class DashboardSummary(BaseModel):
     run_name: str | None
     selected_model: ModelKind | None
     generated_at: datetime | None
-    range_start: date | None
-    range_end: date | None
+    range_start: datetime | date | None
+    range_end: datetime | date | None
     kpis: list[KpiCard] = Field(default_factory=list)
     has_data: bool = False
     currency_symbol: str = ""
@@ -83,7 +83,7 @@ class DecisionHorizon(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     periods: NonNegativeInt
-    through: date | None
+    through: datetime | date | None
     covers_run: bool
 
 

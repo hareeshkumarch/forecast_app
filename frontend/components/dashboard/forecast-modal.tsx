@@ -85,6 +85,7 @@ export const REPEAT_OPTIONS = [
 ];
 
 const FREQUENCIES: SelectOption<ForecastFrequency>[] = [
+  { value: "hourly", label: "Hourly", hint: "One point per hour" },
   { value: "daily", label: "Daily", hint: "One point per day" },
   { value: "weekly", label: "Weekly", hint: "One point per week" },
   { value: "monthly", label: "Monthly", hint: "One point per month" },

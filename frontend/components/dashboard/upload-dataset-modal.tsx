@@ -35,6 +35,7 @@ const DATE_ORDERS = [
 ];
 
 const FREQUENCIES: { value: ForecastFrequency; label: string }[] = [
+  { value: "hourly", label: "Hourly" },
   { value: "daily", label: "Daily" },
   { value: "weekly", label: "Weekly" },
   { value: "monthly", label: "Monthly" },

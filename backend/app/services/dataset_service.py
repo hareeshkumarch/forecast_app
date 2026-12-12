@@ -347,6 +347,7 @@ async def _mapped_columns(
 
 def _default_horizon(frequency: ForecastFrequency | None) -> int:
     return {
+        ForecastFrequency.HOURLY: settings.default_horizon_hourly,
         ForecastFrequency.DAILY: settings.default_horizon_daily,
         ForecastFrequency.WEEKLY: settings.default_horizon_weekly,
         ForecastFrequency.MONTHLY: settings.default_horizon_monthly,

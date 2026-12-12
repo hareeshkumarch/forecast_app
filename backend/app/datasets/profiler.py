@@ -536,8 +536,9 @@ def profile_frame(
                 )
             elif frequency_uncertain:
                 warnings.append(
-                    f"The dates in '{time_column.name}' are not spaced a day, a week, a month "
-                    f"or a quarter apart. They were read as {detected_frequency.value} because "
+                    f"The dates in '{time_column.name}' are not spaced an hour, a day, a week, "
+                    "a month, a quarter or a year apart. "
+                    f"They were read as {detected_frequency.value} because "
                     "each one falls in a different period, so nothing is combined. Confirm or "
                     "change the frequency."
                 )

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.errors import NotFoundError, ValidationError
 from app.core.numbers import storable
+from app.forecasting.frequency import as_day
 from app.forecasting.metrics import accuracy_from_wmape
 from app.models.entities import ForecastPoint, ForecastRun, ForecastScenario
 from app.models.enums import PointKind, RunStatus
@@ -188,7 +189,9 @@ def _monitor_item(run: ForecastRun) -> ForecastMonitorItem:
         alert = "Realized accuracy is below the review threshold."
         level = "warning"
     elif (
-        run.forecast_end is not None and run.forecast_end <= date.today() and not run.scored_periods
+        run.forecast_end is not None
+        and as_day(run.forecast_end) <= date.today()
+        and not run.scored_periods
     ):
         alert = "Forecast periods have elapsed; score this run against the latest actuals."
         level = "warning"
