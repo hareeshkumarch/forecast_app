@@ -26,13 +26,15 @@ def _run(**overrides):
     return SimpleNamespace(**values)
 
 
-def _candidate(model: str, *, failed: bool = False, folds_failed: int = 0, reason=None):
+def _candidate(
+    model: str, *, failed: bool = False, folds_failed: int = 0, folds_planned: int = 5, reason=None
+):
     return {
         "model": model,
         "failed": failed,
         "failure_reason": reason,
         "folds_failed": folds_failed,
-        "folds_planned": 5,
+        "folds_planned": folds_planned,
         "stopped_by_budget": False,
     }
 
@@ -91,6 +93,30 @@ def test_each_failed_candidate_is_logged_with_its_reason(caplog) -> None:
     assert summary.getMessage() == "Model search picked theta from 3 candidates (1 failed) in 12.3s"
     assert summary.candidates_failed == ["prophet"]
     assert summary.stage_seconds == {"fit": 3.5, "predict": 0.25}
+
+
+def test_a_model_that_is_not_installed_is_noted_not_warned(caplog) -> None:
+    output = _output(
+        [
+            _candidate("theta"),
+            _candidate("prophet", failed=True, folds_planned=0, reason="Prophet is not installed."),
+        ]
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.forecast_runs"):
+        run_log.log_model_search(output, 5.8)
+
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert (
+        caplog.records[0].getMessage()
+        == "Candidate prophet was not tried: Prophet is not installed."
+    )
+    summary = caplog.records[-1]
+    assert summary.getMessage() == (
+        "Model search picked theta from 1 candidates (0 failed, 1 not available) in 5.8s"
+    )
+    assert summary.candidates_failed == []
+    assert summary.candidates_skipped == ["prophet"]
 
 
 def test_a_fallback_is_a_warning(caplog) -> None:
