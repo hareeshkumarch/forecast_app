@@ -101,6 +101,7 @@ async def test_readiness_says_how_many_workers_are_warm(
         "warmups",
         {7: WarmUp(pid=7, seconds=1.0), 8: WarmUp(pid=8, seconds=0.4, error="RuntimeError: x")},
     )
+    monkeypatch.setattr(job_runner.executors, "replaced", 0)
     monkeypatch.setattr(settings, "forecast_workers", 2)
 
     checks = (await client.get("/api/health/ready")).json()["checks"]
