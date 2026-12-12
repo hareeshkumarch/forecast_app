@@ -7,7 +7,7 @@ import httpx
 import polars as pl
 
 from app.connectors.base import ConnectorAdapter, FormField, TableInfo, TestOutcome
-from app.connectors.network import assert_public_url, origin_of
+from app.connectors.network import assert_public_url, origin_of, public_target
 from app.core.errors import ConnectorError
 from app.models.enums import ConnectorStatus, ConnectorType
 
@@ -45,14 +45,23 @@ class RestApiAdapter(ConnectorAdapter):
     def _get(self, client: httpx.Client, url: str) -> httpx.Response:
         authorized = origin_of(url)
         for _ in range(MAX_REDIRECTS + 1):
-            response = client.get(url, headers=self._headers(origin_of(url) == authorized))
+            response = self._send(client, url, origin_of(url) == authorized)
             if not response.is_redirect:
                 return response
             target = response.headers.get("location", "")
             if not target:
                 raise ConnectorError("The endpoint redirected without saying where to.")
-            url = assert_public_url(str(response.url.join(target)))
+            url = str(httpx.URL(url).join(target))
         raise ConnectorError(f"The endpoint redirected more than {MAX_REDIRECTS} times.")
+
+    def _send(self, client: httpx.Client, url: str, authorized: bool) -> httpx.Response:
+        checked, address = public_target(url)
+        target = httpx.URL(checked)
+        headers = {**self._headers(authorized), "Host": target.netloc.decode("ascii")}
+        extensions = (
+            {"sni_hostname": target.raw_host.decode("ascii")} if target.scheme == "https" else {}
+        )
+        return client.get(target.copy_with(host=address), headers=headers, extensions=extensions)
 
     def _headers(self, authorized: bool) -> dict[str, str]:
         headers = {"Accept": "application/json"}
