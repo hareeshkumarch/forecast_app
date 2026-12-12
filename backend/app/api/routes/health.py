@@ -4,11 +4,11 @@ import asyncio
 import hmac
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, Response, status
+from fastapi import APIRouter, Header, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, computed_field
 from sqlalchemy import func, select, text
 
-from app.api.deps import SessionDep
+from app.api.deps import SessionDep, bearer_token, current_user
 from app.core import breaker, lifecycle, metrics, streams
 from app.core.auth import AuthError
 from app.core.cache import CACHES
@@ -273,8 +273,25 @@ async def ready(response: Response, session: SessionDep) -> ReadyRead:
     )
 
 
+async def _sees_deployment_details(request: Request, authorization: str | None) -> bool:
+    if not settings.auth_enabled or _scrape_permitted(authorization):
+        return True
+    if bearer_token(request) is None:
+        return False
+    try:
+        await current_user(request)
+    except Exception:
+        return False
+    return True
+
+
 @router.get("/health", response_model=HealthResponse, summary="Service health")
-async def health(session: SessionDep) -> HealthResponse:
+async def health(
+    request: Request,
+    session: SessionDep,
+    authorization: Annotated[str | None, Header()] = None,
+) -> HealthResponse:
+    detailed = await _sees_deployment_details(request, authorization)
     run_counts: dict[RunStatus, int] = {}
     exposed: list[str] = []
     try:
@@ -296,12 +313,12 @@ async def health(session: SessionDep) -> HealthResponse:
     return HealthResponse(
         database=database,
         database_target=active_target.name,
-        database_host=active_target.safe_url,
+        database_host=active_target.safe_url if detailed else active_target.name,
         supabase_configured=settings.supabase_configured,
         storage_writable=storage_writable,
         forecast_workers=settings.forecast_workers,
         max_upload_mb=round(settings.max_upload_bytes / (1024 * 1024), 2),
-        using_default_credential_key=using_insecure_default_key(),
+        using_default_credential_key=detailed and using_insecure_default_key(),
         environment=settings.environment,
         database_fallback_enabled=settings.database_fallback_enabled,
         queued_forecast_runs=run_counts.get(RunStatus.PENDING, 0),
@@ -310,7 +327,9 @@ async def health(session: SessionDep) -> HealthResponse:
         unavailable_models=(await _capabilities()).unavailable_models,
         auth_enabled=settings.auth_enabled,
         auth_requires_approval=settings.auth_enabled and settings.auth_require_approval,
-        secrets_source="infisical" if secrets_load.loaded else "environment",
+        secrets_source=(
+            ("infisical" if secrets_load.loaded else "environment") if detailed else "hidden"
+        ),
         dependencies=tuple(
             DependencyRead(
                 name=snapshot.name,

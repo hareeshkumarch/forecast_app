@@ -233,11 +233,12 @@ and restart:
 
 ```bash
 sudo systemctl restart forecast
-curl -s localhost:8000/api/health | grep secrets_source
+curl -s -H "Authorization: Bearer $METRICS_TOKEN" localhost:8000/api/health | grep secrets_source
 ```
 
-`GET /api/health` reports `"secrets_source": "infisical"` or `"environment"`,
-so which one is in force is answerable without a shell.
+`GET /api/health` reports `"secrets_source": "infisical"` or `"environment"`
+to a signed-in user or a caller with the metrics token, so which one is in
+force is answerable without a shell. Anonymous callers see `"hidden"`.
 
 **If Infisical is unreachable** the app still starts, on whatever the
 environment holds, and logs a warning. That is deliberate: a secret manager

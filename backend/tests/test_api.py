@@ -60,6 +60,25 @@ async def test_health(client: AsyncClient) -> None:
     assert body["max_upload_mb"] == 20.0
 
 
+async def test_health_hides_deployment_details_from_anonymous_callers(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "metrics_token", "scrape-me")
+
+    anonymous = (await client.get("/api/health")).json()
+    trusted = (
+        await client.get("/api/health", headers={"Authorization": "Bearer scrape-me"})
+    ).json()
+
+    assert anonymous["database_host"] == anonymous["database_target"]
+    assert anonymous["secrets_source"] == "hidden"
+    assert trusted["secrets_source"] in ("infisical", "environment")
+    assert trusted["database_host"] != trusted["database_target"]
+
+
 async def test_seeded_connectors_are_listed_in_rail_order(client: AsyncClient) -> None:
     await seed_connectors()
 
