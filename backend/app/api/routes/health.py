@@ -210,12 +210,16 @@ def _workers_answering() -> int:
 
 
 def _pool_detail() -> str:
-    if not settings.forecast_warmup:
-        return "in-process pool"
-    warmed = executors.warmups.values()
-    failed = sum(1 for report in warmed if report.error)
-    detail = f"in-process pool, {len(warmed) - failed} of {settings.forecast_workers} warmed"
-    return f"{detail}, {failed} could not warm up" if failed else detail
+    detail = "in-process pool"
+    if settings.forecast_warmup:
+        warmed = executors.warmups.values()
+        failed = sum(1 for report in warmed if report.error)
+        detail = f"{detail}, {len(warmed) - failed} of {settings.forecast_workers} warmed"
+        if failed:
+            detail = f"{detail}, {failed} could not warm up"
+    if executors.replaced:
+        detail = f"{detail}, {executors.replaced} replaced after a stuck, cancelled or crashed fit"
+    return detail
 
 
 async def _worker_check() -> ReadinessCheckRead:

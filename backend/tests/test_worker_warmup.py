@@ -77,7 +77,7 @@ async def test_every_worker_warms_up_and_a_job_sent_at_startup_still_finishes(
     assert isinstance(first, int) and first != os.getpid()
     assert len(registry.warmups) == 2
     assert all(report.error is None and report.seconds > 0 for report in registry.warmups.values())
-    assert registry._executor is None
+    assert not registry.started
 
 
 async def test_a_pool_without_warm_up_reports_none(monkeypatch: pytest.MonkeyPatch) -> None:

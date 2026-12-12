@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import multiprocessing
 import os
+import signal
 import threading
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -189,6 +191,8 @@ class WarmUp:
 
 def _adopt_channel(channel: Any, warm: bool = False) -> None:
     global _worker_channel
+    if hasattr(os, "setpgrp"):
+        os.setpgrp()
     _pin_blas_threads()
     _worker_channel = channel
     if warm:
@@ -293,7 +297,24 @@ MODEL_SEARCH = "model"
 SERIES_CHUNK = "series"
 
 
+FIT_TIMED_OUT = (
+    "The forecast took longer than the configured limit. Try a shorter horizon or fewer "
+    "validation folds."
+)
+SERIES_TIMED_OUT = "Fitting this series ran out of time."
+WORKER_LOST = (
+    "The forecast worker stopped unexpectedly, most likely because it ran out of memory. "
+    "Try fewer candidate models or a shorter history."
+)
+
+
 class ShuttingDown(RuntimeError): ...
+
+
+class FitTimedOut(TimeoutError): ...
+
+
+class WorkerLost(RuntimeError): ...
 
 
 @dataclass(slots=True)
@@ -475,40 +496,89 @@ def _in_daemonic_process() -> bool:
     return bool(multiprocessing.current_process().daemon)
 
 
+def _kill_worker(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+        return
+    except (AttributeError, OSError):
+        pass
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        logger.debug("Forecast worker %d had already exited", pid, exc_info=True)
+
+
 class ExecutorRegistry:
     def __init__(self) -> None:
-        self._executor: ProcessPoolExecutor | None = None
+        self._idle: list[ProcessPoolExecutor] = []
+        self._busy: set[ProcessPoolExecutor] = set()
+        self._context: Any | None = None
         self._channel: Any | None = None
         self._drain: threading.Thread | None = None
         self.warmups: dict[int, WarmUp] = {}
+        self.replaced = 0
 
     @property
     def inline(self) -> bool:
         return settings.distributed or _in_daemonic_process()
 
+    @property
+    def started(self) -> bool:
+        return self._context is not None
+
+    @property
+    def _workers(self) -> int:
+        return max(1, settings.forecast_workers)
+
     def start(self) -> None:
-        if self._executor is not None or self.inline:
+        if self.started or self.inline:
             return
-        workers = max(1, settings.forecast_workers)
-        context = multiprocessing.get_context("spawn")
-        self._channel = context.Queue(maxsize=_QUEUE_MAXSIZE * workers)
-        self._executor = ProcessPoolExecutor(
-            max_workers=workers,
-            mp_context=context,
+        workers = self._workers
+        self._context = multiprocessing.get_context("spawn")
+        self._channel = self._context.Queue(maxsize=_QUEUE_MAXSIZE * workers)
+        self.warmups = {}
+        self._idle = [self._spawn() for _ in range(workers)]
+        logger.info("Started forecast process pool with %d worker(s).", workers)
+        self.start_relay()
+
+    def _spawn(self) -> ProcessPoolExecutor:
+        executor = ProcessPoolExecutor(
+            max_workers=1,
+            mp_context=self._context,
             initializer=_adopt_channel,
             initargs=(self._channel, settings.forecast_warmup),
         )
-        logger.info("Started forecast process pool with %d worker(s).", workers)
-        self.start_relay()
         if settings.forecast_warmup:
-            self._warm(workers)
-
-    def _warm(self, workers: int) -> None:
-        self.warmups = {}
-        executor = self._executor
-        assert executor is not None
-        for _ in range(workers):
             executor.submit(os.getpid)
+        return executor
+
+    def _checkout(self) -> ProcessPoolExecutor:
+        if not self.started:
+            self.start()
+        executor = self._idle.pop() if self._idle else self._spawn()
+        self._busy.add(executor)
+        return executor
+
+    def _checkin(self, executor: ProcessPoolExecutor) -> None:
+        self._busy.discard(executor)
+        if self.started and len(self._idle) < self._workers:
+            self._idle.append(executor)
+        else:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    def _retire(self, executor: ProcessPoolExecutor) -> None:
+        self._busy.discard(executor)
+        processes = dict(getattr(executor, "_processes", None) or {})
+        for pid in processes:
+            self.warmups.pop(pid, None)
+            _kill_worker(pid)
+        executor.shutdown(wait=False, cancel_futures=True)
+        if not self.started:
+            return
+        self.replaced += 1
+        if len(self._idle) + len(self._busy) < self._workers:
+            self._idle.append(self._spawn())
+        logger.warning("Replaced a forecast worker after a stuck, cancelled or crashed fit.")
 
     def _receive(self, payload: dict[str, Any]) -> None:
         if WARM_UP_FRAME in payload:
@@ -593,25 +663,44 @@ class ExecutorRegistry:
             except Exception:
                 logger.debug("Could not signal the progress drain", exc_info=True)
         self._drain = None
-        if self._executor is None:
+        if not self.started:
             return
-        self._executor.shutdown(wait=False, cancel_futures=True)
-        self._executor = None
+        self._context = None
+        for executor in list(self._busy):
+            self._retire(executor)
+        idle, self._idle = self._idle, []
+        for executor in idle:
+            executor.shutdown(wait=False, cancel_futures=True)
         logger.info("Forecast process pool shut down.")
-
-    @property
-    def executor(self) -> ProcessPoolExecutor:
-        if self._executor is None:
-            self.start()
-        assert self._executor is not None
-        return self._executor
 
     async def run(self, func: Any, *args: Any) -> Any:
         if self.inline:
             return func(*args)
 
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self.executor, func, *args)
+        executor = self._checkout()
+        try:
+            future = executor.submit(func, *args)
+        except BrokenProcessPool:
+            self._retire(executor)
+            executor = self._checkout()
+            future = executor.submit(func, *args)
+        try:
+            return await asyncio.wait_for(
+                asyncio.wrap_future(future), settings.forecast_task_soft_time_limit
+            )
+        except BrokenProcessPool as exc:
+            raise WorkerLost(WORKER_LOST) from exc
+        except TimeoutError as exc:
+            if future.done():
+                raise
+            raise FitTimedOut(FIT_TIMED_OUT) from exc
+        finally:
+            if future.done() and (
+                future.cancelled() or not isinstance(future.exception(), BrokenProcessPool)
+            ):
+                self._checkin(executor)
+            else:
+                self._retire(executor)
 
     async def run_for(
         self,

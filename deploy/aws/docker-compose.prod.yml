@@ -171,6 +171,7 @@ services:
       # Fit and tuning budgets. Unnamed here, the values in .env never reach the container.
       FORECAST_CANDIDATE_BUDGET_SECONDS: ${FORECAST_CANDIDATE_BUDGET_SECONDS:-60}
       FORECAST_FIT_BUDGET_SECONDS: ${FORECAST_FIT_BUDGET_SECONDS:-180}
+      FORECAST_TASK_SOFT_TIME_LIMIT: ${FORECAST_TASK_SOFT_TIME_LIMIT:-1500}
       TUNING_MAX_EVALUATIONS: ${TUNING_MAX_EVALUATIONS:-24}
       # Off by default here, unlike the dev compose. Seeding writes a demo
       # dataset into whatever this deployment calls its store of record, and
