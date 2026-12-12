@@ -576,7 +576,9 @@ def _family(dtype: pl.DataType | None) -> str | None:
     return "text"
 
 
-def _drift(schema: pl.Schema, fresh: pl.DataFrame, required: dict[str, str]) -> list[str]:
+def _drift(
+    schema: Mapping[str, pl.DataType], fresh: pl.DataFrame, required: dict[str, str]
+) -> list[str]:
     problems: list[str] = []
     for name, label in required.items():
         if name not in fresh.columns:
