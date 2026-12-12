@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import cache
 from app.core.config import settings
 from app.core.errors import ForecastError, ValidationError
-from app.core.logging import get_logger, request_id
+from app.core.logging import get_logger, log_context, request_id
 from app.core.storage import file_exists
 from app.core.workspace import active, in_workspace
 from app.database.base import utcnow
@@ -52,6 +53,7 @@ from app.services import (
     dataset_service,
     job_runner,
     lineage_service,
+    run_log,
 )
 from app.services.job_runner import ProgressEvent, as_utc, executors, publish_progress
 from app.services.run_attempts import (
@@ -819,7 +821,8 @@ async def reproduce(session: AsyncSession, run_id: uuid.UUID) -> Reproduction:
 
 
 async def execute_run(run_id: uuid.UUID) -> RunStatus:
-    with in_workspace(await _workspace_of(run_id)):
+    workspace_id = await _workspace_of(run_id)
+    with in_workspace(workspace_id), log_context(run_id=run_id, workspace_id=workspace_id):
         attempt = await claim_attempt(run_id)
         if attempt is None:
             async with session_scope() as session:
@@ -828,7 +831,26 @@ async def execute_run(run_id: uuid.UUID) -> RunStatus:
                 )
             logger.info("Forecast run %s is already %s; dropped this delivery.", run_id, status)
             return status or RunStatus.FAILED
-        return await run_attempt(attempt, _execute(run_id))
+        started = time.perf_counter()
+        outcome = await run_attempt(attempt, _execute(run_id))
+        await _log_outcome(run_id, outcome, time.perf_counter() - started)
+        return outcome
+
+
+async def _log_outcome(run_id: uuid.UUID, outcome: RunStatus, seconds: float) -> None:
+    try:
+        async with session_scope() as session:
+            row = (
+                await session.execute(
+                    select(ForecastRun.stage, ForecastRun.error_message).where(
+                        ForecastRun.id == run_id
+                    )
+                )
+            ).first()
+        stage, error = (row.stage, row.error_message) if row is not None else (None, None)
+        run_log.log_finished(outcome.value, seconds, stage, error)
+    except Exception:
+        logger.warning("Could not log how forecast run %s ended", run_id, exc_info=True)
 
 
 async def _execute(run_id: uuid.UUID) -> RunStatus:
@@ -843,6 +865,8 @@ async def _execute(run_id: uuid.UUID) -> RunStatus:
         inputs = await _inputs(session, run)
 
     payload = await _payload(run, inputs)
+    run_log.log_started(run, payload)
+    searching = time.perf_counter()
 
     try:
         output: ForecastOutput = await executors.run_for(
@@ -857,6 +881,7 @@ async def _execute(run_id: uuid.UUID) -> RunStatus:
         )
     except InsufficientDataError as exc:
         raise ForecastError(str(exc)) from exc
+    run_log.log_model_search(output, time.perf_counter() - searching)
 
     if not await checkpoint_progress(
         run_id,
