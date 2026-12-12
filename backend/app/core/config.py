@@ -12,7 +12,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.core.secrets import hydrate
 
 MAX_BACKTEST_FOLDS = 12
-MAX_GROUPING_DEPTH = 4
 
 
 def _default_postgres_password(url: str) -> bool:
@@ -140,6 +139,8 @@ class Settings(BaseSettings):
     credential_secret_key: str = "dev-only-insecure-key-change-me"
 
     max_upload_bytes: int = 20 * 1024 * 1024
+    max_grouping_depth: int = Field(default=6, ge=1, le=8, alias="MAX_GROUPING_DEPTH")
+    max_covariates: int = Field(default=24, ge=1, le=100, alias="MAX_COVARIATES")
 
     connector_allow_private_hosts: bool = Field(
         default=False, alias="CONNECTOR_ALLOW_PRIVATE_HOSTS"
@@ -488,3 +489,5 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+MAX_GROUPING_DEPTH = settings.max_grouping_depth
+MAX_COVARIATES = settings.max_covariates

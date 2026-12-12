@@ -12,7 +12,7 @@ from app.api.deps import SessionDep, bearer_token, current_user
 from app.core import breaker, lifecycle, metrics, streams
 from app.core.auth import AuthError
 from app.core.cache import CACHES
-from app.core.config import secrets_load, settings
+from app.core.config import MAX_COVARIATES, MAX_GROUPING_DEPTH, secrets_load, settings
 from app.core.errors import NotFoundError
 from app.core.logging import get_logger
 from app.core.security import using_insecure_default_key
@@ -45,6 +45,8 @@ class CapabilitiesResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     models: tuple[ModelCapabilityRead, ...]
+    max_grouping_depth: Annotated[int, Field(ge=1)] = MAX_GROUPING_DEPTH
+    max_covariates: Annotated[int, Field(ge=1)] = MAX_COVARIATES
 
     @computed_field
     @property

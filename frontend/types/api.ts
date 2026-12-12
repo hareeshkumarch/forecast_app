@@ -1168,6 +1168,8 @@ export interface ModelCapability {
 export interface CapabilitiesResponse {
   models: ModelCapability[];
   unavailable_models: ModelKind[];
+  max_grouping_depth: number;
+  max_covariates: number;
 }
 
 export interface ScenarioPoint {

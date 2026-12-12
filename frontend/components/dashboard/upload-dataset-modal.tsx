@@ -10,11 +10,12 @@ import { Button, Field, InlineError, Input } from "@/components/ui/primitives";
 import { Select } from "@/components/ui/select";
 import {
   useAcceptMapping,
+  useCapabilities,
   useConfigureDataset,
   useDatasetMapping,
   useUploadDataset,
 } from "@/hooks/use-dashboard";
-import { MAX_GROUPING_DEPTH, type DateOrder } from "@/lib/api";
+import { MAX_COVARIATES, MAX_GROUPING_DEPTH, type DateOrder } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatInteger } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,9 @@ export function UploadDatasetModal() {
   const [drivers, setDrivers] = useState<string[]>([]);
   const [aggregation, setAggregation] = useState<MeasureAggregation | null>(null);
 
+  const { data: capabilities } = useCapabilities();
+  const maxDepth = capabilities?.max_grouping_depth ?? MAX_GROUPING_DEPTH;
+  const maxDrivers = capabilities?.max_covariates ?? MAX_COVARIATES;
   const mapping = useDatasetMapping(result?.dataset.id);
   const proposal = mapping.data;
 
@@ -135,10 +139,10 @@ export function UploadDatasetModal() {
       setLocalError("The time column and target column must be different.");
       return;
     }
-    if (seriesKeys.length > MAX_GROUPING_DEPTH) {
+    if (seriesKeys.length > maxDepth) {
       setLocalError(
-        `Choose at most ${MAX_GROUPING_DEPTH} columns to make one series per row. Remove ${
-          seriesKeys.length - MAX_GROUPING_DEPTH
+        `Choose at most ${maxDepth} columns to make one series per row. Remove ${
+          seriesKeys.length - maxDepth
         }.`,
       );
       return;
@@ -448,20 +452,21 @@ export function UploadDatasetModal() {
 
               <ColumnToggles
                 label="One series per"
-                hint={`The columns whose combination makes one row per period, outermost first — up to ${MAX_GROUPING_DEPTH}`}
+                hint={`The columns whose combination makes one row per period, outermost first — up to ${maxDepth}`}
                 options={keyChoices}
                 selected={seriesKeys}
                 onChange={setSeriesKeys}
-                limit={MAX_GROUPING_DEPTH}
+                limit={maxDepth}
                 ordered
               />
 
               <ColumnToggles
                 label="Drivers"
-                hint="Numeric columns to test as leading indicators"
+                hint={`Numeric columns to test as leading indicators — up to ${maxDrivers}`}
                 options={driverChoices}
                 selected={drivers}
                 onChange={setDrivers}
+                limit={maxDrivers}
               />
 
               {timeColumn && targetColumn ? (

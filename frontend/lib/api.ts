@@ -593,7 +593,8 @@ export const retryForecastRun = (id: string) =>
     headers: { "Idempotency-Key": mutationKey(`retry:${id}`) },
   });
 
-export const MAX_GROUPING_DEPTH = 4;
+export const MAX_GROUPING_DEPTH = 6;
+export const MAX_COVARIATES = 24;
 
 export type ForecastRunPayload = {
   dataset_id: string;

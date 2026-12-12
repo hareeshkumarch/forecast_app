@@ -208,6 +208,7 @@ export function ForecastModal() {
   const providerLabel =
     PROVIDERS.find((provider) => provider.value === llmProvider)?.label ?? llmProvider;
   const { data: capabilities } = useCapabilities();
+  const maxDepth = capabilities?.max_grouping_depth ?? MAX_GROUPING_DEPTH;
 
   const models = useMemo<ModelCapability[]>(
     () => capabilities?.models ?? FALLBACK_MODELS,
@@ -233,7 +234,7 @@ export function ForecastModal() {
   const maxSeries = profile?.max_series;
   const effectiveSeriesLimit = Math.min(seriesLimit, maxSeries ?? seriesLimit);
 
-  const tooDeep = levels.length > MAX_GROUPING_DEPTH;
+  const tooDeep = levels.length > maxDepth;
   const quality = useDatasetQuality(datasetId || null, {
     time_column: dataset?.time_column ?? null,
     target_column: targetColumn || null,
@@ -298,8 +299,8 @@ export function ForecastModal() {
     }
     if (forecastEach && tooDeep) {
       setError(
-        `A run can split by at most ${MAX_GROUPING_DEPTH} columns. Remove ${
-          levels.length - MAX_GROUPING_DEPTH
+        `A run can split by at most ${maxDepth} columns. Remove ${
+          levels.length - maxDepth
         } of the levels below.`,
       );
       return;
@@ -771,11 +772,11 @@ export function ForecastModal() {
             {tooDeep ? (
               <p className="mt-2 text-caption text-warning">
                 The saved mapping splits by {levels.length} columns, and a run can split by at
-                most {MAX_GROUPING_DEPTH}. Remove {levels.length - MAX_GROUPING_DEPTH} so no
+                most {maxDepth}. Remove {levels.length - maxDepth} so no
                 series are merged without you choosing which.
               </p>
             ) : null}
-            {levels.length < MAX_GROUPING_DEPTH && nextLevel ? (
+            {levels.length < maxDepth && nextLevel ? (
               <Button
                 size="sm"
                 variant="ghost"

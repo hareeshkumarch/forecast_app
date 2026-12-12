@@ -5,7 +5,7 @@ from typing import cast
 
 import polars as pl
 
-from app.core.config import MAX_GROUPING_DEPTH
+from app.core.config import MAX_COVARIATES, MAX_GROUPING_DEPTH
 from app.datasets.profiler import DatasetProfileResult, natural_aggregation, profile_frame
 from app.forecasting.frequency import APPROX_DAYS
 from app.models.enums import ForecastFrequency, MeasureAggregation
@@ -28,8 +28,6 @@ from app.schema.keys import MAX_KEY_CANDIDATES, KeyResolution, resolve_keys
 from app.schema.layout import LayoutResult, normalise_layout
 from app.schema.recall import Recall
 from app.schema.roles import rank_roles
-
-MAX_COVARIATES = 8
 
 
 def fingerprint_of(frame: pl.DataFrame) -> str:
