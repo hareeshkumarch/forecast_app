@@ -342,16 +342,17 @@ async def score_run(
         return card
 
     if dataset_id is not None:
-        source: Dataset | None = await dataset_service.get_dataset(session, dataset_id)
+        picked = await dataset_service.get_dataset(session, dataset_id)
         if dataset_id != run.dataset_id:
             origin_kind = await session.scalar(
                 select(Dataset.source_kind).where(Dataset.id == run.dataset_id)
             )
-            if (source.source_kind == "sample") != (origin_kind == "sample"):
+            if (picked.source_kind == "sample") != (origin_kind == "sample"):
                 raise ValidationError(
                     "Demo data and real data cannot be scored against each other."
                 )
-        choice = SourceChoice(dataset=source)
+        source: Dataset | None = picked
+        choice = SourceChoice(dataset=picked)
     else:
         choice = await choose_source(session, run)
         source = choice.dataset
