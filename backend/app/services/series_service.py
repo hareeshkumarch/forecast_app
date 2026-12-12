@@ -251,28 +251,38 @@ async def _fit_here(run_id: uuid.UUID, plan: GroupedPlan) -> list[LeafFit]:
     done = 0
     fits: list[LeafFit] = []
 
-    pending = [
-        executors.run_for(
-            run_id,
-            job_runner.SERIES_CHUNK,
-            fit_chunk,
-            [_payload(leaf) for leaf in chunk],
-            plan.frequency,
-            plan.horizon,
-            plan.max_folds,
-            plan.confidence_level,
-            plan.gap_fill,
-            plan.winsorise_sigmas,
-            plan.leaf_settings.to_dict(),
-        )
-        for chunk in chunks
-    ]
+    async def fit_part(chunk: list[SegmentInput]) -> list[dict[str, Any]]:
+        payloads = [_payload(leaf) for leaf in chunk]
+        try:
+            return await executors.run_for(
+                run_id,
+                job_runner.SERIES_CHUNK,
+                fit_chunk,
+                payloads,
+                plan.frequency,
+                plan.horizon,
+                plan.max_folds,
+                plan.confidence_level,
+                plan.gap_fill,
+                plan.winsorise_sigmas,
+                plan.leaf_settings.to_dict(),
+            )
+        except job_runner.FitTimedOut:
+            return blocked_chunk({"leaves": payloads}, job_runner.SERIES_TIMED_OUT)
+        except job_runner.WorkerLost as exc:
+            return blocked_chunk({"leaves": payloads}, str(exc))
 
-    for coroutine in asyncio.as_completed(pending):
-        chunk_fits = [LeafFit.from_dict(row) for row in await coroutine]
-        fits.extend(chunk_fits)
-        done += len(chunk_fits)
-        _publish_fitting(run_id, done, len(plan.leaves))
+    pending = [asyncio.ensure_future(fit_part(chunk)) for chunk in chunks]
+    try:
+        for coroutine in asyncio.as_completed(pending):
+            chunk_fits = [LeafFit.from_dict(row) for row in await coroutine]
+            fits.extend(chunk_fits)
+            done += len(chunk_fits)
+            _publish_fitting(run_id, done, len(plan.leaves))
+    finally:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
 
     return fits
 

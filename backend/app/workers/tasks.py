@@ -46,7 +46,7 @@ def run_forecast_task(
     correlation_id: str | None = None,
     workspace_id: str | None = None,
 ) -> dict[str, Any]:
-    from app.services import forecast_service
+    from app.services import forecast_service, job_runner
 
     token = request_id.set(correlation_id or self.request.id or "-")
     identifier = uuid.UUID(run_id)
@@ -67,10 +67,7 @@ def run_forecast_task(
                 _run(
                     forecast_service.mark_failed(
                         identifier,
-                        TimeoutError(
-                            "The forecast took longer than the configured limit. "
-                            "Try a shorter horizon or fewer validation folds."
-                        ),
+                        TimeoutError(job_runner.FIT_TIMED_OUT),
                     )
                 )
                 return {"run_id": run_id, "status": "failed", "reason": "time_limit"}
@@ -82,7 +79,7 @@ def run_forecast_task(
 def fit_series_task(
     self: Task, job: dict[str, Any], correlation_id: str | None = None
 ) -> list[dict[str, Any]]:
-    from app.services import series_service
+    from app.services import job_runner, series_service
 
     token = request_id.set(correlation_id or self.request.id or "-")
     try:
@@ -97,7 +94,7 @@ def fit_series_task(
             return fits
     except SoftTimeLimitExceeded:
         logger.error("A series chunk for run %s exceeded its time limit", job.get("run_id"))
-        return series_service.blocked_chunk(job, "Fitting this series ran out of time.")
+        return series_service.blocked_chunk(job, job_runner.SERIES_TIMED_OUT)
     except Exception as exc:
         logger.exception("A series chunk for run %s failed", job.get("run_id"))
         return series_service.blocked_chunk(job, f"{type(exc).__name__}: {exc}")
