@@ -232,11 +232,11 @@ class MySqlAdapter(SqlAdapter):
     version_query = "SELECT VERSION()"
 
     def _connect(self) -> Any:
-        assert_reachable(str(self.config.get("host") or ""))
+        address = assert_reachable(str(self.config.get("host") or ""))
         import pymysql
 
         return pymysql.connect(
-            host=str(self.config.get("host")),
+            host=address,
             port=self._port(),
             database=str(self.config.get("database") or ""),
             user=self.credentials.get("username"),
@@ -254,11 +254,11 @@ class SqlServerAdapter(SqlAdapter):
     version_query = "SELECT @@VERSION"
 
     def _connect(self) -> Any:
-        assert_reachable(str(self.config.get("host") or ""))
+        address = assert_reachable(str(self.config.get("host") or ""))
         import pymssql
 
         return pymssql.connect(
-            server=str(self.config.get("host")),
+            server=address,
             port=str(self.config.get("port") or self.default_port),
             database=str(self.config.get("database") or ""),
             user=self.credentials.get("username"),

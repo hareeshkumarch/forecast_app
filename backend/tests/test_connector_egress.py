@@ -209,6 +209,16 @@ def test_postgres_connects_to_the_address_that_was_vetted(drivers) -> None:
     assert call["hostaddr"] == "93.184.216.34"
 
 
+def test_mysql_and_sql_server_connect_to_the_address_that_was_vetted(drivers) -> None:
+    MySqlAdapter({"host": "api.vendor.example", "database": "d"}, SQL_CREDENTIALS).test()
+    SqlServerAdapter({"host": "api.vendor.example", "database": "d"}, SQL_CREDENTIALS).test()
+
+    (mysql,) = drivers["pymysql"].calls
+    (sqlserver,) = drivers["pymssql"].calls
+    assert mysql["host"] == "93.184.216.34"
+    assert sqlserver["server"] == "93.184.216.34"
+
+
 def test_supabase_applies_the_same_checks(drivers) -> None:
     SupabaseAdapter({"project_ref": "abcdefgh"}, {"password": "pw"}).test()
     (call,) = drivers["psycopg2"].calls
