@@ -62,7 +62,7 @@ def assert_reachable(host: str) -> str:
     return vetted[0]
 
 
-def assert_public_url(url: str) -> str:
+def public_target(url: str) -> tuple[str, str]:
     cleaned = (url or "").strip()
     if not cleaned:
         raise ConnectorError("No endpoint URL is configured.")
@@ -78,8 +78,11 @@ def assert_public_url(url: str) -> str:
             "sent to the endpoint they belong to."
         )
 
-    assert_reachable(parsed.hostname)
-    return cleaned
+    return cleaned, assert_reachable(parsed.hostname)
+
+
+def assert_public_url(url: str) -> str:
+    return public_target(url)[0]
 
 
 def origin_of(url: str) -> tuple[str, str, int | None]:

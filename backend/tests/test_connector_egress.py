@@ -22,6 +22,7 @@ ADDRESSES = {
     "metadata.example": "169.254.169.254",
     "db.abcdefgh.supabase.co": "52.1.2.3",
     "rebind.example": "10.99.0.1",
+    "v6.vendor.example": "2606:2800:220:1:248:1893:25c8:1946",
 }
 
 
@@ -44,10 +45,13 @@ class _Server:
     def __init__(self, routes: dict[str, httpx.Response]) -> None:
         self.routes = routes
         self.seen: list[tuple[str, str | None]] = []
+        self.connected: list[tuple[str, str | None]] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        self.seen.append((str(request.url), request.headers.get("authorization")))
-        return self.routes[str(request.url)]
+        url = f"{request.url.scheme}://{request.headers['host']}{request.url.raw_path.decode()}"
+        self.seen.append((url, request.headers.get("authorization")))
+        self.connected.append((request.url.host, request.extensions.get("sni_hostname")))
+        return self.routes[url]
 
 
 @pytest.fixture
@@ -149,6 +153,20 @@ def test_discovery_and_import_apply_the_same_checks_as_a_test(server) -> None:
     with pytest.raises(ConnectorError, match="private"):
         adapter.fetch(schema=None, table=None, query=None, limit=10)
     assert seen.seen == []
+
+
+def test_the_request_goes_to_the_address_that_was_vetted(server) -> None:
+    seen = server({"https://api.vendor.example/v1/sales": httpx.Response(200, json=[{"a": 1}])})
+
+    assert _rest("https://api.vendor.example/v1/sales").test().ok
+    assert seen.connected == [("93.184.216.34", "api.vendor.example")]
+
+
+def test_a_plain_http_ipv6_endpoint_is_pinned_without_sni(server) -> None:
+    seen = server({"http://v6.vendor.example/v1": httpx.Response(200, json=[{"a": 1}])})
+
+    assert _rest("http://v6.vendor.example/v1").test().ok
+    assert seen.connected == [("2606:2800:220:1:248:1893:25c8:1946", None)]
 
 
 def test_an_approved_private_host_is_reachable_by_name(server, monkeypatch) -> None:
