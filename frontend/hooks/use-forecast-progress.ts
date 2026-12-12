@@ -44,6 +44,7 @@ const MAX_STREAM_ATTEMPTS = 3;
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_CEILING_MS = 8_000;
 const POLL_INTERVAL_MS = 2_000;
+const STREAM_RESUME_MS = 30_000;
 
 function offline(): boolean {
   return typeof navigator !== "undefined" && navigator.onLine === false;
@@ -83,6 +84,7 @@ export function useForecastProgress(
     let source: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
 
     function teardown() {
@@ -91,8 +93,10 @@ export function useForecastProgress(
       source = null;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (pollTimer) clearInterval(pollTimer);
+      if (resumeTimer) clearTimeout(resumeTimer);
       reconnectTimer = null;
       pollTimer = null;
+      resumeTimer = null;
     }
 
     function settle(event: ForecastProgressEvent) {
@@ -147,7 +151,24 @@ export function useForecastProgress(
       return true;
     }
 
+    function scheduleStreamResume() {
+      if (resumeTimer || done) return;
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        if (done) return;
+        attempts = MAX_STREAM_ATTEMPTS;
+        connect();
+      }, STREAM_RESUME_MS);
+    }
+
+    function stopPolling() {
+      if (!pollTimer) return;
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+
     function startPolling() {
+      scheduleStreamResume();
       if (pollTimer || done) return;
 
       currentTransport = "polling";
@@ -202,10 +223,12 @@ export function useForecastProgress(
         if (done || source !== openedSource) return;
         attempts = 0;
         currentTransport = "streaming";
+        stopPolling();
         setState((previous) => ({
           ...previous,
           isStreaming: true,
           isReconnecting: false,
+          isPolling: false,
         }));
       };
 
@@ -260,9 +283,10 @@ export function useForecastProgress(
     function onOnline() {
       if (done) return;
       attempts = 0;
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
+      stopPolling();
+      if (resumeTimer) {
+        clearTimeout(resumeTimer);
+        resumeTimer = null;
       }
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);

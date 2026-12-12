@@ -179,6 +179,46 @@ describe("following a forecast", () => {
     expect(onComplete.mock.calls[0]![0].selected_model).toBe("theta");
   });
 
+  it("tries the live stream again while it is polling, and stops polling once it is back", async () => {
+    getForecastProgress.mockResolvedValue({
+      run_id: RUN_ID,
+      status: "running",
+      progress: 0.4,
+      stage: "backtesting",
+      message: null,
+      selected_model: null,
+      error: null,
+    });
+
+    const { result } = renderHook(() => useForecastProgress(RUN_ID));
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      opened[opened.length - 1]!.fail();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9_000);
+      });
+    }
+
+    expect(result.current.isPolling).toBe(true);
+    const beforeResume = opened.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(opened.length).toBe(beforeResume + 1);
+    opened[opened.length - 1]!.open();
+
+    expect(result.current.isStreaming).toBe(true);
+    expect(result.current.isPolling).toBe(false);
+
+    const callsWhenBack = getForecastProgress.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(getForecastProgress.mock.calls.length).toBe(callsWhenBack);
+  });
+
   it("never calls back twice, even if a late frame arrives", () => {
     const onComplete = vi.fn();
     renderHook(() => useForecastProgress(RUN_ID, onComplete));
