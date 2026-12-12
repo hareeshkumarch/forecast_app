@@ -45,6 +45,7 @@ async def test_a_fit_past_the_limit_is_stopped_and_its_worker_replaced(
 
     with pytest.raises(FitTimedOut):
         await registry.run(_sleep_then_answer, 60)
+    monkeypatch.setattr(settings, "forecast_task_soft_time_limit", 60)
 
     assert registry.replaced == 1
     assert await asyncio.wait_for(registry.run(_answer), 30) == "answered"
