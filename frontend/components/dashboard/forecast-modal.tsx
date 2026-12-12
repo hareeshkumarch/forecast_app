@@ -20,21 +20,30 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from
 
 import { BatchProgress } from "@/components/dashboard/batch-progress";
 import { DataQualityPanel } from "@/components/dashboard/data-quality-panel";
-import { useActiveForecastProgress } from "@/components/dashboard/forecast-run-watcher";
 import {
-  INITIAL_RUN_FORM,
+  LOST_BATCH_COPY,
+  LOST_RUN_COPY,
+  STALLED_COPY,
+  runClock,
+  useRetryTrackedRun,
+} from "@/components/dashboard/forecast-activity";
+import { useWatchedBatch, useWatchedRun } from "@/components/dashboard/forecast-run-watcher";
+import {
+  INITIAL_RUN_DRAFT,
   NONE,
   NO_REPEAT,
   PLAIN,
   RUN_MODE_COPY,
-  runFormReducer,
+  isEdited,
+  runDraftReducer,
   runSettings,
   toggled,
   type MetricFocus,
   type RunForm,
+  type RunFormAction,
   type RunPreset,
 } from "@/components/dashboard/run-form";
-import { Modal } from "@/components/ui/modal";
+import { Modal, confirmDiscard } from "@/components/ui/modal";
 import { Button, Field, InlineError, Input } from "@/components/ui/primitives";
 import { providerMark } from "@/components/ui/provider-logo";
 import { Select, type SelectOption } from "@/components/ui/select";
@@ -48,15 +57,16 @@ import {
   PICKER_LIMIT,
   useCancelForecastRun,
   useCreateForecastPlan,
-  useForecastBatch,
   useRetryForecastBatch,
   useStartForecast,
   useStartForecastBatch,
 } from "@/hooks/use-dashboard";
 import {
   STAGE_LABELS,
+  runPhase,
   stagesFor,
   useElapsed,
+  useStalled,
   type ForecastProgress,
 } from "@/hooks/use-forecast-progress";
 import { MAX_GROUPING_DEPTH } from "@/lib/api";
@@ -115,9 +125,9 @@ const OUTLIER_TREATMENTS: SelectOption<OutlierTreatment>[] = [
 ];
 
 const METRIC_FOCUS: SelectOption<MetricFocus>[] = [
-  { value: "balanced", label: "Balanced", hint: "wMAPE 50 · sMAPE 30 · RMSE 20" },
+  { value: "balanced", label: "Balanced", hint: "wMAPE 50 · MASE 30 · RMSE 20" },
   { value: "wmape", label: "Weighted MAPE", hint: "Favours accuracy on high-volume periods" },
-  { value: "smape", label: "Symmetric MAPE", hint: "Treats over- and under-forecasting alike" },
+  { value: "mase", label: "Scaled error (MASE)", hint: "Favours beating the naive forecast" },
   { value: "rmse", label: "RMSE", hint: "Punishes large misses hardest" },
 ];
 
@@ -138,27 +148,65 @@ const FALLBACK_MODELS: ModelCapability[] = [
   { model: "ensemble", label: "Ensemble", available: true, reason: null },
 ];
 
+const FOOTER_NOTE = "mr-auto min-w-0 flex-1 basis-56 text-caption text-negative";
+
+type RunField = "dataset" | "levels" | "models" | "grouping" | "quality";
+
+interface RunProblem {
+  message: string;
+  field?: RunField;
+}
+
+function reveal(form: HTMLElement | null, field: RunField): void {
+  const region = form?.querySelector<HTMLElement>(`[data-run-field="${field}"]`);
+  if (!region) return;
+  region.scrollIntoView?.({ block: "center" });
+  const control =
+    region.querySelector<HTMLElement>(
+      "input:not([disabled]), select:not([disabled]), button:not([disabled])",
+    ) ?? region;
+  control.focus({ preventScroll: true });
+}
+
 export function ForecastModal() {
   const modal = useUiStore((state) => state.modal);
   const closeModal = useUiStore((state) => state.closeModal);
-  const activeRunId = useUiStore((state) => state.activeRunId);
-  const activeRunStartedAt = useUiStore((state) => state.activeRunStartedAt);
-  const setActiveRun = useUiStore((state) => state.setActiveRun);
+  const detail = useUiStore(
+    (state) =>
+      state.tracked.find(
+        (item) =>
+          item.kind === state.trackedDetail?.kind && item.id === state.trackedDetail.id,
+      ) ?? null,
+  );
+  const track = useUiStore((state) => state.track);
+  const openTracked = useUiStore((state) => state.openTracked);
+  const stopTracking = useUiStore((state) => state.stopTracking);
+  const showRunForm = useUiStore((state) => state.showRunForm);
+  const setRunId = useUiStore((state) => state.setRunId);
   const targetDatasetId = useUiStore((state) => state.modalTargetId);
   const open = modal === "configure-forecast";
   const router = useRouter();
   const pathname = usePathname();
+
+  const runDetailId = detail?.kind === "run" ? detail.id : null;
+  const batchDetailId = detail?.kind === "batch" ? detail.id : null;
+  const { progress, run: watchedRun } = useWatchedRun(runDetailId);
+  const { batch, lost: batchLost } = useWatchedBatch(batchDetailId);
+  const phase = runPhase(progress);
+  const stalled = useStalled(progress.heardAt, runDetailId !== null && phase === "running");
 
   const { data: datasets } = useDatasets({ limit: PICKER_LIMIT });
   const startMutation = useStartForecast();
   const batchMutation = useStartForecastBatch();
   const planMutation = useCreateForecastPlan();
   const retryBatchMutation = useRetryForecastBatch();
-  const [batchId, setBatchId] = useState<string | null>(null);
-  const { data: batch } = useForecastBatch(batchId);
+  const retriedRun = useRetryTrackedRun();
   const cancelMutation = useCancelForecastRun();
 
-  const [form, dispatch] = useReducer(runFormReducer, INITIAL_RUN_FORM);
+  const [draft, step] = useReducer(runDraftReducer, INITIAL_RUN_DRAFT);
+  const { form } = draft;
+  const edited = useMemo(() => isEdited(draft), [draft]);
+  const dispatch = (action: RunFormAction) => step({ type: "edit", action });
   const {
     datasetId,
     name,
@@ -202,7 +250,10 @@ export function ForecastModal() {
     const config = loadLlmConfig();
     const configured = Boolean(config.apiKey.trim());
     setHasKey(configured);
-    dispatch({ type: "patch", changes: { llmProvider: configured ? config.provider : PLAIN } });
+    step({
+      type: "seed",
+      action: { type: "patch", changes: { llmProvider: configured ? config.provider : PLAIN } },
+    });
   }, []);
 
   const providerLabel =
@@ -224,8 +275,20 @@ export function ForecastModal() {
   const prophetSelected =
     runnableSelection.includes("prophet") &&
     availableModels.some((m) => m.model === "prophet");
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<RunProblem | null>(null);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const formBody = useRef<HTMLDivElement>(null);
+
+  const fieldError = (field: RunField) =>
+    problem?.field === field ? problem.message : undefined;
+
+  useEffect(() => {
+    setProblem(null);
+  }, [form]);
+
+  useEffect(() => {
+    if (problem?.field) reveal(formBody.current, problem.field);
+  }, [problem]);
 
   const { data: dataset } = useDataset(datasetId || null);
   const { data: profile } = useDatasetProfile(datasetId || null);
@@ -245,8 +308,6 @@ export function ForecastModal() {
     max_series: effectiveSeriesLimit,
   });
 
-  const progress = useActiveForecastProgress();
-
   const seeded = useRef(false);
 
   useEffect(() => {
@@ -257,7 +318,7 @@ export function ForecastModal() {
     if (seeded.current) return;
 
     if (targetDatasetId) {
-      dispatch({ type: "patch", changes: { datasetId: targetDatasetId } });
+      step({ type: "seed", action: { type: "patch", changes: { datasetId: targetDatasetId } } });
       seeded.current = true;
       return;
     }
@@ -267,22 +328,27 @@ export function ForecastModal() {
     }
     const first = datasets?.rows[0];
     if (first) {
-      dispatch({ type: "patch", changes: { datasetId: first.id } });
+      step({ type: "seed", action: { type: "patch", changes: { datasetId: first.id } } });
       seeded.current = true;
     }
   }, [open, targetDatasetId, datasets, datasetId]);
 
   useEffect(() => {
-    if (dataset) dispatch({ type: "dataset", dataset });
+    if (dataset) step({ type: "seed", action: { type: "dataset", dataset } });
   }, [dataset]);
 
   useEffect(() => {
-    if (profile?.max_series) dispatch({ type: "patch", changes: { seriesLimit: profile.max_series } });
+    if (profile?.max_series) {
+      step({
+        type: "seed",
+        action: { type: "patch", changes: { seriesLimit: profile.max_series } },
+      });
+    }
   }, [profile?.dataset_id, profile?.max_series]);
 
   useEffect(() => {
     if (!open) {
-      setError(null);
+      setProblem(null);
       startMutation.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -290,43 +356,51 @@ export function ForecastModal() {
 
   useEffect(() => {
     setConfirmingCancel(false);
-  }, [activeRunId, open]);
+  }, [runDetailId, open]);
+
+  const failedToStart = (mutationError: unknown) =>
+    setProblem({ message: errorMessage(mutationError) });
 
   function handleRun() {
     if (!datasetId) {
-      setError("Choose a dataset to forecast.");
+      setProblem({ message: "Choose a dataset to forecast.", field: "dataset" });
       return;
     }
     if (forecastEach && tooDeep) {
-      setError(
-        `A run can split by at most ${maxDepth} columns. Remove ${
+      setProblem({
+        message: `A run can split by at most ${maxDepth} columns. Remove ${
           levels.length - maxDepth
-        } of the levels below.`,
-      );
+        } of the levels.`,
+        field: "levels",
+      });
       return;
     }
     if (runnableSelection.length === 0) {
-      setError(
-        selectedModels.length === 0
-          ? "Tick at least one candidate algorithm — there is nothing to backtest."
-          : `${selectedModels.map(humanizeModel).join(", ")} ${
-              selectedModels.length === 1 ? "is" : "are"
-            } not available on this server. Tick one of the others to run a backtest.`,
-      );
+      setProblem({
+        message:
+          selectedModels.length === 0
+            ? "Tick at least one candidate model — there is nothing to backtest."
+            : `${selectedModels.map(humanizeModel).join(", ")} ${
+                selectedModels.length === 1 ? "is" : "are"
+              } not available on this server. Tick one of the others to run a backtest.`,
+        field: "models",
+      });
       return;
     }
     if (refused) {
-      setError(grouping?.message ?? "This grouping makes more series than a run can forecast.");
+      setProblem({ message: refusedReason, field: "grouping" });
       return;
     }
     if (quality.data?.blocked) {
-      setError(
-        quality.data.issues.find((issue) => issue.severity === "severe")?.remedy ??
-          "Fix the data problems listed above before running a forecast.",
-      );
+      setProblem({
+        message:
+          quality.data.issues.find((issue) => issue.severity === "severe")?.remedy ??
+          "Fix the problems in the data check before running a forecast.",
+        field: "quality",
+      });
       return;
     }
-    setError(null);
+    setProblem(null);
 
     const settings = runSettings(
       form,
@@ -349,8 +423,12 @@ export function ForecastModal() {
           })),
         },
         {
-          onSuccess: (started) => setBatchId(started.id),
-          onError: (mutationError) => setError(errorMessage(mutationError)),
+          onSuccess: (started) => {
+            step({ type: "submitted" });
+            track({ kind: "batch", id: started.id, name: started.name });
+            openTracked("batch", started.id);
+          },
+          onError: failedToStart,
         },
       );
       return;
@@ -366,50 +444,67 @@ export function ForecastModal() {
           on_new_data: repeatOnNewData,
         },
         {
-          onSuccess: (plan) => setActiveRun(plan.runs[0]?.id ?? null),
-          onError: (mutationError) => setError(errorMessage(mutationError)),
+          onSuccess: (plan) => watchStarted(plan.runs[0]),
+          onError: failedToStart,
         },
       );
       return;
     }
 
     startMutation.mutate(run, {
-      onSuccess: (started) => setActiveRun(started.id),
-      onError: (mutationError) => setError(errorMessage(mutationError)),
+      onSuccess: watchStarted,
+      onError: failedToStart,
     });
   }
 
-  function handleRetryBatch() {
-    if (batchId) retryBatchMutation.mutate(batchId);
+  function watchStarted(started: { id: string; name: string } | undefined) {
+    step({ type: "submitted" });
+    if (!started) return;
+    track({ kind: "run", id: started.id, name: started.name });
+    openTracked("run", started.id);
   }
 
-  function handleClearBatch() {
-    setBatchId(null);
-    setError(null);
+  async function leave(then: () => void) {
+    if (edited && !(await confirmDiscard())) return;
+    then();
+  }
+
+  function handleRetryBatch() {
+    if (batchDetailId) retryBatchMutation.mutate(batchDetailId);
+  }
+
+  function handleNewForecast() {
+    showRunForm();
+    setProblem(null);
   }
 
   function handleClose() {
-    if (progress.status === "completed" || progress.status === "failed") {
-      setActiveRun(null);
-    }
-    if (batch && batch.state !== "running") setBatchId(null);
+    if (detail?.outcome === "completed") stopTracking(detail.kind, detail.id);
     closeModal();
   }
 
-  function handleClearPreviousRun() {
-    setActiveRun(null);
-    setError(null);
+  function handleStopWatching() {
+    if (detail) stopTracking(detail.kind, detail.id);
+    closeModal();
+  }
+
+  function handleOpenReports() {
+    closeModal();
+    router.push("/reports");
   }
 
   function handleViewForecast() {
-    setActiveRun(null);
+    if (runDetailId) {
+      setRunId(runDetailId);
+      stopTracking("run", runDetailId);
+    }
     closeModal();
     if (pathname !== "/dashboard") router.push("/dashboard");
   }
 
   function handleCancelRun() {
-    if (!activeRunId) return;
-    cancelMutation.mutate(activeRunId);
+    if (!runDetailId) return;
+    cancelMutation.mutate(runDetailId);
     setConfirmingCancel(false);
   }
 
@@ -437,6 +532,11 @@ export function ForecastModal() {
   const measures = numerics.filter((column) => column.name !== dataset?.time_column);
   const grouping = quality.data?.grouping ?? null;
   const refused = forecastEach && grouping?.admission === "refuse";
+  const refusedReason =
+    grouping?.message ?? "This grouping makes more series than a run can forecast.";
+  const blockedReason =
+    quality.data?.issues.find((issue) => issue.severity === "severe")?.message ??
+    "The data check found a problem to fix before this can run.";
   const batchMeasures = targetColumn ? [targetColumn, ...extraMeasures] : [];
   const repeating =
     batchMeasures.length <= 1 && (repeatEvery !== NO_REPEAT || repeatOnNewData);
@@ -457,17 +557,36 @@ export function ForecastModal() {
     <Modal
       open={open}
       onClose={handleClose}
-      title="Run forecast"
-      description="Fits every eligible candidate model, backtests them, and selects a winner."
+      title={
+        detail
+          ? (watchedRun?.name ?? batch?.name ?? detail.name ?? "Forecast progress")
+          : "Run forecast"
+      }
+      description={
+        batchDetailId
+          ? "One run for each measure, under one batch."
+          : "Fits every eligible candidate model, backtests them, and selects a winner."
+      }
       size="md"
       busy={startMutation.isPending || batchMutation.isPending || planMutation.isPending}
       busyHint="The run is being started. This closes as soon as it has an id."
+      dirty={edited}
       footer={
-        batchId ? (
+        batchDetailId ? (
           <>
-            <Button variant="ghost" onClick={handleClearBatch}>
-              Run another
+            <Button variant="ghost" onClick={handleNewForecast}>
+              New forecast
             </Button>
+            {batchLost ? (
+              <>
+                <Button variant="ghost" onClick={() => void leave(handleStopWatching)}>
+                  Stop watching
+                </Button>
+                <Button variant="secondary" onClick={() => void leave(handleOpenReports)}>
+                  Open in Reports
+                </Button>
+              </>
+            ) : null}
             {batch && batch.counts.failed > 0 && batch.counts.active === 0 ? (
               <Button
                 variant="secondary"
@@ -477,29 +596,45 @@ export function ForecastModal() {
                 Retry failed
               </Button>
             ) : null}
-            <Button variant="primary" onClick={handleClose}>
+            <Button variant="primary" onClick={() => void leave(handleClose)}>
               {batch?.state === "running" ? "Run in background" : "Close"}
             </Button>
           </>
-        ) : activeRunId && progress.status === "completed" ? (
+        ) : runDetailId && phase === "completed" ? (
           <>
-            <Button variant="ghost" onClick={handleClearPreviousRun}>
-              Run another
+            <Button variant="ghost" onClick={handleNewForecast}>
+              New forecast
             </Button>
-            <Button variant="primary" onClick={handleViewForecast}>
+            <Button variant="primary" onClick={() => void leave(handleViewForecast)}>
               View forecast
             </Button>
           </>
-        ) : activeRunId && progress.status === "failed" ? (
+        ) : runDetailId && phase === "lost" ? (
           <>
-            <Button variant="ghost" onClick={handleClose}>
-              Close
+            <Button variant="ghost" onClick={() => void leave(handleStopWatching)}>
+              Stop watching
             </Button>
-            <Button variant="primary" onClick={handleClearPreviousRun}>
-              Try again
+            <Button variant="primary" onClick={() => void leave(handleOpenReports)}>
+              Open in Reports
             </Button>
           </>
-        ) : activeRunId ? (
+        ) : runDetailId && (phase === "failed" || phase === "cancelled") ? (
+          <>
+            <Button variant="ghost" onClick={() => void leave(handleClose)}>
+              Close
+            </Button>
+            <Button variant="secondary" onClick={handleNewForecast}>
+              New forecast
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => retriedRun.retry(runDetailId)}
+              loading={retriedRun.isPending}
+            >
+              Retry
+            </Button>
+          </>
+        ) : runDetailId ? (
           confirmingCancel ? (
             <>
               <Button variant="ghost" onClick={() => setConfirmingCancel(false)}>
@@ -516,16 +651,35 @@ export function ForecastModal() {
             </>
           ) : (
             <>
+              <Button variant="ghost" onClick={handleNewForecast}>
+                New forecast
+              </Button>
               <Button variant="danger" onClick={() => setConfirmingCancel(true)}>
                 Cancel forecast
               </Button>
-              <Button variant="secondary" onClick={handleClose}>
+              <Button variant="secondary" onClick={() => void leave(handleClose)}>
                 Run in background
               </Button>
             </>
           )
         ) : (
           <>
+            {problem ? (
+              <p role="alert" className={FOOTER_NOTE}>
+                {problem.message}
+              </p>
+            ) : blocked || refused ? (
+              <p role="status" className={FOOTER_NOTE}>
+                {blocked ? blockedReason : refusedReason}{" "}
+                <button
+                  type="button"
+                  onClick={() => reveal(formBody.current, blocked ? "quality" : "grouping")}
+                  className="font-medium underline underline-offset-2"
+                >
+                  {blocked ? "Show the data check" : "Show the grouping"}
+                </button>
+              </p>
+            ) : null}
             <Button variant="ghost" onClick={handleClose}>
               Cancel
             </Button>
@@ -536,13 +690,6 @@ export function ForecastModal() {
                 startMutation.isPending || batchMutation.isPending || planMutation.isPending
               }
               disabled={blocked || refused}
-              title={
-                blocked
-                  ? "Resolve the data problems listed in the panel first"
-                  : refused
-                    ? grouping?.message
-                    : undefined
-              }
             >
               {batchMeasures.length > 1
                 ? `Run ${batchMeasures.length} forecasts`
@@ -554,9 +701,13 @@ export function ForecastModal() {
         )
       }
     >
-      {batchId ? (
-        <BatchProgress batch={batch} />
-      ) : activeRunId ? (
+      {batchDetailId ? (
+        batchLost ? (
+          <InlineError tone="warning" message={`${LOST_BATCH_COPY}. Its runs are listed under Reports.`} />
+        ) : (
+          <BatchProgress batch={batch} />
+        )
+      ) : runDetailId ? (
         <div className="space-y-3">
           {confirmingCancel ? (
             <div
@@ -576,24 +727,27 @@ export function ForecastModal() {
           ) : null}
           <ProgressPanel
             progress={progress}
-            grouped={grain.length > 0}
-            startedAt={activeRunStartedAt}
+            grouped={watchedRun ? watchedRun.group_by.length > 0 : grain.length > 0}
+            clock={runClock(watchedRun)}
+            stalled={stalled}
           />
         </div>
       ) : (
-        <div className="space-y-4">
-          <Field label="Dataset" required>
-            <Select
-              value={datasetId}
-              onChange={(next) => patch({ datasetId: next })}
-              placeholder="Select a dataset…"
-              options={(datasets?.rows ?? []).map((item) => ({
-                value: item.id,
-                label: item.name,
-                hint: `${item.row_count.toLocaleString()} rows · ${item.column_count} columns`,
-              }))}
-            />
-          </Field>
+        <div ref={formBody} className="space-y-4">
+          <div data-run-field="dataset">
+            <Field label="Dataset" required error={fieldError("dataset")}>
+              <Select
+                value={datasetId}
+                onChange={(next) => patch({ datasetId: next })}
+                placeholder="Select a dataset…"
+                options={(datasets?.rows ?? []).map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                  hint: `${item.row_count.toLocaleString()} rows · ${item.column_count} columns`,
+                }))}
+              />
+            </Field>
+          </div>
 
           <Field label="Run name">
             <Input value={name} onChange={(event) => patch({ name: event.target.value })} />
@@ -726,14 +880,19 @@ export function ForecastModal() {
             note={splits.length === 0 ? "Optional" : splits.join(" · ")}
           >
             <p className="mb-1.5 text-caption text-text-muted">
-              Region, store, channel — one slice per value, each level within the one above.
+              Region, store, channel — one series per value, each level within the one above.
             </p>
             <ol className="space-y-2" aria-label="Grouping levels, outermost first">
               {levels.map((level, index) => (
-                <li key={`${index}-${level}`} className="flex items-end gap-2">
+                <li
+                  key={`${index}-${level}`}
+                  data-run-field={index === levels.length - 1 ? "levels" : undefined}
+                  className="flex items-end gap-2"
+                >
                   <div className="min-w-0 flex-1">
                     <Field
                       label={index === 0 ? "Split by" : `Level ${index + 1}, within the one above`}
+                      error={index === levels.length - 1 ? fieldError("levels") : undefined}
                     >
                       <DimensionSelect
                         value={level}
@@ -800,7 +959,10 @@ export function ForecastModal() {
             </div>
 
             {splits.length > 0 ? (
-              <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-button border border-border bg-surface-muted p-3">
+              <label
+                data-run-field="grouping"
+                className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-button border border-border bg-surface-muted p-3"
+              >
                 <input
                   type="checkbox"
                   checked={forecastEach}
@@ -816,7 +978,7 @@ export function ForecastModal() {
                       pooledSeries > 0 ? (
                         <>
                           {grouping ? "" : "About "}
-                          {grainSize.toLocaleString()} combinations of {splits.join(", then ")},
+                          {grainSize.toLocaleString()} series by {splits.join(", then ")},
                           limited to {effectiveSeriesLimit.toLocaleString()}. The largest{" "}
                           {ownModels.toLocaleString()} each get their own model; the other{" "}
                           {pooledSeries.toLocaleString()} are pooled into “Others”, so the total
@@ -825,7 +987,7 @@ export function ForecastModal() {
                       ) : (
                         <>
                           {grouping ? "" : "About "}
-                          {grainSize.toLocaleString()} combinations of {splits.join(", then ")},
+                          {grainSize.toLocaleString()} series by {splits.join(", then ")},
                           each with its own model, reconciled so the levels still add up. They
                           appear under Series.
                         </>
@@ -833,8 +995,8 @@ export function ForecastModal() {
                     ) : (
                       <>
                         Off, {splits.length > 2 ? "only the first two splits are" : "the splits are"}{" "}
-                        charts and one model covers the total. On, every combination is forecast
-                        in its own right and gets a line under Series.
+                        charts and one model covers the total. On, every series is forecast in
+                        its own right and listed under Series.
                       </>
                     )}
                     {forecastEach && grouping && grouping.admission !== "inline" ? (
@@ -883,7 +1045,7 @@ export function ForecastModal() {
                   run.
                 </p>
               ) : (
-                <div className="mt-3">
+                <div className="mt-3" data-run-field="quality" tabIndex={-1}>
                   <DataQualityPanel
                     report={quality.data}
                     isLoading={quality.isLoading}
@@ -895,7 +1057,7 @@ export function ForecastModal() {
           </Section>
 
           <Section
-            title="Candidate algorithms"
+            title="Candidate models"
             note={runMode === "custom" ? `${runnableSelection.length} of ${availableModels.length} selected` : `${RUN_MODE_COPY[runMode].label} mode`}
           >
             <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -918,9 +1080,20 @@ export function ForecastModal() {
               ))}
             </div>
             <p className="mb-2 text-caption text-text-muted">
-              The engine still removes algorithms that do not fit the series shape. Change any tick to create a custom run.
+              The engine still removes models that do not fit the series shape. Change any tick to create a custom run.
             </p>
-            <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
+            {fieldError("models") ? (
+              <p id="run-models-error" className="mb-1.5 text-caption text-negative">
+                {fieldError("models")}
+              </p>
+            ) : null}
+            <div
+              role="group"
+              aria-label="Candidate models"
+              aria-describedby={fieldError("models") ? "run-models-error" : undefined}
+              data-run-field="models"
+              className="grid grid-cols-2 gap-x-4 sm:grid-cols-3"
+            >
               {models.map((m) => (
                 <CheckRow
                   key={m.model}
@@ -1212,7 +1385,6 @@ export function ForecastModal() {
             ) : null}
           </div>
 
-          <InlineError message={error ?? undefined} />
         </div>
       )}
     </Modal>
@@ -1311,19 +1483,24 @@ function DimensionSelect({
 function ProgressPanel({
   progress,
   grouped,
-  startedAt,
+  clock,
+  stalled,
 }: {
   progress: ForecastProgress;
   grouped: boolean;
-  startedAt: number | null;
+  clock: { startedAt: number | null; endedAt: number | null };
+  stalled: boolean;
 }) {
   const percent = Math.round(progress.progress * 100);
+  const phase = runPhase(progress);
   const failed = progress.status === "failed";
+  const cancelled = phase === "cancelled";
   const done = progress.status === "completed";
+  const lost = phase === "lost";
 
   const stages = stagesFor(grouped, progress.hasQueued);
   const currentIndex = stages.indexOf(progress.stage);
-  const elapsed = useElapsed(startedAt, !done && !failed);
+  const elapsed = useElapsed(clock.startedAt, !done && !failed && !lost, clock.endedAt);
   const waiting = progress.queueAhead !== null;
 
   return (
@@ -1331,14 +1508,18 @@ function ProgressPanel({
       <div className="flex items-center gap-2.5">
         {done ? (
           <CheckCircle2 className="h-5 w-5 text-positive" aria-hidden />
+        ) : cancelled ? (
+          <X className="h-5 w-5 text-text-muted" aria-hidden />
         ) : failed ? (
           <AlertTriangle className="h-5 w-5 text-negative" aria-hidden />
+        ) : lost ? (
+          <AlertTriangle className="h-5 w-5 text-warning" aria-hidden />
         ) : (
           <Loader2 className="h-5 w-5 animate-spin text-accent" aria-hidden />
         )}
         <div className="min-w-0">
           <p className="text-body font-medium text-text-primary">
-            {STAGE_LABELS[progress.stage] ?? progress.stage}
+            {lost ? LOST_RUN_COPY : (STAGE_LABELS[progress.stage] ?? progress.stage)}
           </p>
           {progress.message ? (
             <p className="text-caption text-text-muted">{progress.message}</p>
@@ -1371,14 +1552,28 @@ function ProgressPanel({
         </div>
       ) : null}
 
-      {progress.isReconnecting ? (
+      {lost ? (
+        <InlineError
+          tone="warning"
+          message="Its progress can no longer be read. It may have been cleared, or the server is not answering. Look for it under Reports."
+        />
+      ) : null}
+
+      {stalled && !lost ? (
+        <p className="flex items-center gap-1.5 text-caption text-warning" role="status">
+          <Clock className="h-3 w-3 shrink-0" aria-hidden />
+          {STALLED_COPY}.
+        </p>
+      ) : null}
+
+      {progress.isReconnecting && !lost ? (
         <p className="flex items-center gap-1.5 text-caption text-text-muted" role="status">
           <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
           Live updates interrupted; reconnecting. The forecast is still running on the server.
         </p>
       ) : null}
 
-      {progress.isPolling ? (
+      {progress.isPolling && !lost ? (
         <p className="flex items-center gap-1.5 text-caption text-text-muted" role="status">
           <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
           Live updates unavailable; checking for progress every 2 seconds instead.
@@ -1395,7 +1590,13 @@ function ProgressPanel({
         <div
           className={cn(
             "h-full rounded-none transition-[width] duration-300",
-            failed ? "bg-negative" : done ? "bg-positive" : "bg-accent",
+            cancelled || lost
+              ? "bg-border-strong"
+              : failed
+                ? "bg-negative"
+                : done
+                  ? "bg-positive"
+                  : "bg-accent",
             waiting && "animate-queue-stripe bg-queue-stripe bg-stripe",
           )}
           style={{ width: `${Math.max(percent, 3)}%` }}
@@ -1428,7 +1629,11 @@ function ProgressPanel({
         })}
       </ol>
 
-      {progress.error ? (
+      {progress.error && cancelled ? (
+        <p className="rounded-card border border-border bg-surface-muted px-3 py-2 text-caption text-text-secondary">
+          {progress.error}
+        </p>
+      ) : progress.error ? (
         <div className="flex items-start gap-2 rounded-card border border-negative-border bg-negative-soft px-3 py-2">
           <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-negative" aria-hidden />
           <p className="text-caption text-negative">{progress.error}</p>

@@ -7,6 +7,7 @@ from pydantic import ValidationError as SchemaError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.routes import batches
 from app.database.sample_data import generate_csv_bytes
 from app.models.entities import Dataset, ForecastBatch, ForecastRun
 from app.models.enums import MeasureAggregation, RunStatus
@@ -146,6 +147,28 @@ async def test_the_batch_reports_a_partial_failure(client, session: AsyncSession
 
     assert body["state"] == "partial"
     assert body["counts"] == {"all": 2, "completed": 1, "active": 0, "failed": 1}
+
+
+async def test_a_batch_says_how_far_back_a_waiting_measure_is(
+    client, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = await _panel(session)
+    batch, runs = await batch_service.create_batch(
+        session,
+        dataset_id=dataset.id,
+        name="Plan",
+        measures=[{"target_column": "revenue"}, {"target_column": "units_sold"}],
+        horizon=3,
+    )
+    await session.commit()
+    waiting = runs[1].id
+    monkeypatch.setattr(
+        batches.scheduler, "position_of", lambda run_id: 2 if run_id == waiting else None
+    )
+
+    body = (await client.get(f"/api/forecast-batches/{batch.id}")).json()
+
+    assert [measure["queue_ahead"] for measure in body["measures"]] == [None, 2]
 
 
 async def test_retrying_a_batch_with_nothing_failed_is_refused(

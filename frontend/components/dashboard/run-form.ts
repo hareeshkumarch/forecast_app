@@ -13,14 +13,14 @@ export const NONE = "__none__";
 export const NO_REPEAT = "never";
 export const PLAIN = "__plain__";
 
-export type MetricFocus = "balanced" | "wmape" | "smape" | "rmse";
+export type MetricFocus = "balanced" | "wmape" | "mase" | "rmse";
 export type RunMode = "fast" | "balanced" | "thorough" | "custom";
 export type RunPreset = Exclude<RunMode, "custom">;
 
 const METRIC_WEIGHTS: Record<Exclude<MetricFocus, "balanced">, Record<string, number>> = {
-  wmape: { wmape: 0.7, smape: 0.2, rmse: 0.1 },
-  smape: { wmape: 0.2, smape: 0.7, rmse: 0.1 },
-  rmse: { wmape: 0.2, smape: 0.1, rmse: 0.7 },
+  wmape: { wmape: 0.7, mase: 0.2, rmse: 0.1 },
+  mase: { wmape: 0.2, mase: 0.7, rmse: 0.1 },
+  rmse: { wmape: 0.2, mase: 0.1, rmse: 0.7 },
 };
 
 const ALL_MODELS: { value: ModelKind; label: string }[] = [
@@ -201,6 +201,36 @@ export function runFormReducer(form: RunForm, action: RunFormAction): RunForm {
     case "folds":
       return { ...form, runMode: "custom", maxFolds: action.folds };
   }
+}
+
+export interface RunDraft {
+  form: RunForm;
+  seeded: RunForm;
+}
+
+export const INITIAL_RUN_DRAFT: RunDraft = { form: INITIAL_RUN_FORM, seeded: INITIAL_RUN_FORM };
+
+export type RunDraftStep =
+  | { type: "edit"; action: RunFormAction }
+  | { type: "seed"; action: RunFormAction }
+  | { type: "submitted" };
+
+export function runDraftReducer(draft: RunDraft, step: RunDraftStep): RunDraft {
+  switch (step.type) {
+    case "edit":
+      return { ...draft, form: runFormReducer(draft.form, step.action) };
+    case "seed":
+      return {
+        form: runFormReducer(draft.form, step.action),
+        seeded: runFormReducer(draft.seeded, step.action),
+      };
+    case "submitted":
+      return { ...draft, seeded: draft.form };
+  }
+}
+
+export function isEdited(draft: RunDraft): boolean {
+  return draft.form !== draft.seeded && JSON.stringify(draft.form) !== JSON.stringify(draft.seeded);
 }
 
 export function toggled<T>(items: T[], item: T, on: boolean): T[] {

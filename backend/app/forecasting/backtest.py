@@ -11,6 +11,7 @@ import numpy.typing as npt
 
 from app.core.config import MAX_BACKTEST_FOLDS, settings
 from app.core.logging import get_logger
+from app.forecasting.deadline import FitDeadlineExceeded, fitting_until
 from app.forecasting.frequency import future_periods as make_future_periods
 from app.forecasting.metrics import evaluate, mase_scale, winkler
 from app.forecasting.models import Forecaster, converged
@@ -260,6 +261,7 @@ def run_backtest(
         model=model_kind, confidence_level=confidence_level, folds_planned=plan.n_folds
     )
     allowance = budget.allowance() if budget is not None else None
+    stop_at: float | None = None
     if allowance is not None:
         result.budget_seconds = round(max(allowance, 0.0), 3)
         if allowance <= 0:
@@ -267,6 +269,7 @@ def run_backtest(
             result.stopped_by_budget = True
             result.failure_reason = "Not tried: the run had already spent its fitting budget."
             return result
+        stop_at = time.monotonic() + allowance
 
     if plan.n_folds == 0:
         result.failed = True
@@ -324,20 +327,29 @@ def run_backtest(
             continue
 
         try:
-            model = factory(y_train, periods_train)
-            if y_train.size < model.min_observations:
-                raise ValueError(
-                    f"Fold {fold_index}: {y_train.size} training points, "
-                    f"{model.min_observations} required."
+            with fitting_until(stop_at):
+                model = factory(y_train, periods_train)
+                if y_train.size < model.min_observations:
+                    raise ValueError(
+                        f"Fold {fold_index}: {y_train.size} training points, "
+                        f"{model.min_observations} required."
+                    )
+                model.fit(y_train, periods_train)
+                if converged(model) is False:
+                    result.folds_unconverged += 1
+                forecast_periods = test_periods or make_future_periods(
+                    periods_train[-1], y_test.size, frequency
                 )
-            model.fit(y_train, periods_train)
-            if converged(model) is False:
-                result.folds_unconverged += 1
-            forecast_periods = test_periods or make_future_periods(
-                periods_train[-1], y_test.size, frequency
-            )
-            predictions = model.predict(y_test.size, forecast_periods)
+                predictions = model.predict(y_test.size, forecast_periods)
             last_params = dict(model.params)
+        except FitDeadlineExceeded:
+            spent = time.perf_counter() - started
+            result.stopped_by_budget = True
+            result.failure_reason = (
+                f"Stopped after {spent:.1f}s with {fold_index} of {plan.n_folds} folds run: "
+                f"fold {fold_index + 1} was still fitting when its {allowance:.0f}s budget ran out."
+            )
+            break
         except Exception as exc:
             result.folds_failed += 1
             if result.failure_reason is None:
@@ -392,7 +404,7 @@ def run_backtest(
     result.fit_seconds = time.perf_counter() - started
     result.params = last_params
 
-    if result.stopped_by_budget:
+    if result.stopped_by_budget and len(result.folds) < MIN_FOLD_SHARE * plan.n_folds:
         result.failed = True
         return result
 

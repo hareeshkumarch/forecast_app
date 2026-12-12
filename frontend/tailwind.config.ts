@@ -19,6 +19,7 @@ const config: Config = {
         "surface-muted": "rgb(var(--surface-muted-rgb) / <alpha-value>)",
         border: "var(--border)",
         "border-strong": "var(--border-strong)",
+        "control-border": "var(--control-border)",
 
         "text-primary": "var(--text-primary)",
         "text-secondary": "var(--text-secondary)",

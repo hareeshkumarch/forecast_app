@@ -43,11 +43,15 @@ export function useSortedRows<T, K extends string>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, sort]);
 
+  function holdsText(key: K): boolean {
+    return rows.some((row) => typeof accessor(row, key) === "string");
+  }
+
   function toggle(key: K) {
     setSort((previous) =>
       previous.key === key
         ? { key, direction: previous.direction === "asc" ? "desc" : "asc" }
-        : { key, direction: typeof key === "string" ? "desc" : "desc" },
+        : { key, direction: holdsText(key) ? "asc" : "desc" },
     );
   }
 

@@ -280,6 +280,16 @@ const CAPABILITIES = {
   ],
   max_grouping_depth: 6,
   max_covariates: 24,
+  max_drivers_used: 4,
+  per_series_models: ["naive", "seasonal_naive", "theta", "holt_winters", "croston", "ets"],
+  horizon_limits: {
+    hourly: 720,
+    daily: 365,
+    weekly: 365,
+    monthly: 365,
+    quarterly: 365,
+    yearly: 365,
+  },
   unavailable_models: [],
 };
 

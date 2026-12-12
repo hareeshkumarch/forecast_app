@@ -10,6 +10,7 @@ from typing_extensions import Self  # noqa: UP035
 from app.core.config import MAX_COVARIATES, MAX_GROUPING_DEPTH
 from app.datasets.profiler import natural_aggregation
 from app.datasets.queries import DEFAULT_MAX_SERIES
+from app.forecasting.frequency import LONGEST_HORIZON, horizon_limit
 from app.models.enums import (
     ColumnKind,
     ColumnRole,
@@ -21,7 +22,7 @@ from app.models.enums import (
 )
 from app.schemas.common import Identifier, NonNegativeInt, ORMModel, StrictModel
 
-Horizon = Annotated[int, Field(ge=1, le=365)]
+Horizon = Annotated[int, Field(ge=1, le=LONGEST_HORIZON)]
 
 
 class DatasetColumnRead(ORMModel):
@@ -137,6 +138,16 @@ class DatasetConfigureRequest(StrictModel):
     def _time_and_target_differ(self) -> Self:
         if self.time_column == self.target_column:
             raise ValueError("The time column and the forecast target must be different columns.")
+        return self
+
+    @model_validator(mode="after")
+    def _horizon_fits_the_frequency(self) -> Self:
+        limit = horizon_limit(self.frequency)
+        if self.horizon > limit:
+            raise ValueError(
+                f"A {self.horizon}-period horizon is past the limit for {self.frequency.value} "
+                f"data: at most {limit} periods can be forecast."
+            )
         return self
 
 

@@ -2,7 +2,7 @@
 
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
-import { Calendar, ChevronDown, Download, History, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { Calendar, Check, ChevronDown, Download, History, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button, Field, Input, MENU_CONTENT, MENU_ITEM } from "@/components/ui/primitives";
@@ -14,13 +14,29 @@ import {
   useHealth,
   useSummary,
 } from "@/hooks/use-dashboard";
-import { FORECAST_VIEW_LABELS, formatDateRange, formatRelativeTime, humanizeModel, periodFormatter } from "@/lib/format";
+import { FORECAST_VIEW_LABELS, formatDated, formatDateRange, formatRelativeTime, humanizeModel } from "@/lib/format";
 import { labelGranularity, periodWindowEnd, periodWord, rangeFrequency } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { useDashboardFilters, useHasDashboardFilters, useUiStore } from "@/stores/ui-store";
 import type { ExportFormat, ForecastRun, ForecastView } from "@/types/api";
 
 const LATEST_RUN = "__latest__";
+
+const RUN_MENU_SIZE = 8;
+
+const MENU_CHOICE = cn(MENU_ITEM, "data-[state=checked]:bg-accent-soft");
+
+const MENU_NOTE = "px-2 pb-1 pt-1.5 text-caption text-text-muted";
+
+function ChosenMark() {
+  return (
+    <span className="flex h-4 w-3.5 shrink-0 items-center justify-center">
+      <DropdownMenu.ItemIndicator>
+        <Check className="h-3.5 w-3.5 text-accent" aria-hidden />
+      </DropdownMenu.ItemIndicator>
+    </span>
+  );
+}
 
 interface ViewOption {
   value: ForecastView;
@@ -76,9 +92,13 @@ export function RunControl({ className }: { className?: string }) {
   const setRunId = useUiStore((state) => state.setRunId);
 
   const completed = (runs?.rows ?? []).filter((run) => run.status === "completed");
-  const label = pinnedRunId
-    ? completed.find((run) => run.id === pinnedRunId)?.name ?? "Selected run"
-    : summary?.run_name ?? "Latest run";
+  const newest = completed.slice(0, RUN_MENU_SIZE);
+  const pinned = completed.find((run) => run.id === pinnedRunId);
+  const pinnedIsListed = newest.some((run) => run.id === pinnedRunId);
+  const pinnedName =
+    pinned?.name ?? (summary?.run_id === pinnedRunId ? summary?.run_name : null) ?? "Selected run";
+  const label = pinnedRunId ? pinnedName : summary?.run_name ?? "Latest run";
+  const completedTotal = Math.max(runs?.counts.completed ?? 0, completed.length);
 
   return (
     <DropdownMenu.Root>
@@ -91,28 +111,44 @@ export function RunControl({ className }: { className?: string }) {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={6} className={cn(MENU_CONTENT, "max-w-[280px]")}>
-          <DropdownMenu.Item
-            onSelect={() => setRunId(null)}
-            className={cn(MENU_ITEM, !pinnedRunId && "text-accent")}
+          <DropdownMenu.RadioGroup
+            value={pinnedRunId ?? LATEST_RUN}
+            onValueChange={(next) => setRunId(next === LATEST_RUN ? null : next)}
           >
-            <span className="font-medium">Latest run</span>
-            <span className="ml-auto text-caption text-text-muted">Default</span>
-          </DropdownMenu.Item>
+            <DropdownMenu.RadioItem value={LATEST_RUN} className={MENU_CHOICE}>
+              <ChosenMark />
+              <span className="font-medium">Latest run</span>
+              <span className="ml-auto text-caption text-text-muted">Default</span>
+            </DropdownMenu.RadioItem>
 
-          {completed.length > 0 ? <div className="my-1 h-px bg-border" /> : null}
+            {completed.length > 0 ? <DropdownMenu.Separator className="my-1 h-px bg-border" /> : null}
 
-          {completed.slice(0, 8).map((run) => (
-            <DropdownMenu.Item
-              key={run.id}
-              onSelect={() => setRunId(run.id)}
-              className={cn(MENU_ITEM, run.id === pinnedRunId && "text-accent")}
-            >
-              <span className="min-w-0 flex-1 truncate">{runLabel(run)}</span>
-              <span className="shrink-0 text-caption text-text-muted">
-                {humanizeModel(run.selected_model)}
-              </span>
-            </DropdownMenu.Item>
-          ))}
+            {newest.map((run) => (
+              <DropdownMenu.RadioItem key={run.id} value={run.id} className={MENU_CHOICE}>
+                <ChosenMark />
+                <span className="min-w-0 flex-1 truncate">{runLabel(run)}</span>
+                <span className="shrink-0 text-caption text-text-muted">
+                  {humanizeModel(run.selected_model)}
+                </span>
+              </DropdownMenu.RadioItem>
+            ))}
+
+            {completedTotal > newest.length ? (
+              <DropdownMenu.Label className={MENU_NOTE}>
+                {`Showing the ${newest.length} newest of ${completedTotal}`}
+              </DropdownMenu.Label>
+            ) : null}
+
+            {pinnedRunId && !pinnedIsListed ? (
+              <DropdownMenu.RadioItem value={pinnedRunId} className={MENU_CHOICE}>
+                <ChosenMark />
+                <span className="min-w-0 flex-1 truncate">{pinned ? runLabel(pinned) : pinnedName}</span>
+                <span className="shrink-0 text-caption text-text-muted">
+                  {pinned ? humanizeModel(pinned.selected_model) : "Older run"}
+                </span>
+              </DropdownMenu.RadioItem>
+            ) : null}
+          </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -134,16 +170,24 @@ export function ScenarioControl({ className }: { className?: string }) {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={6} className={MENU_CONTENT}>
-          {VIEWS.map((item) => (
-            <DropdownMenu.Item
-              key={item.value}
-              onSelect={() => setView(item.value)}
-              className={cn(MENU_ITEM, "block", item.value === view && "text-accent")}
-            >
-              <span className="font-medium">{item.label}</span>
-              <span className="block text-caption text-text-muted">{item.description}</span>
-            </DropdownMenu.Item>
-          ))}
+          <DropdownMenu.RadioGroup
+            value={view}
+            onValueChange={(next) => setView(next as ForecastView)}
+          >
+            {VIEWS.map((item) => (
+              <DropdownMenu.RadioItem
+                key={item.value}
+                value={item.value}
+                className={cn(MENU_CHOICE, "items-start")}
+              >
+                <ChosenMark />
+                <span className="min-w-0">
+                  <span className="block font-medium">{item.label}</span>
+                  <span className="block text-caption text-text-muted">{item.description}</span>
+                </span>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -157,11 +201,10 @@ export function RangeControl({ className }: { className?: string }) {
   const run = useActiveRun();
 
   const granularity = labelGranularity(rangeFrequency(run?.frequency ?? "monthly"));
-  const formatDate = periodFormatter(granularity);
   let label = formatDateRange(summary?.range_start ?? null, summary?.range_end ?? null, granularity);
   if (rangeStart && rangeEnd) label = formatDateRange(rangeStart, rangeEnd, granularity);
-  else if (rangeStart) label = `From ${formatDate(rangeStart)}`;
-  else if (rangeEnd) label = `To ${formatDate(rangeEnd)}`;
+  else if (rangeStart) label = `From ${formatDated(rangeStart, granularity)}`;
+  else if (rangeEnd) label = `To ${formatDated(rangeEnd, granularity)}`;
 
   return (
     <Popover.Root>
@@ -294,6 +337,7 @@ export function CompactFilters() {
   const { data: runs } = useForecastRuns({ limit: PICKER_LIMIT });
 
   const completed = (runs?.rows ?? []).filter((run) => run.status === "completed");
+  const pinnedIsListed = completed.some((run) => run.id === pinnedRunId);
   const dirty = useHasDashboardFilters();
 
   return (
@@ -323,6 +367,9 @@ export function CompactFilters() {
               options={[
                 { value: LATEST_RUN, label: "Latest run", hint: "Follows the newest completed run" },
                 ...completed.map((run) => ({ value: run.id, label: runLabel(run) })),
+                ...(pinnedRunId && !pinnedIsListed
+                  ? [{ value: pinnedRunId, label: "Selected run", hint: "Older run" }]
+                  : []),
               ]}
             />
           </Field>

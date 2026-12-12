@@ -1,4 +1,4 @@
-import type { ForecastView } from "@/types/api";
+import type { ForecastView, ModelKind } from "@/types/api";
 
 export const FORECAST_VIEW_LABELS: Record<ForecastView, string> = {
   base: "Base Case",
@@ -28,6 +28,21 @@ const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numer
 const MONTH_DAY_HOUR = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+});
+const MONTH_DAY_YEAR = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const MONTH_DAY_YEAR_HOUR = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
   hourCycle: "h23",
@@ -96,14 +111,44 @@ export function periodFormatter(granularity: "hour" | "day" | "month"): (iso: st
   return granularity === "day" ? formatDayMonth : formatMonth;
 }
 
+function yearOf(iso: string): number | null {
+  return /^\d{4}/.test(iso) ? Number(iso.slice(0, 4)) : null;
+}
+
+function formatWithYear(iso: string, granularity: "hour" | "day" | "month"): string {
+  if (granularity === "month") return formatMonth(iso);
+  const timed = granularity === "hour" && iso.length > 10;
+  const date = new Date(timed ? `${iso.slice(0, 19)}Z` : `${iso.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return "Invalid Date";
+  return (timed ? MONTH_DAY_YEAR_HOUR : MONTH_DAY_YEAR).format(date);
+}
+
+export function formatDated(
+  iso: string,
+  granularity: "hour" | "day" | "month" = "month",
+  now: Date = new Date(),
+): string {
+  return yearOf(iso) === now.getFullYear()
+    ? periodFormatter(granularity)(iso)
+    : formatWithYear(iso, granularity);
+}
+
 export function formatDateRange(
   start: string | null,
   end: string | null,
   granularity: "hour" | "day" | "month" = "month",
+  now: Date = new Date(),
 ): string {
   if (!start || !end) return "All dates";
   const format = periodFormatter(granularity);
-  return `${format(start)} – ${format(end)}`;
+  const range = `${format(start)} – ${format(end)}`;
+  const startYear = yearOf(start);
+  const endYear = yearOf(end);
+  if (granularity === "month" || startYear === null || endYear === null) return range;
+  if (startYear !== endYear) {
+    return `${formatWithYear(start, granularity)} – ${formatWithYear(end, granularity)}`;
+  }
+  return startYear === now.getFullYear() ? range : `${range}, ${startYear}`;
 }
 
 export function formatRelativeTime(iso: string | null): string {
@@ -142,13 +187,37 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export function articleFor(value: number): "a" | "an" {
+  const digits = String(Math.trunc(Math.abs(value)));
+  const spokenWithVowel =
+    digits.startsWith("8") || (/^1[18]/.test(digits) && digits.length % 3 === 2);
+  return spokenWithVowel ? "an" : "a";
+}
+
 export function humanizeKey(key: string): string {
   const spaced = key.replace(/_/g, " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+const MODEL_NAMES: Record<ModelKind, string> = {
+  naive: "Naive",
+  seasonal_naive: "Seasonal Naive",
+  holt_winters: "Holt-Winters",
+  ets: "Auto-ETS",
+  theta: "Theta",
+  croston: "Croston",
+  sarimax: "SARIMAX",
+  prophet: "Prophet",
+  gradient_boosting: "Gradient Boosting",
+  ensemble: "Ensemble",
+};
+
+const MODEL_NAME_BY_KIND = new Map<string, string>(Object.entries(MODEL_NAMES));
+
 export function humanizeModel(model: string | null | undefined): string {
   if (!model) return "—";
+  const known = MODEL_NAME_BY_KIND.get(model);
+  if (known) return known;
   return model
     .split("_")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))

@@ -389,6 +389,7 @@ export interface BatchMeasureState {
   unit: string | null;
   attempts: number;
   run: ForecastRun | null;
+  queue_ahead?: number | null;
 }
 
 export interface ForecastBatch {
@@ -1170,6 +1171,9 @@ export interface CapabilitiesResponse {
   unavailable_models: ModelKind[];
   max_grouping_depth: number;
   max_covariates: number;
+  max_drivers_used?: number;
+  per_series_models?: ModelKind[];
+  horizon_limits?: Partial<Record<ForecastFrequency, number>>;
 }
 
 export interface ScenarioPoint {

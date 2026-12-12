@@ -58,11 +58,15 @@ export function Toaster() {
 
       {toasts.length === 0 ? null : (
         <div
+          data-outlives-dialog
           onMouseEnter={hold}
           onMouseLeave={release}
           onFocusCapture={hold}
           onBlurCapture={release}
-          className="pointer-events-none fixed bottom-3 left-3 right-3 z-[60] flex flex-col gap-2 sm:right-auto sm:w-[340px]"
+          className={cn(
+            "pointer-events-none fixed bottom-3 left-3 right-3 z-[60] flex flex-col gap-2 sm:right-auto sm:w-[340px]",
+            "max-lg:bottom-[calc(0.75rem_+_var(--forecast-activity-inset,_0px))]",
+          )}
         >
           {toasts.map((item) => {
             const tone = TONES[item.tone];

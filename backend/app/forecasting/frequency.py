@@ -41,6 +41,21 @@ MIN_OBSERVATIONS: dict[ForecastFrequency, int] = {
     ForecastFrequency.YEARLY: 5,
 }
 
+HORIZON_LIMITS: dict[ForecastFrequency, int] = {
+    ForecastFrequency.HOURLY: 720,
+    ForecastFrequency.DAILY: 365,
+    ForecastFrequency.WEEKLY: 365,
+    ForecastFrequency.MONTHLY: 365,
+    ForecastFrequency.QUARTERLY: 365,
+    ForecastFrequency.YEARLY: 365,
+}
+
+LONGEST_HORIZON = max(HORIZON_LIMITS.values())
+
+
+def horizon_limit(frequency: ForecastFrequency) -> int:
+    return HORIZON_LIMITS[frequency]
+
 
 def seasonal_period(frequency: ForecastFrequency) -> int:
     return SEASONAL_PERIODS[frequency]

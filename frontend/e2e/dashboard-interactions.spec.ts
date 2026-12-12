@@ -15,7 +15,7 @@ async function chooseScenario(page: Page, name: string, previous: string) {
     await page.keyboard.press("Escape");
   } else {
     await page.getByRole("button", { name: previous, exact: true }).click();
-    await page.getByRole("menuitem", { name: new RegExp(name) }).click();
+    await page.getByRole("menuitemradio", { name: new RegExp(name) }).click();
   }
 }
 
@@ -260,7 +260,7 @@ test("dashboard metric, model and insight text meet AA contrast in both themes",
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
 
     const metric = page.getByText("+20%", { exact: true }).first();
-    const model = page.getByText(/^Model: Sarimax$/i);
+    const model = page.getByText(/^Model: SARIMAX$/i);
     expect(await renderedContrast(metric), theme + " forecast delta").toBeGreaterThanOrEqual(4.5);
     expect(await renderedContrast(model), theme + " model label").toBeGreaterThanOrEqual(4.5);
 

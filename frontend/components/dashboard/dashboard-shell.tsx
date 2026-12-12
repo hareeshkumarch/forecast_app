@@ -18,14 +18,13 @@ import type { ComponentType } from "react";
 import { AccountWorkspace } from "@/components/account/account-workspace";
 import { AppSidebar, type AppSection } from "@/components/dashboard/app-sidebar";
 import { CommandPalette } from "@/components/dashboard/command-palette";
-import {
-  ForecastRunPill,
-  ForecastRunProvider,
-} from "@/components/dashboard/forecast-run-watcher";
+import { ForecastActivity } from "@/components/dashboard/forecast-activity";
+import { ForecastRunProvider } from "@/components/dashboard/forecast-run-watcher";
 import { TopHeader } from "@/components/dashboard/top-header";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ConnectionBanner } from "@/components/ui/connection-banner";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
+import { ModalHeaderAside } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/primitives";
 import { Toaster } from "@/components/ui/toaster";
 import { useDashboardFilters, useUiStore } from "@/stores/ui-store";
@@ -236,8 +235,10 @@ export function DashboardShell({ section = "dashboard" }: { section?: AppSection
         </div>
         <CommandPalette />
         <Toaster />
-        <LazyOverlayHost />
-        <ForecastRunPill />
+        <ModalHeaderAside.Provider value={<ForecastActivity placement="dialog" />}>
+          <LazyOverlayHost />
+        </ModalHeaderAside.Provider>
+        <ForecastActivity placement="corner" />
         <ConfirmDialog />
       </div>
     </ForecastRunProvider>

@@ -4,7 +4,7 @@ import * as RadixSelect from "@radix-ui/react-select";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { forwardRef, useContext, type ComponentType } from "react";
 
-import { FieldContext } from "@/components/ui/primitives";
+import { CONTROL_BORDER, FieldContext } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 
 export type SelectIcon = ComponentType<{ className?: string }>;
@@ -36,14 +36,12 @@ function flatten<T extends string>(items: Items<T>): SelectOption<T>[] {
 }
 
 const TRIGGER = cn(
-  "group flex h-11 w-full items-center gap-2 rounded-button border border-border bg-surface px-2.5 fine:h-8",
+  "group flex h-11 w-full items-center gap-2 rounded-button bg-surface px-2.5 fine:h-8",
+  CONTROL_BORDER,
   "text-meta text-text-primary",
-  "transition-colors duration-fast",
-  "hover:border-border-strong",
-  "focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent-soft",
   "data-[state=open]:border-accent",
   "data-[placeholder]:text-text-muted",
-  "disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:hover:border-border",
+  "disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted",
 );
 
 const SCROLL_BUTTON = "flex h-5 items-center justify-center text-text-muted";

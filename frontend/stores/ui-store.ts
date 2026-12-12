@@ -73,38 +73,99 @@ function writeWorkspace(workspace: StoredWorkspace): void {
   }
 }
 
-const ACTIVE_RUN_STORAGE_KEY = "forecast_hub_active_run";
+const TRACKED_STORAGE_KEY = "forecast_hub_tracked_forecasts";
+const SINGLE_RUN_STORAGE_KEY = "forecast_hub_active_run";
+const MAX_TRACKED = 12;
 
-interface StoredActiveRun {
+export type TrackedKind = "run" | "batch";
+export type TrackedOutcome = "completed" | "failed" | "cancelled";
+
+export interface TrackedRef {
+  kind: TrackedKind;
   id: string;
-  startedAt: number;
 }
 
-function readActiveRun(): StoredActiveRun | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.sessionStorage.getItem(ACTIVE_RUN_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredActiveRun>;
-    const id = storedRunId(parsed.id);
-    if (!id) return null;
-    const startedAt =
-      typeof parsed.startedAt === "number" && Number.isFinite(parsed.startedAt)
-        ? parsed.startedAt
-        : Date.now();
-    return { id, startedAt };
-  } catch {
-    return null;
+export interface TrackedForecast extends TrackedRef {
+  name: string | null;
+  trackedAt: number;
+  outcome: TrackedOutcome | null;
+}
+
+function sameForecast(a: TrackedRef, b: TrackedRef): boolean {
+  return a.kind === b.kind && a.id === b.id;
+}
+
+function storedTime(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : Date.now();
+}
+
+function capped(tracked: TrackedForecast[]): TrackedForecast[] {
+  const kept = [...tracked];
+  while (kept.length > MAX_TRACKED) {
+    const finished = kept.findIndex((item) => item.outcome !== null);
+    kept.splice(finished === -1 ? 0 : finished, 1);
   }
+  return kept;
 }
 
-function writeActiveRun(run: StoredActiveRun | null): void {
+function readTracked(): TrackedForecast[] {
+  if (typeof window === "undefined") return [];
+  const found: TrackedForecast[] = [];
+  const keep = (kind: unknown, rawId: unknown, name: unknown, trackedAt: unknown) => {
+    const id = storedRunId(rawId);
+    if (!id || (kind !== "run" && kind !== "batch")) return;
+    if (found.some((item) => sameForecast(item, { kind, id }))) return;
+    found.push({
+      kind,
+      id,
+      name: typeof name === "string" ? name : null,
+      trackedAt: storedTime(trackedAt),
+      outcome: null,
+    });
+  };
+
+  try {
+    const parsed: unknown = JSON.parse(window.sessionStorage.getItem(TRACKED_STORAGE_KEY) ?? "[]");
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed as (Partial<TrackedForecast> | null)[]) {
+        keep(entry?.kind, entry?.id, entry?.name, entry?.trackedAt);
+      }
+    }
+  } catch {
+  }
+
+  try {
+    const single = window.sessionStorage.getItem(SINGLE_RUN_STORAGE_KEY);
+    if (single) {
+      window.sessionStorage.removeItem(SINGLE_RUN_STORAGE_KEY);
+      const parsed = JSON.parse(single) as { id?: unknown; startedAt?: unknown } | null;
+      keep("run", parsed?.id, null, parsed?.startedAt);
+    }
+  } catch {
+  }
+
+  return capped(found);
+}
+
+function writeTracked(tracked: TrackedForecast[]): void {
   if (typeof window === "undefined") return;
   try {
-    if (run) window.sessionStorage.setItem(ACTIVE_RUN_STORAGE_KEY, JSON.stringify(run));
-    else window.sessionStorage.removeItem(ACTIVE_RUN_STORAGE_KEY);
+    const unfinished = tracked
+      .filter((item) => item.outcome === null)
+      .map(({ kind, id, name, trackedAt }) => ({ kind, id, name, trackedAt }));
+    if (unfinished.length > 0) {
+      window.sessionStorage.setItem(TRACKED_STORAGE_KEY, JSON.stringify(unfinished));
+    } else {
+      window.sessionStorage.removeItem(TRACKED_STORAGE_KEY);
+    }
   } catch {
   }
+}
+
+function liveRunId(tracked: TrackedForecast[], detail: TrackedRef | null): string | null {
+  const unfinished = tracked.filter((item) => item.kind === "run" && item.outcome === null);
+  if (detail?.kind === "run" && unfinished.some((item) => item.id === detail.id)) return detail.id;
+  return unfinished.at(-1)?.id ?? null;
 }
 
 interface UiState {
@@ -121,9 +182,11 @@ interface UiState {
   insightDrawer: Insight | null;
   mobileRail: MobileRail;
 
-  activeRunId: string | null;
+  tracked: TrackedForecast[];
 
-  activeRunStartedAt: number | null;
+  trackedDetail: TrackedRef | null;
+
+  activeRunId: string | null;
 
   setView: (view: ForecastView) => void;
   setRange: (start: string | null, end: string | null) => void;
@@ -138,8 +201,13 @@ interface UiState {
   openRail: (rail: Exclude<MobileRail, null>) => void;
   closeRail: () => void;
 
+  track: (forecast: TrackedRef & { name?: string | null }) => void;
+  stopTracking: (kind: TrackedKind, id: string) => void;
+  settleTracked: (kind: TrackedKind, id: string, outcome: TrackedOutcome) => void;
+  resumeTracked: (kind: TrackedKind, id: string) => void;
+  openTracked: (kind: TrackedKind, id: string) => void;
+  showRunForm: () => void;
   setActiveRun: (runId: string | null) => void;
-  finishActiveRun: () => void;
   hydrateWorkspace: () => void;
   resetDashboardFilters: () => void;
 }
@@ -153,8 +221,9 @@ export const useUiStore = create<UiState>((set, get) => ({
   modalTargetId: null,
   insightDrawer: null,
   mobileRail: null,
+  tracked: [],
+  trackedDetail: null,
   activeRunId: null,
-  activeRunStartedAt: null,
 
   setView: (view) => {
     const state = get();
@@ -187,11 +256,19 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   openModal: (modal, modalTargetId = null) =>
-    set({ modal, modalTargetId, mobileRail: null, insightDrawer: null }),
+    set({
+      modal,
+      modalTargetId,
+      mobileRail: null,
+      insightDrawer: null,
+      ...withoutDetail(get().tracked),
+    }),
   closeModal: () => {
     const state = get();
-    if (state.modal === "none" && state.modalTargetId === null) return;
-    set({ modal: "none", modalTargetId: null });
+    if (state.modal === "none" && state.modalTargetId === null && state.trackedDetail === null) {
+      return;
+    }
+    set({ modal: "none", modalTargetId: null, ...withoutDetail(state.tracked) });
   },
 
   openInsight: (insightDrawer) =>
@@ -200,6 +277,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       mobileRail: null,
       modal: "none",
       modalTargetId: null,
+      ...withoutDetail(get().tracked),
     }),
   closeInsight: () => {
     if (get().insightDrawer === null) return;
@@ -212,27 +290,77 @@ export const useUiStore = create<UiState>((set, get) => ({
       modal: "none",
       modalTargetId: null,
       insightDrawer: null,
+      ...withoutDetail(get().tracked),
     }),
   closeRail: () => {
     if (get().mobileRail === null) return;
     set({ mobileRail: null });
   },
 
-  setActiveRun: (activeRunId) => {
-    if (get().activeRunId === activeRunId) return;
-    const activeRunStartedAt = activeRunId ? Date.now() : null;
-    writeActiveRun(activeRunId ? { id: activeRunId, startedAt: activeRunStartedAt! } : null);
-    set({ activeRunId, activeRunStartedAt });
+  track: ({ kind, id, name = null }) => {
+    const { tracked } = get();
+    const known = tracked.find((item) => sameForecast(item, { kind, id }));
+    if (known) {
+      if (name === null || known.name === name) return;
+      followTracked(tracked.map((item) => (item === known ? { ...item, name } : item)));
+      return;
+    }
+    followTracked(capped([...tracked, { kind, id, name, trackedAt: Date.now(), outcome: null }]));
   },
 
-  finishActiveRun: () => {
-    writeActiveRun(null);
+  stopTracking: (kind, id) => {
+    const { tracked } = get();
+    const kept = tracked.filter((item) => !sameForecast(item, { kind, id }));
+    if (kept.length !== tracked.length) followTracked(kept);
+  },
+
+  settleTracked: (kind, id, outcome) => {
+    const { tracked } = get();
+    const known = tracked.find((item) => sameForecast(item, { kind, id }));
+    if (!known || known.outcome === outcome) return;
+    followTracked(tracked.map((item) => (item === known ? { ...item, outcome } : item)));
+  },
+
+  resumeTracked: (kind, id) => {
+    const { tracked } = get();
+    const known = tracked.find((item) => sameForecast(item, { kind, id }));
+    if (!known || known.outcome === null) return;
+    followTracked(tracked.map((item) => (item === known ? { ...item, outcome: null } : item)));
+  },
+
+  openTracked: (kind, id) => {
+    const { tracked } = get();
+    if (!tracked.some((item) => sameForecast(item, { kind, id }))) return;
+    const trackedDetail = { kind, id };
+    set({
+      modal: "configure-forecast",
+      modalTargetId: null,
+      mobileRail: null,
+      insightDrawer: null,
+      trackedDetail,
+      activeRunId: liveRunId(tracked, trackedDetail),
+    });
+  },
+
+  showRunForm: () => {
+    const state = get();
+    if (state.trackedDetail === null) return;
+    set(withoutDetail(state.tracked));
+  },
+
+  setActiveRun: (runId) => {
+    if (runId) {
+      get().track({ kind: "run", id: runId });
+      return;
+    }
+    const current = get().activeRunId;
+    if (current) get().stopTracking("run", current);
   },
 
   hydrateWorkspace: () => {
-    const activeRun = readActiveRun();
-    if (activeRun && get().activeRunId === null) {
-      set({ activeRunId: activeRun.id, activeRunStartedAt: activeRun.startedAt });
+    if (get().tracked.length === 0) {
+      const tracked = readTracked();
+      if (tracked.length > 0) followTracked(tracked);
     }
 
     const stored = readWorkspace();
@@ -259,6 +387,18 @@ export const useUiStore = create<UiState>((set, get) => ({
     set(DEFAULT_WORKSPACE);
   },
 }));
+
+function withoutDetail(tracked: TrackedForecast[]) {
+  return { trackedDetail: null, activeRunId: liveRunId(tracked, null) };
+}
+
+function followTracked(tracked: TrackedForecast[]): void {
+  const wanted = useUiStore.getState().trackedDetail;
+  const trackedDetail =
+    wanted && tracked.some((item) => sameForecast(item, wanted)) ? wanted : null;
+  writeTracked(tracked);
+  useUiStore.setState({ tracked, trackedDetail, activeRunId: liveRunId(tracked, trackedDetail) });
+}
 
 export function useDashboardFilters() {
   return useUiStore(
