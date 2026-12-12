@@ -239,7 +239,6 @@ function AccountMenu({ collapsed }: { collapsed: boolean }) {
           )}
         >
           {user.picture ? (
-            // eslint-disable-next-line @next/next/no-img-element
             <img
               src={user.picture}
               alt=""

@@ -96,7 +96,6 @@ function Profile() {
     <Card className="p-4">
       <div className="flex items-start gap-3.5">
         {data.picture ? (
-          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={data.picture}
             alt=""
@@ -494,7 +493,6 @@ function Item({
 
 function Avatar({ src }: { src: string | null }) {
   if (src) {
-    // eslint-disable-next-line @next/next/no-img-element
     return (
       <img
         src={src}
