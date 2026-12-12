@@ -23,7 +23,7 @@ import {
   tooltipRow,
   tooltipStyle,
 } from "@/lib/chart-theme";
-import { FORECAST_VIEW_LABELS, formatCompact, formatDayMonth, formatMonth } from "@/lib/format";
+import { FORECAST_VIEW_LABELS, formatCompact, periodFormatter } from "@/lib/format";
 import { labelGranularity, periodsPerYear } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { useThemeRevision } from "@/stores/prefs-store";
@@ -64,8 +64,7 @@ function buildOption(
 ): ChartOption {
   const { confidence_level: confidence } = data;
 
-  const period =
-    labelGranularity(data.frequency) === "day" ? formatDayMonth : formatMonth;
+  const period = periodFormatter(labelGranularity(data.frequency));
 
   const rawBoundary = data.boundary_index ?? data.points.length;
   const { sliced: points, offset } = displayWindow(data.points, rawBoundary, options.history);

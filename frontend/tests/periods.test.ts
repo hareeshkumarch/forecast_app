@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDateRange } from "@/lib/format";
-import { addPeriods, labelGranularity, periodWindowEnd, periodWord } from "@/lib/periods";
+import { formatDateRange, formatHour } from "@/lib/format";
+import {
+  addPeriods,
+  labelGranularity,
+  periodWindowEnd,
+  periodWord,
+  periodsPerYear,
+  rangeFrequency,
+} from "@/lib/periods";
 
 describe("addPeriods", () => {
   it("steps in the unit the run was fitted at", () => {
@@ -10,6 +17,12 @@ describe("addPeriods", () => {
     expect(addPeriods("2026-01-01", 3, "monthly")).toBe("2026-04-01");
     expect(addPeriods("2026-01-01", 3, "quarterly")).toBe("2026-10-01");
     expect(addPeriods("2026-01-01", 3, "yearly")).toBe("2029-01-01");
+  });
+
+  it("steps hourly data an hour at a time and keeps the time", () => {
+    expect(addPeriods("2026-01-01T22:00:00", 3, "hourly")).toBe("2026-01-02T01:00:00");
+    expect(addPeriods("2026-01-01", 5, "hourly")).toBe("2026-01-01T05:00:00");
+    expect(periodWindowEnd("2026-01-01T00:00:00", 24, "hourly")).toBe("2026-01-01T23:00:00");
   });
 
   it("crosses year boundaries", () => {
@@ -40,6 +53,8 @@ describe("periodWord", () => {
     expect(periodWord("monthly", 6)).toBe("months");
     expect(periodWord("quarterly", 6)).toBe("quarters");
     expect(periodWord("yearly", 6)).toBe("years");
+    expect(periodWord("hourly", 6)).toBe("hours");
+    expect(periodWord("hourly", 1)).toBe("hour");
   });
 
   it("takes the singular for one, and falls back to months", () => {
@@ -57,6 +72,18 @@ describe("labelGranularity", () => {
     expect(labelGranularity("quarterly")).toBe("month");
     expect(labelGranularity("yearly")).toBe("month");
     expect(labelGranularity(null)).toBe("month");
+    expect(labelGranularity("hourly")).toBe("hour");
+  });
+
+  it("labels hourly points with their time and picks dates in whole days", () => {
+    expect(formatHour("2026-03-22T01:00:00")).toBe("Mar 22, 01:00");
+    expect(formatHour("2026-03-22")).toBe("Mar 22");
+    expect(formatDateRange("2026-03-22T00:00:00", "2026-03-22T23:00:00", "hour")).toBe(
+      "Mar 22, 00:00 – Mar 22, 23:00",
+    );
+    expect(rangeFrequency("hourly")).toBe("daily");
+    expect(rangeFrequency("weekly")).toBe("weekly");
+    expect(periodsPerYear("hourly")).toBe(8766);
   });
 
   it("drives the range label", () => {

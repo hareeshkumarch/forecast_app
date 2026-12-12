@@ -1,6 +1,17 @@
 import type { ForecastFrequency } from "@/types/api";
 
+export type Granularity = "hour" | "day" | "month";
+
+function addHours(iso: string, hours: number): string {
+  const text = iso.length > 10 ? iso.slice(0, 19) : `${iso.slice(0, 10)}T00:00:00`;
+  const date = new Date(`${text}Z`);
+  if (Number.isNaN(date.getTime())) return iso;
+  date.setUTCHours(date.getUTCHours() + hours);
+  return date.toISOString().slice(0, 19);
+}
+
 export function addPeriods(iso: string, periods: number, frequency: ForecastFrequency): string {
+  if (frequency === "hourly") return addHours(iso, periods);
   const date = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
 
@@ -34,12 +45,19 @@ export function periodWindowEnd(
   return addPeriods(start, Math.max(count - 1, 0), frequency);
 }
 
-export function labelGranularity(frequency: ForecastFrequency | null | undefined): "day" | "month" {
+export function labelGranularity(frequency: ForecastFrequency | null | undefined): Granularity {
+  if (frequency === "hourly") return "hour";
   return frequency === "daily" || frequency === "weekly" ? "day" : "month";
+}
+
+export function rangeFrequency(frequency: ForecastFrequency): ForecastFrequency {
+  return frequency === "hourly" ? "daily" : frequency;
 }
 
 export function periodsPerYear(frequency: ForecastFrequency | null | undefined): number {
   switch (frequency) {
+    case "hourly":
+      return 8766;
     case "daily":
       return 365;
     case "weekly":
@@ -55,6 +73,7 @@ export function periodsPerYear(frequency: ForecastFrequency | null | undefined):
 }
 
 const PERIOD_WORDS: Record<ForecastFrequency, [string, string]> = {
+  hourly: ["hour", "hours"],
   daily: ["day", "days"],
   weekly: ["week", "weeks"],
   monthly: ["month", "months"],

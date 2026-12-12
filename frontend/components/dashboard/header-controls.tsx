@@ -14,8 +14,8 @@ import {
   useHealth,
   useSummary,
 } from "@/hooks/use-dashboard";
-import { FORECAST_VIEW_LABELS, formatDateRange, formatDayMonth, formatMonth, formatRelativeTime, humanizeModel } from "@/lib/format";
-import { labelGranularity, periodWindowEnd, periodWord } from "@/lib/periods";
+import { FORECAST_VIEW_LABELS, formatDateRange, formatRelativeTime, humanizeModel, periodFormatter } from "@/lib/format";
+import { labelGranularity, periodWindowEnd, periodWord, rangeFrequency } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { useDashboardFilters, useHasDashboardFilters, useUiStore } from "@/stores/ui-store";
 import type { ExportFormat, ForecastRun, ForecastView } from "@/types/api";
@@ -156,8 +156,8 @@ export function RangeControl({ className }: { className?: string }) {
   const { data: summary } = useSummary({ retainData: true });
   const run = useActiveRun();
 
-  const granularity = labelGranularity(run?.frequency);
-  const formatDate = granularity === "day" ? formatDayMonth : formatMonth;
+  const granularity = labelGranularity(rangeFrequency(run?.frequency ?? "monthly"));
+  const formatDate = periodFormatter(granularity);
   let label = formatDateRange(summary?.range_start ?? null, summary?.range_end ?? null, granularity);
   if (rangeStart && rangeEnd) label = formatDateRange(rangeStart, rangeEnd, granularity);
   else if (rangeStart) label = `From ${formatDate(rangeStart)}`;
@@ -201,9 +201,9 @@ function RangeFields({ showReset = false }: { showReset?: boolean }) {
   const reversed = Boolean(start && end && start > end);
   const edited = start !== (rangeStart ?? "") || end !== (rangeEnd ?? "");
 
-  const frequency = run?.frequency ?? "monthly";
+  const frequency = rangeFrequency(run?.frequency ?? "monthly");
   const unit = periodWord(frequency, 2);
-  const presetStart = summary?.range_start;
+  const presetStart = summary?.range_start?.slice(0, 10);
 
   function applyRange(start: string | null, end: string | null) {
     setDraft(null);

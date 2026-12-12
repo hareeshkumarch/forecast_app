@@ -14,7 +14,7 @@ export type ConnectorType =
 
 export type ConnectorStatus = "not_configured" | "configured" | "connected" | "error";
 
-export type ForecastFrequency = "daily" | "weekly" | "monthly" | "quarterly" | "yearly";
+export type ForecastFrequency = "hourly" | "daily" | "weekly" | "monthly" | "quarterly" | "yearly";
 
 export type RunStatus = "pending" | "running" | "completed" | "failed";
 
