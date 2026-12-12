@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.core.errors import NotFoundError
 from app.models.entities import (
+    Dataset,
     ForecastRun,
 )
 from app.models.enums import (
@@ -117,12 +118,21 @@ async def get_run_state(session: AsyncSession, run_id: uuid.UUID) -> ForecastRun
     return run
 
 
-async def latest_completed_run(session: AsyncSession) -> ForecastRun | None:
+async def latest_completed_run(
+    session: AsyncSession, *, dashboard: bool = False
+) -> ForecastRun | None:
+    query = select(ForecastRun).where(ForecastRun.status == RunStatus.COMPLETED)
+    if dashboard:
+        has_real_data = (
+            select(Dataset.id).where(Dataset.source_kind != "sample").correlate(None).exists()
+        )
+        query = query.join(Dataset, Dataset.id == ForecastRun.dataset_id).where(
+            or_(Dataset.source_kind != "sample", ~has_real_data)
+        )
     result = await session.execute(
-        select(ForecastRun)
-        .where(ForecastRun.status == RunStatus.COMPLETED)
-        .order_by(ForecastRun.completed_at.desc().nullslast(), ForecastRun.created_at.desc())
-        .limit(1)
+        query.order_by(
+            ForecastRun.completed_at.desc().nullslast(), ForecastRun.created_at.desc()
+        ).limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -130,7 +140,7 @@ async def latest_completed_run(session: AsyncSession) -> ForecastRun | None:
 async def resolve_run(session: AsyncSession, run_id: uuid.UUID | None) -> ForecastRun | None:
     if run_id is not None:
         return await get_run(session, run_id)
-    return await latest_completed_run(session)
+    return await latest_completed_run(session, dashboard=True)
 
 
 async def run_for_idempotency_key(

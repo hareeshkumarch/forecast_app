@@ -43,6 +43,7 @@ class ConnectorAdapter(ABC):
     display_name: str
 
     supports_import: bool = False
+    supports_cursor_paging: bool = False
     form_fields: tuple[FormField, ...] = ()
     default_port: int | None = None
 

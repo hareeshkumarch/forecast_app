@@ -37,6 +37,7 @@ _SQL_FORM: tuple[FormField, ...] = (
 
 class SqlAdapter(ConnectorAdapter):
     supports_import = True
+    supports_cursor_paging = True
     form_fields = _SQL_FORM
     version_query = "SELECT version()"
     quote_char = '"'

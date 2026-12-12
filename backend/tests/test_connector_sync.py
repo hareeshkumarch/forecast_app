@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.sql import PostgresAdapter, SqlServerAdapter
 from app.core.config import settings
+from app.core.errors import ConnectorError
 from app.core.permissions import Permission, permission_for
 from app.database.base import utcnow
 from app.models.entities import ConnectorSync, Dataset, SyncAttempt
@@ -158,6 +159,31 @@ async def test_new_rows_publish_a_new_version_and_the_old_one_stays_readable(
     refreshed = await _the_sync(client)
     assert refreshed["cursor_value"] == _months(MONTHS + 2)[-1].isoformat()
     assert refreshed["state"] == SyncState.HEALTHY.value
+
+
+async def test_late_rows_at_the_last_date_are_added_only_once(client: AsyncClient) -> None:
+    source = _source("late.csv", _rows(MONTHS))
+    dataset = await _connected(
+        client, source.name, sync={"interval_minutes": HOURLY, "cursor_column": "date"}
+    )
+    sync = await _the_sync(client)
+    latest = _months(MONTHS)[-1]
+    source.write_text(_rows(MONTHS) + f"{latest},East,99.5\n", encoding="utf-8")
+    result = await _run(client, sync["id"])
+    assert result["outcome"] == SyncOutcome.PUBLISHED.value, result
+    assert result["rows_fetched"] == 1
+    assert (await _run(client, sync["id"]))["outcome"] == SyncOutcome.UNCHANGED.value
+    stored = await _stored(dataset["id"])
+    assert stored.height == MONTHS * len(REGIONS) + 1
+    assert stored.filter(pl.col("region") == "East")["revenue"].item() == 99.5
+    source.write_text(
+        _rows(MONTHS, bump={latest: 5}) + f"{latest},East,99.5\n{latest},East,100.0\n",
+        encoding="utf-8",
+    )
+    rejected = await _run(client, sync["id"])
+    assert rejected["outcome"] == SyncOutcome.FAILED.value
+    assert "backfill" in rejected["message"]
+    assert (await _stored(dataset["id"])).equals(stored)
 
 
 async def test_a_sync_with_nothing_new_publishes_nothing(client: AsyncClient) -> None:
@@ -388,6 +414,108 @@ async def test_a_cursor_that_is_not_in_the_source_is_refused_before_anything_is_
     assert response.status_code == 422
     assert "updated_at" in response.json()["error"]["message"]
     assert (await session.scalars(select(Dataset))).all() == []
+
+
+async def test_initial_sync_rejects_a_truncated_source(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    _source("capped.csv", _rows(MONTHS))
+    created = await client.post(
+        "/api/connectors",
+        json={"name": "Capped", "type": "csv", "config": {"file_path": "capped.csv"}},
+    )
+    response = await client.post(
+        f"/api/connectors/{created.json()['id']}/import",
+        json={"row_limit": 10, "sync": {"interval_minutes": HOURLY, "cursor_column": "date"}},
+    )
+    assert response.status_code == 400
+    assert "row limit" in response.json()["error"]["message"]
+    assert await session.scalar(select(Dataset.id)) is None
+
+
+async def test_a_capped_reload_preserves_the_last_complete_version(client: AsyncClient) -> None:
+    source = _source("capped-reload.csv", _rows(MONTHS))
+    dataset = await _connected(client, source.name, sync={"interval_minutes": HOURLY})
+    sync = await _the_sync(client)
+    response = await client.patch(
+        f"/api/connector-syncs/{sync['id']}", json={"row_limit": MONTHS * len(REGIONS)}
+    )
+    assert response.status_code == 200
+    assert (await _run(client, sync["id"]))["outcome"] == SyncOutcome.UNCHANGED.value
+    source.write_text(_rows(MONTHS + 1, bump={_months(1)[0]: 50}), encoding="utf-8")
+    result = await _run(client, sync["id"])
+    assert result["outcome"] == SyncOutcome.FAILED.value
+    assert "row limit" in result["message"]
+    assert len(await _versions(client, dataset["id"])) == 1
+    assert (await _stored(dataset["id"]))["revenue"][0] == 100
+
+
+async def test_a_partial_backfill_cannot_remove_a_month(client: AsyncClient) -> None:
+    source = _source("partial.csv", _rows(MONTHS))
+    dataset = await _connected(
+        client, source.name, sync={"interval_minutes": HOURLY, "cursor_column": "date"}
+    )
+    sync = await _the_sync(client)
+    months = _months(MONTHS)
+    rows = _rows(MONTHS + 1).splitlines()
+    source.write_text(
+        "\n".join(row for row in rows if not row.startswith(months[-2].isoformat())),
+        encoding="utf-8",
+    )
+    result = await _run(client, sync["id"], since=months[-4].isoformat())
+    assert result["outcome"] == SyncOutcome.FAILED.value
+    assert "remove stored rows" in result["message"]
+    assert (await _the_sync(client))["cursor_value"] == sync["cursor_value"]
+    assert len(await _versions(client, dataset["id"])) == 1
+
+
+def test_backfill_protects_configured_series_even_when_totals_match(tmp_path: Path) -> None:
+    stored = tmp_path / "warehouse.parquet"
+    pl.DataFrame({"seq": [1, 2, 2], "site": ["a", "a", "b"]}).write_parquet(stored)
+    with pytest.raises(ConnectorError, match="remove stored rows"):
+        sync_service._merge(
+            str(stored),
+            pl.DataFrame({"seq": [2, 2], "site": ["a", "a"]}),
+            required={"seq": "cursor column", "site": "series key"},
+            cursor="seq",
+            bound="1",
+            backfill=True,
+            strict=True,
+        )
+
+
+def test_ordered_pages_never_split_a_cursor_group() -> None:
+    page = sync_service._complete_page
+    assert page(pl.DataFrame({"k": [1, 2, 2, 3]}), "k", 3)["k"].to_list() == [1, 2, 2]
+    assert page(pl.DataFrame({"k": [1, 2, 2, 2]}), "k", 3)["k"].to_list() == [1]
+    with pytest.raises(ConnectorError, match="row limit"):
+        page(pl.DataFrame({"k": [2, 2, 2, 2]}), "k", 3)
+
+
+def test_incremental_merge_preserves_decimals_and_skips_idle_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = tmp_path / "stored.parquet"
+    old = pl.DataFrame({"seq": [1, 2], "amount": [5, 6]})
+    old.write_parquet(stored)
+
+    def merge(frame: pl.DataFrame) -> sync_service.Merge:
+        return sync_service._merge(
+            str(stored),
+            frame,
+            required={"seq": "cursor", "amount": "target"},
+            cursor="seq",
+            bound="2",
+            backfill=False,
+            strict=True,
+        )
+
+    result = merge(pl.DataFrame({"seq": [2, 3], "amount": [6.0, 7.75]}))
+    assert result.frame is not None
+    assert result.frame["amount"].to_list() == [5.0, 6.0, 7.75]
+    monkeypatch.setattr(pl, "read_parquet", lambda *_: pytest.fail("read entire history"))
+    assert merge(old.clear()).frame is None
+    assert merge(old).frame is None
 
 
 async def test_a_sync_can_be_paused_changed_and_stopped(client: AsyncClient) -> None:

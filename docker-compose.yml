@@ -89,7 +89,7 @@ services:
       # pool per process, so without this the fits above oversubscribe the box
       # and every one of them runs slower than it would have alone.
       FORECAST_BLAS_THREADS: ${FORECAST_BLAS_THREADS:-1}
-      RUN_SEED_ON_STARTUP: ${RUN_SEED_ON_STARTUP:-true}
+      RUN_SEED_ON_STARTUP: ${RUN_SEED_ON_STARTUP:-false}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-text}
       # Set these to move model fitting onto Celery workers. Left empty the

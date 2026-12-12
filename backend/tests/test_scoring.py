@@ -575,6 +575,24 @@ async def test_a_file_holding_only_the_new_periods_is_still_usable(
     assert card.scored is True
 
 
+async def test_multiple_files_without_shared_history_require_a_choice(
+    session: AsyncSession,
+) -> None:
+    cutoff = _months()[-(WITHHELD + 1)]
+    partial = await _dataset(session, _rows_through(cutoff), "History")
+    run_id = await _run_on(session, partial)
+    after = [row for row in generate_rows() if date.fromisoformat(str(row["order_date"])) > cutoff]
+    first = await _dataset(session, after, "Results")
+    await _dataset(session, [{**row, "revenue": 99} for row in after], "Results")
+
+    blocked = await scoring_service.score_run(session, run_id)
+    assert blocked.source_dataset_id is None
+    assert "Select the actuals dataset" in (blocked.blocked_reason or "")
+    selected = await scoring_service.score_run(session, run_id, dataset_id=first)
+    assert selected.scored
+    assert (await scoring_service.score_run(session, run_id)).source_dataset_id == first
+
+
 async def test_a_file_recording_nothing_where_the_run_recorded_something_is_refused(
     session: AsyncSession, truncated_and_full: tuple[uuid.UUID, uuid.UUID]
 ) -> None:

@@ -100,6 +100,8 @@ def _decode(raw: bytes) -> tuple[str, str]:
 
 
 def _fields_outside_quotes(line: str, delimiter: str) -> int:
+    if '"' not in line:
+        return line.count(delimiter)
     count = 0
     quoted = False
     for character in line:
@@ -157,9 +159,9 @@ def _read_csv_text(text: str, delimiter: str, skip: int) -> pl.DataFrame:
 
 
 def _ragged_rows(text: str, delimiter: str, skip: int, width: int) -> int:
-    rows = [line.rstrip("\r") for line in text.split("\n")]
-    lines = [line for line in rows[skip:] if line.strip()]
-    return sum(1 for line in lines[1:] if _fields_outside_quotes(line, delimiter) + 1 > width)
+    lines = (line for i, line in enumerate(io.StringIO(text)) if i >= skip and line.strip())
+    next(lines, None)
+    return sum(1 for line in lines if _fields_outside_quotes(line, delimiter) >= width)
 
 
 SHEET_PROBE_ROWS = 40

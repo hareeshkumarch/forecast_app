@@ -160,6 +160,7 @@ async def create_from_upload(
     filename: str,
     *,
     name: str | None = None,
+    source_kind: str = "upload",
     day_first: bool | None = None,
     created_by_user_id: uuid.UUID | None = None,
 ) -> tuple[Dataset, DatasetProfileResult]:
@@ -188,7 +189,7 @@ async def create_from_upload(
         id=dataset_id,
         name=name or filename.rsplit(".", 1)[0][:200],
         original_filename=filename,
-        source_kind="upload",
+        source_kind=source_kind,
         status=DatasetStatus.READY,
         file_size_bytes=ingested.file_size_bytes,
         row_count=profile.row_count,

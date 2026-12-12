@@ -87,6 +87,23 @@ docker compose up --build
 - **Backend API**: [http://localhost:8000](http://localhost:8000)
 - **Interactive API Docs (Swagger)**: [http://localhost:8000/docs](http://localhost:8000/docs)
 
+Demo setup is off by default. Set `RUN_SEED_ON_STARTUP=true` only for a demo workspace.
+Setup skips workspaces with real datasets. Older uploads keep their original source type,
+even if their names match the sample.
+
+### Refreshing a dataset
+
+Each upload gets a separate dataset ID, even when the filename is reused. To keep a
+version history on one dataset, configure a connector sync. The initial sync, full
+reloads and backfills must fit within the row limit. A full reload replaces the
+current snapshot and can remove rows that are missing from the source.
+
+For incremental SQL imports, use a non-null cursor that increases as rows arrive.
+SQL syncs fetch values strictly after the last cursor and keep equal values together
+when paging. For late rows or corrections, backfill from a value **before** the
+affected period. A file sync also picks up additions at the last cursor value
+when that group still contains every previously imported row.
+
 ---
 
 ## Local Development (Without Docker)

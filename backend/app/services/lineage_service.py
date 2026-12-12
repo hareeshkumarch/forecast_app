@@ -136,8 +136,10 @@ async def pinned_input(session: AsyncSession, run: ForecastRun) -> PinnedInput |
     if run.dataset_version_id is None:
         return None
     version = await session.get(DatasetVersion, run.dataset_version_id)
-    if version is None:
-        return None
+    if version is None or version.dataset_id != run.dataset_id:
+        raise ForecastError(
+            "The pinned version is unavailable for this dataset. Restore it or start a new run."
+        )
     return PinnedInput(version.number, version.content_sha256, version.parquet_path)
 
 

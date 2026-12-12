@@ -14,7 +14,7 @@ from pathlib import Path
 
 import duckdb
 import numpy as np
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -121,28 +121,42 @@ class SourceChoice:
     dataset: Dataset | None = None
     contradicting: int = 0
     check: ActualsCheck | None = None
+    ambiguous: bool = False
 
 
 async def choose_source(session: AsyncSession, run: ForecastRun) -> SourceChoice:
     if run.forecast_start is None:
         return SourceChoice()
 
-    history = await _run_history(session, run.id)
-
-    result = await session.execute(
-        select(Dataset)
-        .where(Dataset.parquet_path.is_not(None))
-        .order_by(Dataset.created_at.desc(), Dataset.id.desc())
+    origin = (
+        select(Dataset.source_kind)
+        .where(Dataset.id == run.dataset_id)
+        .correlate(None)
+        .scalar_subquery()
     )
-
-    candidates = [
-        dataset
-        for dataset in result.scalars()
-        if dataset.date_range_end is not None and dataset.date_range_end >= run.forecast_start
-    ]
+    query = (
+        select(Dataset)
+        .where(
+            Dataset.parquet_path.is_not(None),
+            Dataset.date_range_end >= run.forecast_start,
+            (Dataset.source_kind == "sample") == (origin == "sample"),
+        )
+        .order_by(
+            (Dataset.id == run.dataset_id).desc(), Dataset.created_at.desc(), Dataset.id.desc()
+        )
+    )
+    if run.forecast_end is not None:
+        query = query.where(
+            or_(
+                Dataset.date_range_start.is_(None),
+                Dataset.date_range_start <= period_end(run.forecast_end, run.frequency),
+            )
+        )
+    candidates = (await session.scalars(query)).all()
     if not candidates:
         return SourceChoice()
 
+    history = await _run_history(session, run.id)
     chosen, unproven, contradicting = await asyncio.to_thread(
         _weigh_candidates,
         [Path(dataset.parquet_path or "") for dataset in candidates],
@@ -154,7 +168,14 @@ async def choose_source(session: AsyncSession, run: ForecastRun) -> SourceChoice
         aggregation=run.aggregation,
     )
 
-    settled = chosen if chosen is not None else unproven
+    settled = chosen
+    if chosen is None and unproven:
+        preferred = run.scored_dataset_id or run.dataset_id
+        settled = next((i for i in unproven if candidates[i].id == preferred), None)
+        if settled is None:
+            if len(unproven) > 1 or run.scored_dataset_id is not None:
+                return SourceChoice(ambiguous=True)
+            settled = unproven[0]
     return SourceChoice(
         dataset=None if settled is None else candidates[settled],
         contradicting=contradicting,
@@ -171,9 +192,9 @@ def _weigh_candidates(
     target_column: str,
     frequency: ForecastFrequency,
     aggregation: MeasureAggregation,
-) -> tuple[int | None, int | None, int]:
+) -> tuple[int | None, list[int], int]:
     chosen: int | None = None
-    unproven: int | None = None
+    unproven: list[int] = []
     contradicting = 0
 
     with queries.connect() as connection:
@@ -198,7 +219,7 @@ def _weigh_candidates(
                 connection=connection,
             )
             if disagreement is None:
-                unproven = index if unproven is None else unproven
+                unproven.append(index)
             elif disagreement < DISAGREES_ENTIRELY:
                 chosen = index
                 break
@@ -210,15 +231,14 @@ def _weigh_candidates(
 
 async def _run_history(session: AsyncSession, run_id: uuid.UUID) -> dict[date, float]:
     result = await session.execute(
-        select(ForecastPoint).where(
+        select(ForecastPoint.period, ForecastPoint.actual).where(
             ForecastPoint.run_id == run_id,
             ForecastPoint.kind == PointKind.ACTUAL,
             ForecastPoint.series_id.is_(None),
+            ForecastPoint.actual.is_not(None),
         )
     )
-    return {
-        point.period: float(point.actual) for point in result.scalars() if point.actual is not None
-    }
+    return {period: float(actual) for period, actual in result}
 
 
 def _disagreement_with_history(
@@ -323,6 +343,14 @@ async def score_run(
 
     if dataset_id is not None:
         source: Dataset | None = await dataset_service.get_dataset(session, dataset_id)
+        if dataset_id != run.dataset_id:
+            origin_kind = await session.scalar(
+                select(Dataset.source_kind).where(Dataset.id == run.dataset_id)
+            )
+            if (source.source_kind == "sample") != (origin_kind == "sample"):
+                raise ValidationError(
+                    "Demo data and real data cannot be scored against each other."
+                )
         choice = SourceChoice(dataset=source)
     else:
         choice = await choose_source(session, run)
@@ -692,6 +720,11 @@ async def stored_scorecard(session: AsyncSession, run_id: uuid.UUID) -> Scorecar
 
 
 def _nothing_to_score_against(choice: SourceChoice, from_period: date | None) -> str:
+    if choice.ambiguous:
+        return (
+            "the available files have no shared history to verify the source. "
+            "Select the actuals dataset explicitly."
+        )
     if choice.contradicting:
         one = choice.contradicting == 1
         return (

@@ -310,7 +310,9 @@ async def _attempt(
 
     try:
         async with session.begin_nested():
-            pulled = await _pull(session, sync, bound=bound, accept_schema=accept_schema)
+            pulled = await _pull(
+                session, sync, bound=bound, accept_schema=accept_schema, backfill=since is not None
+            )
     except AppError as exc:
         pulled = Pulled(SyncOutcome.FAILED, message=exc.message)
     except Exception as exc:
@@ -366,7 +368,12 @@ def _settle(sync: ConnectorSync, pulled: Pulled, now: datetime) -> None:
 
 
 async def _pull(
-    session: AsyncSession, sync: ConnectorSync, *, bound: str | None, accept_schema: bool
+    session: AsyncSession,
+    sync: ConnectorSync,
+    *,
+    bound: str | None,
+    accept_schema: bool,
+    backfill: bool,
 ) -> Pulled:
     connector = await connector_service.get_connector(session, sync.connector_id)
     adapter = build_adapter(
@@ -383,7 +390,7 @@ async def _pull(
             schema=sync.schema_name,
             table=sync.table_name,
             query=sync.query,
-            limit=sync.row_limit,
+            limit=sync.row_limit + 1,
             cursor_column=sync.cursor_column,
             after=bound,
         )
@@ -393,7 +400,23 @@ async def _pull(
             schema=sync.schema_name,
             table=sync.table_name,
             query=sync.query,
-            limit=sync.row_limit,
+            limit=sync.row_limit + 1,
+        )
+
+    more = incoming.height > sync.row_limit
+    if more:
+        if not (
+            sync.cursor_column
+            and bound is not None
+            and not backfill
+            and adapter.supports_cursor_paging
+        ):
+            raise ConnectorError(
+                "The source exceeds the row limit. Increase it or narrow the source and retry. "
+                "The stored dataset was preserved."
+            )
+        incoming = await asyncio.to_thread(
+            _complete_page, incoming, sync.cursor_column, sync.row_limit
         )
 
     dataset = await dataset_service.get_dataset(session, sync.dataset_id)
@@ -404,9 +427,11 @@ async def _pull(
         required=_required(dataset, sync.cursor_column),
         cursor=sync.cursor_column,
         bound=bound,
-        capped=incoming.height >= sync.row_limit,
+        backfill=backfill,
         strict=not accept_schema,
     )
+    if more:
+        merge.notes.append("The fetch reached the row limit; the next sync picks up the rest.")
 
     if merge.review:
         return Pulled(
@@ -457,6 +482,18 @@ def _required(dataset: Dataset, cursor: str | None) -> dict[str, str]:
     return required
 
 
+def _complete_page(frame: pl.DataFrame, cursor: str, limit: int) -> pl.DataFrame:
+    page = frame.head(limit)
+    if frame[cursor][limit - 1] == frame[cursor][limit]:
+        page = page.filter(pl.col(cursor) != frame[cursor][limit])
+    if page.is_empty():
+        raise ConnectorError(
+            "More rows share one cursor value than the row limit allows. Increase the row limit "
+            "or use a more precise cursor. The cursor has not advanced."
+        )
+    return page
+
+
 def _merge(
     existing_path: str,
     incoming: pl.DataFrame,
@@ -464,17 +501,25 @@ def _merge(
     required: dict[str, str],
     cursor: str | None,
     bound: str | None,
-    capped: bool,
+    backfill: bool,
     strict: bool,
 ) -> Merge:
-    existing = pl.read_parquet(existing_path)
+    schema = pl.read_parquet_schema(existing_path)
     fresh = incoming
-    if incoming.height:
+    replaced = 0
+    typed_increment = (
+        cursor is not None
+        and bound is not None
+        and cursor in schema
+        and (schema[cursor].is_numeric() or schema[cursor].is_temporal())
+        and incoming.schema == schema
+    )
+    if incoming.height and not typed_increment:
         profile = profile_frame(incoming)
         fresh = profile.normalised if profile.normalised is not None else incoming
 
-    review = _drift(existing.schema, fresh, required)
-    notes = _changes(existing.columns, fresh.columns)
+    review = _drift(schema, fresh, required)
+    notes = _changes(list(schema), fresh.columns)
     if review and strict:
         return Merge(None, fresh.height, None, review=review, notes=notes)
     if review:
@@ -484,22 +529,37 @@ def _merge(
         if not fresh.height:
             raise ConnectorError("The source returned no rows.")
         merged = fresh
+        existing = pl.read_parquet(existing_path)
     else:
-        limit = _as_cursor(bound, existing.schema.get(cursor), cursor)
-        kept = existing.filter((pl.col(cursor) <= limit) | pl.col(cursor).is_null())
-        fresh = _aligned(fresh, existing.schema).filter(pl.col(cursor) > limit)
-        if capped and fresh.height:
-            top = fresh[cursor].max()
-            below = fresh.filter(pl.col(cursor) < top)
-            if below.height:
-                fresh = below
-            notes.append("The fetch reached the row limit; the next sync picks up the rest.")
+        limit = _as_cursor(bound, schema.get(cursor), cursor)
+        if fresh.height and not backfill:
+            fresh, replaced = _new_rows(existing_path, fresh, cursor, limit)
+        elif fresh.height:
+            fresh = fresh.filter(pl.col(cursor) > limit)
+        if not backfill and not fresh.height:
+            return Merge(None, 0, bound, notes=notes)
+        existing = pl.read_parquet(existing_path)
+        kept = existing
+        if replaced:
+            kept = existing.filter((pl.col(cursor) != limit) | pl.col(cursor).is_null())
+        elif backfill:
+            keys = [cursor, *(name for name, role in required.items() if role == "series key")]
+            previous = existing.select(keys).filter(pl.col(cursor) > limit)
+            if previous.height:
+                if _loses_rows(previous, fresh.select(keys)):
+                    raise ConnectorError(
+                        "This backfill would remove stored rows. Check the source or run a full "
+                        "reload if those deletions are intended."
+                    )
+                kept = existing.filter((pl.col(cursor) <= limit) | pl.col(cursor).is_null())
+            elif not fresh.height:
+                return Merge(None, 0, _cursor_text(existing[cursor].max()), notes=notes)
         merged = pl.concat([kept, fresh], how="diagonal_relaxed")
 
     cursor_to = _cursor_text(merged[cursor].max()) if cursor in merged.columns else None
     if _same(merged, existing):
         return Merge(None, fresh.height, cursor_to, notes=notes)
-    return Merge(merged, fresh.height, cursor_to, notes=notes)
+    return Merge(merged, fresh.height - replaced, cursor_to, notes=notes)
 
 
 def _family(dtype: pl.DataType | None) -> str | None:
@@ -539,12 +599,38 @@ def _changes(stored: list[str], fresh: list[str]) -> list[str]:
     return notes
 
 
-def _aligned(fresh: pl.DataFrame, schema: pl.Schema) -> pl.DataFrame:
-    for name, dtype in schema.items():
-        if name in fresh.columns and fresh.schema[name] != dtype:
-            with contextlib.suppress(pl.exceptions.PolarsError):
-                fresh = fresh.with_columns(pl.col(name).cast(dtype))
-    return fresh
+def _new_rows(
+    path: str, fresh: pl.DataFrame, cursor: str, limit: pl.Expr
+) -> tuple[pl.DataFrame, int]:
+    newer = fresh.filter(pl.col(cursor) > limit)
+    boundary = fresh.filter(pl.col(cursor) == limit)
+    if boundary.is_empty():
+        return newer, 0
+    stored = pl.scan_parquet(path).filter(pl.col(cursor) == limit)
+    count = stored.select(pl.len()).collect().item()
+    if boundary.height <= count:
+        return newer, 0
+
+    old = stored.collect()
+    if set(old.columns) != set(boundary.columns):
+        raise ConnectorError("The last cursor group grew and its columns changed. Run a backfill.")
+    if _loses_rows(old, boundary.select(old.columns)):
+        raise ConnectorError("Stored rows changed at the last cursor value. Run a backfill.")
+    return fresh.filter(pl.col(cursor) >= limit), count
+
+
+def _loses_rows(previous: pl.DataFrame, fresh: pl.DataFrame) -> bool:
+    if fresh.height < previous.height:
+        return True
+    changes = pl.concat(
+        [
+            previous.select(pl.struct(pl.all()).alias("key"), pl.lit(-1).alias("delta")),
+            fresh.select(pl.struct(pl.all()).alias("key"), pl.lit(1).alias("delta")),
+        ],
+        how="vertical_relaxed",
+    )
+    counts = changes.group_by("key").agg(pl.col("delta").sum())
+    return bool((counts["delta"] < 0).any())
 
 
 def _as_cursor(text: str, dtype: pl.DataType | None, column: str) -> pl.Expr:
@@ -583,6 +669,8 @@ def _cursor_text(value: object) -> str | None:
 def _same(merged: pl.DataFrame, existing: pl.DataFrame) -> bool:
     if merged.schema != existing.schema or merged.height != existing.height:
         return False
+    if merged.equals(existing):
+        return True
     try:
         return merged.sort(merged.columns, nulls_last=True).equals(
             existing.sort(existing.columns, nulls_last=True)

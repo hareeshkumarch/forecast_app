@@ -15,7 +15,7 @@ fi
 echo "[entrypoint] running alembic migrations..."
 alembic upgrade head
 
-if [ "${RUN_SEED_ON_STARTUP:-true}" = "true" ]; then
+if [ "${RUN_SEED_ON_STARTUP:-false}" = "true" ]; then
   echo "[entrypoint] seeding database..."
   # Seeding is idempotent — it no-ops when the demo rows already exist. It exits
   # non-zero when the sample forecast fails, which is worth reporting but is not

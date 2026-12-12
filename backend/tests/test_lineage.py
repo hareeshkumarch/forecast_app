@@ -5,14 +5,18 @@ import uuid
 from pathlib import Path
 
 import polars as pl
+import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import ForecastError, ValidationError
+from app.database import seed
 from app.database.sample_data import generate_rows
-from app.models.entities import ActualsFeed, Dataset
+from app.models.entities import ActualsFeed, Connector, Dataset, ForecastRun
 from app.models.enums import ActualsCheck, ForecastFrequency, RunStatus
 from app.services import dataset_service, forecast_service, lineage_service, scoring_service
+from app.services.run_queries import resolve_run
 from tests.test_scoring import (
     HORIZON,
     WITHHELD,
@@ -52,6 +56,48 @@ async def _configure(
         name=name,
     )
     await session.commit()
+
+
+async def test_real_uploads_named_like_the_demo_are_never_seeded(session: AsyncSession) -> None:
+    first = await _dataset(session, generate_rows(), seed.SAMPLE_DATASET_NAME)
+    second = await _dataset(session, _scaled(2), seed.SAMPLE_DATASET_NAME)
+    assert first != second
+    assert await seed.seed()
+    assert await session.scalar(select(Connector.id)) is None
+    assert await session.scalar(select(ForecastRun.id)) is None
+    uploads = (await session.scalars(select(Dataset))).all()
+    assert len({item.parquet_path for item in uploads}) == 2
+    assert {item.source_kind for item in uploads} == {"upload"}
+
+
+async def test_demo_data_is_isolated_from_real_forecasts(session: AsyncSession) -> None:
+    sample = await seed.seed_dataset()
+    assert sample is not None and sample.source_kind == "sample"
+    again = await seed.seed_dataset()
+    assert again is not None and again.id == sample.id
+    demo_run = await _run_on(session, sample.id)
+    latest = await resolve_run(session, None)
+    assert latest is not None and latest.id == demo_run
+
+    cutoff = _months()[-(WITHHELD + 1)]
+    real = await _dataset(session, _rows_through(cutoff), seed.SAMPLE_DATASET_NAME)
+    assert await resolve_run(session, None) is None
+    run_id = await _run_on(session, real)
+    card = await scoring_service.score_run(session, run_id)
+    assert card.source_dataset_id is None
+    with pytest.raises(ValidationError, match="Demo data"):
+        await scoring_service.score_run(session, run_id, dataset_id=sample.id)
+
+
+async def test_a_version_must_exist_and_belong_to_its_run(session: AsyncSession) -> None:
+    partial, full = await _partial_and_full(session)
+    version = (await lineage_service.versions_of(session, full))[0]
+    run = ForecastRun(dataset_id=partial)
+    assert await lineage_service.pinned_input(session, run) is None
+    for version_id in (uuid.uuid4(), version.id):
+        run.dataset_version_id = version_id
+        with pytest.raises(ForecastError, match="pinned version"):
+            await lineage_service.pinned_input(session, run)
 
 
 async def test_an_upload_is_version_one_named_by_the_hash_of_its_stored_file(

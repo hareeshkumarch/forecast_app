@@ -57,8 +57,15 @@ async def seed_connectors() -> int:
 
 async def seed_dataset() -> Dataset | None:
     async with session_scope() as session:
-        existing = await session.execute(select(Dataset).where(Dataset.name == SAMPLE_DATASET_NAME))
-        found = existing.scalar_one_or_none()
+        real = await session.scalar(
+            select(Dataset.id).where(Dataset.source_kind != "sample").limit(1)
+        )
+        if real is not None:
+            logger.info("Skipping demo setup because the workspace already has data.")
+            return None
+        found = await session.scalar(
+            select(Dataset).where(Dataset.source_kind == "sample").limit(1)
+        )
         if found is not None:
             logger.info("Sample dataset already present; skipping.")
             return found
@@ -68,6 +75,7 @@ async def seed_dataset() -> Dataset | None:
             generate_csv_bytes(),
             SAMPLE_FILENAME,
             name=SAMPLE_DATASET_NAME,
+            source_kind="sample",
         )
 
         dataset = await dataset_service.configure(
@@ -139,10 +147,10 @@ async def seed_forecast(dataset_id: uuid.UUID) -> bool:
 
 async def seed() -> bool:
     configure_logging()
-    await seed_connectors()
     dataset = await seed_dataset()
     if dataset is None:
-        return False
+        return True
+    await seed_connectors()
     return await seed_forecast(dataset.id)
 
 

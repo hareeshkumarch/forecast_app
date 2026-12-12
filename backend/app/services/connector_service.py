@@ -278,12 +278,21 @@ async def import_dataset(
         )
 
     frame = await asyncio.to_thread(
-        adapter.fetch, schema=schema, table=table, query=query, limit=row_limit
+        adapter.fetch,
+        schema=schema,
+        table=table,
+        query=query,
+        limit=row_limit + int(sync is not None),
     )
 
     if frame.height == 0:
         raise ConnectorError("The import returned no rows.")
     if sync is not None:
+        if frame.height > row_limit:
+            raise ConnectorError(
+                "The initial sync exceeds the row limit. Increase it or narrow the source "
+                "before importing so the starting dataset is complete."
+            )
         sync.check(frame.columns)
 
     name = dataset_name or table or f"{connector.name} import"
