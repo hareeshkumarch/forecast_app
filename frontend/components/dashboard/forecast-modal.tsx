@@ -89,6 +89,7 @@ const FREQUENCIES: SelectOption<ForecastFrequency>[] = [
   { value: "weekly", label: "Weekly", hint: "One point per week" },
   { value: "monthly", label: "Monthly", hint: "One point per month" },
   { value: "quarterly", label: "Quarterly", hint: "One point per quarter" },
+  { value: "yearly", label: "Yearly", hint: "One point per year" },
 ];
 
 export const AGGREGATIONS: SelectOption<MeasureAggregation>[] = [

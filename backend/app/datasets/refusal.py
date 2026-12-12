@@ -346,7 +346,7 @@ def assess(
                     "The gaps between periods in this file are not regular, so the frequency "
                     "could not be detected. Which should it be forecast at?"
                 ),
-                options=("daily", "weekly", "monthly", "quarterly"),
+                options=("daily", "weekly", "monthly", "quarterly", "yearly"),
             )
         )
     elif profile.frequency_uncertain:
@@ -355,11 +355,11 @@ def assess(
                 code="uncertain_spacing",
                 column=time_choice.chosen,
                 question=(
-                    "The dates in this file are not spaced a day, a week, a month or a quarter "
+                    "The dates in this file are not spaced a day, a week, a month, a quarter or a year "
                     f"apart. They read as {profile.detected_frequency.value} because each falls "
                     "in a different period. Is that the frequency to forecast at?"
                 ),
-                options=("daily", "weekly", "monthly", "quarterly"),
+                options=("daily", "weekly", "monthly", "quarterly", "yearly"),
             )
         )
 

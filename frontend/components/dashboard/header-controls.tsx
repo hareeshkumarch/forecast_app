@@ -15,7 +15,7 @@ import {
   useSummary,
 } from "@/hooks/use-dashboard";
 import { FORECAST_VIEW_LABELS, formatDateRange, formatDayMonth, formatMonth, formatRelativeTime, humanizeModel } from "@/lib/format";
-import { labelGranularity, periodWindowEnd } from "@/lib/periods";
+import { labelGranularity, periodWindowEnd, periodWord } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { useDashboardFilters, useHasDashboardFilters, useUiStore } from "@/stores/ui-store";
 import type { ExportFormat, ForecastRun, ForecastView } from "@/types/api";
@@ -202,7 +202,7 @@ function RangeFields({ showReset = false }: { showReset?: boolean }) {
   const edited = start !== (rangeStart ?? "") || end !== (rangeEnd ?? "");
 
   const frequency = run?.frequency ?? "monthly";
-  const unit = frequency === "monthly" ? "months" : frequency === "daily" ? "days" : frequency === "weekly" ? "weeks" : "quarters";
+  const unit = periodWord(frequency, 2);
   const presetStart = summary?.range_start;
 
   function applyRange(start: string | null, end: string | null) {

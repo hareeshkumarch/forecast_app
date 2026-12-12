@@ -38,6 +38,7 @@ const FREQUENCIES: { value: ForecastFrequency; label: string }[] = [
   { value: "weekly", label: "Weekly" },
   { value: "monthly", label: "Monthly" },
   { value: "quarterly", label: "Quarterly" },
+  { value: "yearly", label: "Yearly" },
 ];
 
 const MAX_MB = 20;
