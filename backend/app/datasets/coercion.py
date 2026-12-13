@@ -4,6 +4,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 
 import polars as pl
 
@@ -447,6 +448,10 @@ def parse_dates(
         return _numeric_dates(series, name_suggests_date=name_suggests_date)
 
     text = series.cast(pl.Utf8, strict=False)
+    # Every layout tried below carries a year or a day, so text without a single digit can
+    # match none of them. Without this a column of names is read some eighty ways first.
+    if not text.str.contains(r"\d").any():
+        return None
     text = text.str.replace(_ZONE_SUFFIX, "")
     sample = text.drop_nulls().head(SAMPLE_ROWS)
     sample_list = [str(v) for v in sample.to_list()]
@@ -526,15 +531,28 @@ def _mixed_formats(text: pl.Series, total: int, day_first: bool) -> DateParse | 
 MIN_WIDE_PERIODS = 3
 
 
+@lru_cache(maxsize=4096)
+def _header_period(header: str, fiscal_start_month: int) -> date | None:
+    parsed = parse_dates(
+        pl.Series("header", [header]),
+        name_suggests_date=False,
+        fiscal_start_month=fiscal_start_month,
+    )
+    if parsed is None:
+        return None
+    values = parsed.values.drop_nulls()
+    return values[0] if values.len() else None
+
+
 def period_columns(names: list[str]) -> dict[str, date]:
+    # A header reads the same way every time, and one table's headers are read again by each
+    # layout check, profile and mapping proposal.
+    fiscal_start_month = _fiscal_start_month()
     found: dict[str, date] = {}
     for name in names:
-        parsed = parse_dates(pl.Series("header", [str(name)]), name_suggests_date=False)
-        if parsed is None:
-            continue
-        values = parsed.values.drop_nulls()
-        if values.len():
-            found[name] = values[0]
+        period = _header_period(str(name), fiscal_start_month)
+        if period is not None:
+            found[name] = period
     return found
 
 

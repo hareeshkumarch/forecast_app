@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import broadcast, email_templates, mailer
@@ -25,10 +25,30 @@ def is_admin(email: str, role: AccessRole | None = None) -> bool:
     return role is AccessRole.ADMIN or is_configured_admin(email)
 
 
+_SEEN = "access_rows"
+
+
+def _seen(session: AsyncSession) -> dict[str, AppUser] | None:
+    info = getattr(session, "info", None)
+    return None if info is None else info.setdefault(_SEEN, {})
+
+
 async def status_of(session: AsyncSession, user: AuthenticatedUser) -> AppUser | None:
     if user.is_anonymous or not user.id:
         return None
-    return await session.scalar(select(AppUser).where(AppUser.subject == user.id))
+
+    # One request asks this up to three times before its route runs: the approval gate, the
+    # workspace lookup and the permission guard. The row is kept for the life of the session
+    # and read again only if a rollback has expired it.
+    seen = _seen(session)
+    known = seen.get(user.id) if seen is not None else None
+    if known is not None and not inspect(known).expired:
+        return known
+
+    row = await session.scalar(select(AppUser).where(AppUser.subject == user.id))
+    if seen is not None and row is not None:
+        seen[user.id] = row
+    return row
 
 
 async def resolve(session: AsyncSession, user: AuthenticatedUser) -> AppUser | None:

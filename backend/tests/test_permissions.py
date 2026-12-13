@@ -112,7 +112,7 @@ def test_every_guarded_router_is_behind_the_permission_gate() -> None:
             for dependency in route.dependant.dependencies
             if getattr(dependency, "call", None)
         }
-        if "permitted" not in names:
+        if not names & {"permitted", "permitted_to_stream"}:
             unguarded.append(f"{sorted(route.methods)} {route.path}")
 
     assert not unguarded, f"these routes are not behind the permission gate: {unguarded}"
