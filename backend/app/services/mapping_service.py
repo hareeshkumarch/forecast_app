@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import hashlib
 import uuid
 from pathlib import Path
 
@@ -8,6 +10,7 @@ import polars as pl
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import mapping_cache
 from app.core.errors import NotFoundError, ValidationError
 from app.models.entities import Dataset, SchemaMapping
 from app.models.enums import ColumnKind
@@ -28,10 +31,17 @@ from app.services import dataset_service, lineage_service
 async def proposal_for(
     session: AsyncSession, dataset_id: uuid.UUID, *, use_memory: bool = True
 ) -> MappingProposal:
-    frame = await _frame_of(session, dataset_id)
-    remembered = await _remembered(session, frame) if use_memory else None
-    proposal, _ = await asyncio.to_thread(propose, frame, remembered=remembered)
-    return proposal
+    dataset = await dataset_service.get_dataset(session, dataset_id)
+    stamp = await asyncio.to_thread(_stamp, dataset)
+    remembered = await _remembered_by_columns(session, dataset) if use_memory else None
+
+    async def work() -> MappingProposal:
+        frame = await asyncio.to_thread(_read_frame, dataset)
+        proposal, _ = await asyncio.to_thread(propose, frame, remembered=remembered)
+        return proposal
+
+    cached = await mapping_cache.get_or_set(f"proposal:{stamp}:{_digest(remembered)}", work)
+    return copy.deepcopy(cached)  # type: ignore[no-any-return]
 
 
 async def report_for(
@@ -53,18 +63,30 @@ async def coverage_for(
     max_series: int = DEFAULT_MAX_SERIES,
     max_periods: int = DEFAULT_MAX_PERIODS,
 ) -> CoverageMatrix:
-    frame = await _frame_of(session, dataset_id)
-    remembered = await _remembered(session, frame)
-    proposal, working = await asyncio.to_thread(propose, frame, remembered=remembered)
+    dataset = await dataset_service.get_dataset(session, dataset_id)
+    stamp = await asyncio.to_thread(_stamp, dataset)
+    remembered = await _remembered_by_columns(session, dataset)
 
-    config = CanonicalConfig.from_proposal(proposal)
-    canonical = await asyncio.to_thread(to_canonical, working, config)
-    report = await asyncio.to_thread(
-        validate_canonical, canonical, frequency=config.frequency, covariates=config.covariates
-    )
-    return await asyncio.to_thread(
-        coverage_matrix, canonical, report, max_series=max_series, max_periods=max_periods
-    )
+    async def work() -> CoverageMatrix:
+        frame = await asyncio.to_thread(_read_frame, dataset)
+        proposal, working = await asyncio.to_thread(propose, frame, remembered=remembered)
+
+        config = CanonicalConfig.from_proposal(proposal)
+        canonical = await asyncio.to_thread(to_canonical, working, config)
+        report = await asyncio.to_thread(
+            validate_canonical, canonical, frequency=config.frequency, covariates=config.covariates
+        )
+        return await asyncio.to_thread(
+            coverage_matrix,
+            canonical,
+            report,
+            covariates=config.covariates,
+            max_series=max_series,
+            max_periods=max_periods,
+        )
+
+    key = f"coverage:{stamp}:{_digest(remembered)}:{max_series}:{max_periods}"
+    return await mapping_cache.get_or_set(key, work)  # type: ignore[no-any-return]
 
 
 async def accept(
@@ -191,8 +213,33 @@ async def _frame_of(session: AsyncSession, dataset_id: uuid.UUID) -> pl.DataFram
     return await asyncio.to_thread(_read_frame, dataset)
 
 
-def _read_frame(dataset: Dataset) -> pl.DataFrame:
+def _stored_table(dataset: Dataset) -> Path:
     path = Path(dataset.parquet_path or "")
     if not dataset.parquet_path or not path.exists():
         raise NotFoundError(f"Dataset {dataset.id} has no stored table to map.")
-    return pl.read_parquet(path)
+    return path
+
+
+def _read_frame(dataset: Dataset) -> pl.DataFrame:
+    return pl.read_parquet(_stored_table(dataset))
+
+
+def _stamp(dataset: Dataset) -> str:
+    # Names the stored table as it stands. A re-upload, a sync or any rewrite of the file
+    # changes it, so nothing cached under an older stamp can be served for the new data.
+    stat = _stored_table(dataset).stat()
+    return f"{dataset.id}:{dataset.content_sha256}:{stat.st_mtime_ns}:{stat.st_size}"
+
+
+def _columns_only(dataset: Dataset) -> pl.DataFrame:
+    return pl.DataFrame(schema=pl.read_parquet_schema(_stored_table(dataset)))
+
+
+async def _remembered_by_columns(session: AsyncSession, dataset: Dataset) -> Recall | None:
+    # What is remembered depends on the column names and types alone, which the file's footer
+    # gives without reading a row.
+    return await _remembered(session, await asyncio.to_thread(_columns_only, dataset))
+
+
+def _digest(remembered: Recall | None) -> str:
+    return hashlib.sha256(repr(remembered).encode()).hexdigest()[:16]
