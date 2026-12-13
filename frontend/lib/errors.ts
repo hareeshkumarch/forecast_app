@@ -1,4 +1,4 @@
-import { ApiError } from "@/lib/api";
+import { ApiError } from "@/lib/api-error";
 
 const TITLES: Record<number, string> = {
   0: "Can't reach the server",

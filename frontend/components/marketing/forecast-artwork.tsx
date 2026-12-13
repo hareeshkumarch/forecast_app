@@ -9,6 +9,8 @@ type Angle = { yaw: number; pitch: number };
 type Period = { month: string; value: number; range?: readonly [number, number] };
 type Palette = { platform: Material; ground: string; glow: string; grid: string; label: string; forecastLabel: string; cutoff: string };
 type Pose = Angle & { time: number; grow: number };
+type Layer = { image: HTMLCanvasElement; width: number; height: number };
+type Layers = { key: string; ground: Layer | null; glow: Layer | null };
 
 const PALETTES: Record<"dark" | "light", Palette> = {
   dark: {
@@ -51,7 +53,10 @@ const BAR_SPAN = 0.46;
 const RANGE_LAG = 2.2;
 const INTRO_MS = GROW_MS * ((PERIODS.length - 1 + RANGE_LAG) * BAR_STAGGER + BAR_SPAN);
 const SETTLED = 0.001;
-const AMBIENT_FRAME_DELAY_MS = 25;
+// Once the bars have grown the scene only sways, a few pixels a second. About twelve frames a
+// second carries that, and halves what an open tab asks of a phone. Following the pointer and
+// the opening animation still run at the display's full rate.
+const AMBIENT_FRAME_DELAY_MS = 66;
 
 const periodCenter = (index: number) => (index - (PERIODS.length - 1) / 2) * PERIOD_SPACING;
 const FIRST_FORECAST = PERIODS.findIndex((period) => period.range);
@@ -150,11 +155,92 @@ function drawAxes(
   context.globalAlpha = 1;
 }
 
-function drawScene(context: CanvasRenderingContext2D, width: number, height: number, pose: Pose, palette: Palette) {
+const GROUND_BLUR = 24;
+const GROUND_TILT = -0.12;
+const GROUND_REACH = { x: 3.9, y: 0.82 };
+const GLOW_REACH = 2.15;
+
+const sceneScale = (width: number, height: number) => Math.min(width / 10.35, height / 5.3);
+
+function groundShadow(context: CanvasRenderingContext2D, at: Point, scale: number, palette: Palette) {
+  context.save();
+  context.fillStyle = palette.ground;
+  context.shadowColor = palette.ground;
+  context.shadowBlur = GROUND_BLUR;
+  context.beginPath();
+  context.ellipse(at.x, at.y, scale * GROUND_REACH.x, scale * GROUND_REACH.y, GROUND_TILT, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+}
+
+function glowDisc(context: CanvasRenderingContext2D, at: Point, radius: number, palette: Palette) {
+  const glow = context.createRadialGradient(at.x, at.y, 0, at.x, at.y, radius);
+  glow.addColorStop(0, palette.glow + "40");
+  glow.addColorStop(1, palette.glow + "00");
+  context.fillStyle = glow;
+  context.fillRect(at.x - radius, at.y - radius, radius * 2, radius * 2);
+}
+
+function prerender(
+  width: number,
+  height: number,
+  density: number,
+  draw: (context: CanvasRenderingContext2D, centre: Point) => void,
+): Layer | null {
+  const image = document.createElement("canvas");
+  image.width = Math.max(1, Math.ceil(width * density));
+  image.height = Math.max(1, Math.ceil(height * density));
+  const context = image.getContext("2d");
+  if (!context) return null;
+  context.scale(density, density);
+  draw(context, { x: width / 2, y: height / 2 });
+  return { image, width, height };
+}
+
+// The blurred ground shadow and the glow are the two costly fills in a frame, and the sway
+// never changes their shape, only where they sit. They are drawn once for a given size and
+// theme and stamped into each frame after that, which is what the scene repaints forever.
+function layersFor(scale: number, density: number, palette: Palette, held: Layers | null): Layers {
+  const key = [scale, density, palette.ground, palette.glow].join(":");
+  if (held?.key === key) return held;
+
+  const cos = Math.cos(GROUND_TILT);
+  const sin = Math.sin(GROUND_TILT);
+  const reachX = scale * GROUND_REACH.x;
+  const reachY = scale * GROUND_REACH.y;
+  const margin = GROUND_BLUR * 2;
+  const radius = scale * GLOW_REACH;
+
+  return {
+    key,
+    ground: prerender(
+      2 * (Math.hypot(reachX * cos, reachY * sin) + margin),
+      2 * (Math.hypot(reachX * sin, reachY * cos) + margin),
+      density,
+      (context, centre) => groundShadow(context, centre, scale, palette),
+    ),
+    glow: prerender(radius * 2, radius * 2, density, (context, centre) =>
+      glowDisc(context, centre, radius, palette),
+    ),
+  };
+}
+
+function stamp(context: CanvasRenderingContext2D, layer: Layer, at: Point) {
+  context.drawImage(layer.image, at.x - layer.width / 2, at.y - layer.height / 2, layer.width, layer.height);
+}
+
+function drawScene(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  pose: Pose,
+  palette: Palette,
+  layers: Layers,
+) {
   const { time, grow } = pose;
   const yaw = pose.yaw + Math.sin(time * 0.55) * 0.07;
   const pitch = pose.pitch + Math.sin(time * 0.4) * 0.022;
-  const scale = Math.min(width / 10.35, height / 5.3);
+  const scale = sceneScale(width, height);
   const yawCos = Math.cos(yaw);
   const yawSin = Math.sin(yaw);
   const pitchCos = Math.cos(pitch);
@@ -173,25 +259,15 @@ function drawScene(context: CanvasRenderingContext2D, width: number, height: num
   context.lineJoin = "round";
 
   const ground = project(0, -0.27, 0.3);
-  context.save();
-  context.fillStyle = palette.ground;
-  context.shadowColor = palette.ground;
-  context.shadowBlur = 24;
-  context.beginPath();
-  context.ellipse(ground.x, ground.y, scale * 3.9, scale * 0.82, -0.12, 0, Math.PI * 2);
-  context.fill();
-  context.restore();
+  if (layers.ground) stamp(context, layers.ground, ground);
+  else groundShadow(context, ground, scale, palette);
 
   block(context, project, -4.25, 4.27, -0.2, 0, 1.8, palette.platform);
   const landing = project(2.05, 0.02, 0.4);
-  const radius = scale * 2.15;
-  const glow = context.createRadialGradient(landing.x, landing.y, 0, landing.x, landing.y, radius);
-  glow.addColorStop(0, palette.glow + "40");
-  glow.addColorStop(1, palette.glow + "00");
   context.save();
   context.globalAlpha = 0.7 + 0.3 * Math.sin(time * 1.3);
-  context.fillStyle = glow;
-  context.fillRect(landing.x - radius, landing.y - radius, radius * 2, radius * 2);
+  if (layers.glow) stamp(context, layers.glow, landing);
+  else glowDisc(context, landing, scale * GLOW_REACH, palette);
   context.restore();
 
   context.save();
@@ -255,6 +331,8 @@ export function ForecastArtwork() {
     let height = 0;
     let frame = 0;
     let pause = 0;
+    let density = 1;
+    let layers: Layers | null = null;
 
     const paint = (now = began) => {
       if (!width || !height) return;
@@ -264,14 +342,16 @@ export function ForecastArtwork() {
         time: still ? 0 : (now - began) / 1000,
         grow: still ? 1 : (now - began) / GROW_MS,
       };
-      drawScene(context, width, height, pose, PALETTES[root.dataset.theme === "light" ? "light" : "dark"]);
+      const palette = PALETTES[root.dataset.theme === "light" ? "light" : "dark"];
+      layers = layersFor(sceneScale(width, height), density, palette, layers);
+      drawScene(context, width, height, pose, palette, layers);
     };
 
     const resize = () => {
       const bounds = canvas.getBoundingClientRect();
       width = bounds.width;
       height = bounds.height;
-      const density = Math.min(window.devicePixelRatio || 1, 2);
+      density = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(width * density);
       canvas.height = Math.round(height * density);
       context.setTransform(density, 0, 0, density, 0, 0);

@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 
+import { AppLink } from "@/components/marketing/app-link";
 import { ForecastArtwork } from "@/components/marketing/forecast-artwork";
 import { Mark } from "@/components/marketing/mark";
 import { ThemeToggle } from "@/components/marketing/theme-toggle";
@@ -45,18 +46,18 @@ export function Landing() {
           </Link>
           <div className="flex shrink-0 items-center gap-0.5 whitespace-nowrap sm:gap-3">
             <ThemeToggle />
-            <Link
+            <AppLink
               href="/signin"
               className="inline-flex h-11 items-center px-1.5 text-[12px] text-text-secondary transition-colors hover:text-text-primary fine:h-8 max-[360px]:px-1 sm:px-2"
             >
               Sign in
-            </Link>
-            <Link
+            </AppLink>
+            <AppLink
               href={SIGN_UP}
               className="inline-flex h-11 items-center rounded-button border border-border-strong px-2 text-[11px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted fine:h-8 max-[360px]:px-1 sm:px-3 sm:text-[12px]"
             >
               Request access
-            </Link>
+            </AppLink>
           </div>
         </nav>
       </header>
@@ -65,10 +66,9 @@ export function Landing() {
         <section>
           <div className="page-shell relative grid items-center gap-5 py-12 sm:gap-12 sm:py-16 lg:grid-cols-[minmax(0,3fr)_minmax(0,4fr)] lg:gap-10 lg:py-20 xl:gap-16">
             <div className="min-w-0 max-w-[34rem]">
-              <h1
-                className="rise-in text-balance text-[clamp(2.25rem,3.3vw,3rem)] font-medium leading-[1.1] tracking-[-0.035em] max-[360px]:text-[31px]"
-                style={delay(0)}
-              >
+              {/* The headline is the largest thing on the page, so it is there in the first
+                  paint. Fading it in from nothing held that paint back on slow phones. */}
+              <h1 className="text-balance text-[clamp(2.25rem,3.3vw,3rem)] font-medium leading-[1.1] tracking-[-0.035em] max-[360px]:text-[31px]">
                 Forecast demand. Plan what to order.
               </h1>
               <p
@@ -79,13 +79,13 @@ export function Landing() {
                 before you place your next order.
               </p>
               <div className="rise-in mt-8" style={delay(160)}>
-                <Link
+                <AppLink
                   href={SIGN_UP}
                   className="group inline-flex min-h-11 items-center gap-2 rounded-button bg-accent px-5 text-[13px] text-on-accent transition-colors hover:bg-accent-hover fine:min-h-[38px]"
                 >
                   Request access
                   <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
-                </Link>
+                </AppLink>
               </div>
             </div>
             <ForecastArtwork />
@@ -137,13 +137,13 @@ export function Landing() {
               <br />
               No credit card or sales call required.
             </p>
-            <Link
+            <AppLink
               href={SIGN_UP}
               className="group mt-10 inline-flex h-[46px] items-center gap-2 rounded-button border border-border-strong px-7 text-[13px] font-medium transition-colors hover:border-text-muted hover:bg-surface-muted"
             >
               Request access
               <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
-            </Link>
+            </AppLink>
           </div>
         </section>
       </main>
@@ -152,12 +152,12 @@ export function Landing() {
         <div className="page-shell flex flex-wrap items-center justify-between gap-4 py-8 text-caption text-text-muted">
           <span>© {new Date().getFullYear()} Forecast Hub</span>
           <div className="flex gap-5">
-            <Link href="/signin" className="transition-colors hover:text-text-primary">
+            <AppLink href="/signin" className="transition-colors hover:text-text-primary">
               Sign in
-            </Link>
-            <Link href="/dashboard" className="transition-colors hover:text-text-primary">
+            </AppLink>
+            <AppLink href="/dashboard" className="transition-colors hover:text-text-primary">
               Open workspace
-            </Link>
+            </AppLink>
           </div>
         </div>
       </footer>

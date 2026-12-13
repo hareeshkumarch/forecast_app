@@ -72,6 +72,7 @@ import type {
   Workspace,
 } from "@/types/api";
 
+import { ApiError } from "@/lib/api-error";
 import { accessToken, refreshedAccessToken } from "@/lib/supabase";
 import { chosenWorkspace, WORKSPACE_HEADER } from "@/lib/workspace";
 
@@ -80,38 +81,7 @@ export const API_BASE_URL =
     ? process.env.API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000"
     : process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
-export class ApiError extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly detail: Record<string, unknown>;
-  readonly requestId: string | null;
-  readonly retryAfterMs: number | null;
-
-  constructor(
-    status: number,
-    code: string,
-    message: string,
-    detail: Record<string, unknown>,
-    requestId: string | null = null,
-    retryAfterMs: number | null = null,
-  ) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.code = code;
-    this.detail = detail;
-    this.requestId = requestId;
-    this.retryAfterMs = retryAfterMs;
-  }
-
-  get isRetryable(): boolean {
-    return this.status === 0 || this.status === 408 || this.status === 429 || this.status >= 500;
-  }
-
-  get isOffline(): boolean {
-    return this.code === "offline";
-  }
-}
+export { ApiError };
 
 const RETRY_AFTER_CEILING_MS = 120_000;
 
