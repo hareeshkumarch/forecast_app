@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.deps import current_user, permitted
+from app.api.deps import current_user, permitted, permitted_to_stream
 from app.api.routes import (
     alerts,
     audit,
@@ -210,6 +210,7 @@ api.include_router(connectors.router, dependencies=guarded)
 api.include_router(connector_syncs.router, dependencies=guarded)
 api.include_router(datasets.router, dependencies=guarded)
 api.include_router(forecasts.router, dependencies=guarded)
+api.include_router(forecasts.stream_router, dependencies=[Depends(permitted_to_stream)])
 api.include_router(batches.router, dependencies=guarded)
 api.include_router(forecast_plans.router, dependencies=guarded)
 api.include_router(alerts.router, dependencies=guarded)

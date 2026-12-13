@@ -68,6 +68,8 @@ logger = get_logger(__name__)
 
 router = APIRouter(prefix="/forecasts", tags=["forecasts"])
 
+stream_router = APIRouter(prefix="/forecasts", tags=["forecasts"])
+
 
 SSE_KEEPALIVE_SECONDS = 15.0
 
@@ -623,7 +625,7 @@ async def get_series(
     )
 
 
-@router.get(
+@stream_router.get(
     "/{run_id}/events",
     summary="Server-Sent Events stream of forecast progress",
     response_class=StreamingResponse,
