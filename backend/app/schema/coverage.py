@@ -72,10 +72,11 @@ def coverage_matrix(
     frame: pl.DataFrame,
     report: ValidationReport,
     *,
+    covariates: list[str] | None = None,
     max_series: int = DEFAULT_MAX_SERIES,
     max_periods: int = DEFAULT_MAX_PERIODS,
 ) -> CoverageMatrix:
-    assert_canonical(frame)
+    assert_canonical(frame, covariates=covariates)
 
     matrix = CoverageMatrix(
         frequency=report.frequency,

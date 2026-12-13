@@ -60,6 +60,12 @@ async def _limit(session: AsyncSession, seconds: float) -> None:
     info = getattr(session, "info", None)
     if info is not None:
         info[_BUDGET] = seconds
+        # `after_begin` arms the budget on the first statement of every transaction, so a
+        # session that has not begun one needs nothing sent here. Sending it anyway opened a
+        # transaction for every request, including those that never read the database, and
+        # set the same timeout twice in a row.
+        if not session.in_transaction():
+            return
     await session.execute(text(f"SET LOCAL statement_timeout = {int(seconds * 1000)}"))
 
 

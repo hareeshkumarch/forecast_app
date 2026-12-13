@@ -184,7 +184,10 @@ class AsyncCache(Generic[T]):
 
 dashboard_cache: AsyncCache[Any] = AsyncCache("dashboard")
 
-CACHES: tuple[AsyncCache[Any], ...] = (dashboard_cache,)
+# Mapping proposals and coverage grids. A grid can run to a few megabytes, hence the low ceiling.
+mapping_cache: AsyncCache[Any] = AsyncCache("mapping", max_entries=48)
+
+CACHES: tuple[AsyncCache[Any], ...] = (dashboard_cache, mapping_cache)
 
 
 def clear_all() -> None:

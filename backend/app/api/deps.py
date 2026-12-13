@@ -14,7 +14,7 @@ from app.core.errors import ValidationError
 from app.core.logging import bind
 from app.core.permissions import Permission, allows, permission_for
 from app.core.workspace import HEADER, QUERY_PARAMETER, enter, leave, parse
-from app.database.session import get_session
+from app.database.session import get_session, session_scope
 from app.schemas.dashboard import DashboardQuery
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -109,9 +109,9 @@ async def approved_user(
 ApprovedUser = Annotated[AuthenticatedUser, Depends(approved_user)]
 
 
-async def permitted(
-    request: Request, session: AsyncSession = Depends(get_session)
-) -> AsyncIterator[AuthenticatedUser]:
+async def _authorised(
+    request: Request, session: AsyncSession
+) -> tuple[AuthenticatedUser, uuid.UUID]:
     from app.services import workspace_service
 
     user = await approved_user(request, session)
@@ -125,7 +125,28 @@ async def permitted(
 
     request.state.workspace_id = access.workspace_id
     bind(workspace_id=access.workspace_id)
-    token = enter(access.workspace_id)
+    return user, access.workspace_id
+
+
+async def permitted(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> AsyncIterator[AuthenticatedUser]:
+    user, workspace_id = await _authorised(request, session)
+    token = enter(workspace_id)
+    try:
+        yield user
+    finally:
+        leave(token)
+
+
+async def permitted_to_stream(request: Request) -> AsyncIterator[AuthenticatedUser]:
+    # A stream outlives its request by up to half an hour. The request-scoped session is only
+    # released once the response has ended, so a stream guarded by `permitted` keeps a pooled
+    # connection idle in a transaction for as long as it is open. The same check runs here in
+    # a session that is closed before the first byte is sent.
+    async with session_scope() as session:
+        user, workspace_id = await _authorised(request, session)
+    token = enter(workspace_id)
     try:
         yield user
     finally:
