@@ -7,6 +7,8 @@ const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
       "font-size": [{ text: FONT_SIZES }],
+      "bg-image": [{ bg: ["queue-stripe"] }],
+      "bg-size": [{ bg: ["stripe"] }],
     },
   },
 });

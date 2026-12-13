@@ -43,6 +43,7 @@ from app.forecasting.calibration import (
     calibrate,
     realised_coverage,
 )
+from app.forecasting.deadline import fitting_until
 from app.forecasting.decomposition import Driver, decompose_drivers
 from app.forecasting.diagnostics import (
     SeriesProfile,
@@ -891,7 +892,13 @@ def run_forecast(
     non_negative = nonnegative_target(values)
 
     def serve(model: Forecaster) -> FloatArray:
-        model.fit(train_values, train_periods)
+        search_until = (
+            None
+            if model.kind in BASELINE_MODELS
+            else time.monotonic() + settings.forecast_candidate_budget_seconds
+        )
+        with fitting_until(search_until, interrupts=False):
+            model.fit(train_values, train_periods)
         with timings.measure(Stage.PREDICT):
             predicted = np.asarray(model.predict(horizon, forecast_index), dtype=float).ravel()
         if predicted.size != horizon:
@@ -1360,8 +1367,12 @@ def _fit_budget_report(
 ) -> dict[str, object]:
     allowance = None if served in BASELINE_MODELS else settings.forecast_candidate_budget_seconds
     return {
-        "enforcement": "advisory",
-        "checked": "before each candidate and each fold starts; work already running finishes",
+        "enforcement": "cooperative",
+        "checked": (
+            "before each candidate and each fold starts, between the alternatives a model "
+            "tries inside one fit, and at every optimiser step of an ETS or SARIMAX fit; "
+            "the final fit stops searching at its allowance but is never interrupted"
+        ),
         "candidate_seconds": settings.forecast_candidate_budget_seconds,
         "run_seconds": settings.forecast_fit_budget_seconds,
         "exempt": sorted(kind.value for kind in BASELINE_MODELS),

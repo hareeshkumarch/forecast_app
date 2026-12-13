@@ -23,6 +23,7 @@
   --surface-muted: rgb(var(--surface-muted-rgb));
   --border: #e4e4e7;
   --border-strong: #d0d0d6;
+  --control-border: #86868f;
 
   --text-primary: #0c0c0e;
   --text-secondary: #52525b;
@@ -43,6 +44,11 @@
   --teal: #0284c7;
   --gold: #d97706;
   --sand: #a1a1aa;
+  --cobalt: #124ca9;
+  --aqua: #0ba389;
+  --violet: #7436e3;
+  --plum: #743673;
+  --orchid: #c85fff;
 
   --positive: #087436;
   --positive-soft-rgb: 236 249 240;
@@ -102,6 +108,7 @@
   --surface-muted: rgb(var(--surface-muted-rgb));
   --border: #212124;
   --border-strong: #404045;
+  --control-border: #707078;
 
   --text-primary: #e6e6e6;
   --text-secondary: #a1a1aa;
@@ -120,6 +127,11 @@
   --teal: #1ab6ff;
   --gold: #ffab1a;
   --sand: #808080;
+  --cobalt: #0167b9;
+  --aqua: #009981;
+  --violet: #8149f5;
+  --plum: #b90194;
+  --orchid: #b67cc3;
 
   --positive: #00ff6a;
   --positive-soft-rgb: 10 38 22;
@@ -198,7 +210,7 @@ input[type="radio"] {
   place-content: center;
   flex-shrink: 0;
   margin: 0;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   border-radius: 0;
   background: var(--canvas);
   cursor: pointer;

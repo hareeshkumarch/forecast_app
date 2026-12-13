@@ -15,6 +15,7 @@ import {
   Skeleton,
 } from "@/components/ui/primitives";
 import { useDecision } from "@/hooks/use-dashboard";
+import { articleFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { DecisionGrade } from "@/types/api";
 
@@ -150,7 +151,7 @@ function PlanRange({
         Totals over the horizon.
         {level == null
           ? " Commit to the lower bound and hold capacity for the upper."
-          : ` At a ${level}% interval, demand clears the lower bound in about ${Math.round(
+          : ` At ${articleFor(level)} ${level}% interval, demand clears the lower bound in about ${Math.round(
               (1 - (1 - (confidence as number)) / 2) * 10,
             )} periods in ten. The upper bound sizes capacity, not commitment.`}
       </p>

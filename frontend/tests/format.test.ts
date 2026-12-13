@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  articleFor,
   formatBytes,
   formatCompact,
+  formatDated,
   formatDateRange,
   formatMetric,
   formatMonth,
@@ -11,6 +13,8 @@ import {
   formatTimeUntil,
   humanizeModel,
 } from "@/lib/format";
+
+const MID_2026 = new Date("2026-06-15T12:00:00Z");
 
 describe("formatCompact", () => {
   it("matches the backend's compact notation", () => {
@@ -85,6 +89,56 @@ describe("dates", () => {
     expect(formatDateRange(null, "2026-06-01")).toBe("All dates");
   });
 
+  it("leaves the year off a range of days inside the current year", () => {
+    expect(formatDateRange("2026-01-05", "2026-01-19", "day", MID_2026)).toBe("Jan 5 – Jan 19");
+  });
+
+  it("says the year once when a range of days sits in another year", () => {
+    expect(formatDateRange("2025-01-02", "2025-12-29", "day", MID_2026)).toBe(
+      "Jan 2 – Dec 29, 2025",
+    );
+    expect(formatDateRange("2027-01-04", "2027-03-29", "day", MID_2026)).toBe(
+      "Jan 4 – Mar 29, 2027",
+    );
+  });
+
+  it("keeps the year on both ends when a range spans more than one", () => {
+    expect(formatDateRange("2023-01-02", "2025-12-29", "day", MID_2026)).toBe(
+      "Jan 2, 2023 – Dec 29, 2025",
+    );
+    expect(formatDateRange("2025-12-29", "2026-01-04", "day", MID_2026)).toBe(
+      "Dec 29, 2025 – Jan 4, 2026",
+    );
+  });
+
+  it("keeps the year on a range of hours the same way", () => {
+    expect(formatDateRange("2026-03-22T00:00:00", "2026-03-22T23:00:00", "hour", MID_2026)).toBe(
+      "Mar 22, 00:00 – Mar 22, 23:00",
+    );
+    expect(formatDateRange("2024-03-01T00:00:00", "2024-03-22T23:00:00", "hour", MID_2026)).toBe(
+      "Mar 1, 00:00 – Mar 22, 23:00, 2024",
+    );
+    expect(formatDateRange("2024-12-31T22:00:00", "2025-01-01T03:00:00", "hour", MID_2026)).toBe(
+      "Dec 31, 2024, 22:00 – Jan 1, 2025, 03:00",
+    );
+    expect(formatDateRange("2024-03-01", "2024-03-22", "hour", MID_2026)).toBe(
+      "Mar 1 – Mar 22, 2024",
+    );
+  });
+
+  it("always shows the year on a range of months", () => {
+    expect(formatDateRange("2023-01-01", "2025-06-01", "month", MID_2026)).toBe(
+      "Jan 2023 – Jun 2025",
+    );
+  });
+
+  it("says the year of a single date unless it is this year", () => {
+    expect(formatDated("2026-01-05", "day", MID_2026)).toBe("Jan 5");
+    expect(formatDated("2023-01-05", "day", MID_2026)).toBe("Jan 5, 2023");
+    expect(formatDated("2023-01-05T09:00:00", "hour", MID_2026)).toBe("Jan 5, 2023, 09:00");
+    expect(formatDated("2026-06-01", "month", MID_2026)).toBe("Jun 2026");
+  });
+
   it("says how long until a scheduled time, and when it is already due", () => {
     const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
     expect(formatTimeUntil(inMinutes(-5))).toBe("due now");
@@ -107,10 +161,45 @@ describe("formatMetric", () => {
 });
 
 describe("misc", () => {
-  it("humanizes model identifiers", () => {
-    expect(humanizeModel("holt_winters")).toBe("Holt Winters");
-    expect(humanizeModel("gradient_boosting")).toBe("Gradient Boosting");
+  it("gives every model the name the picker uses", () => {
+    expect(
+      [
+        "naive",
+        "seasonal_naive",
+        "holt_winters",
+        "ets",
+        "theta",
+        "croston",
+        "sarimax",
+        "prophet",
+        "gradient_boosting",
+        "ensemble",
+      ].map(humanizeModel),
+    ).toEqual([
+      "Naive",
+      "Seasonal Naive",
+      "Holt-Winters",
+      "Auto-ETS",
+      "Theta",
+      "Croston",
+      "SARIMAX",
+      "Prophet",
+      "Gradient Boosting",
+      "Ensemble",
+    ]);
+  });
+
+  it("title-cases a model it has no name for", () => {
+    expect(humanizeModel("neural_prophet")).toBe("Neural Prophet");
+    expect(humanizeModel("constructor")).toBe("Constructor");
     expect(humanizeModel(null)).toBe("—");
+  });
+
+  it("picks the article a number is spoken with", () => {
+    expect([8, 11, 18, 80, 85, 89].map(articleFor)).toEqual(["an", "an", "an", "an", "an", "an"]);
+    expect([1, 10, 50, 70, 90, 95, 99, 100, 110, 180].map(articleFor)).toEqual(
+      Array.from({ length: 10 }, () => "a"),
+    );
   });
 
   it("formats byte sizes", () => {

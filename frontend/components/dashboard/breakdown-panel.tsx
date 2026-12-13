@@ -19,6 +19,8 @@ import {
   chartColors,
   dashboardBarMotion,
   splitLine,
+  tooltipHeader,
+  tooltipRow,
   tooltipStyle,
 } from "@/lib/chart-theme";
 import { formatCompact, formatPercent, formatSignedPercent } from "@/lib/format";
@@ -30,6 +32,13 @@ const READABLE_SLICES = 7;
 
 const PANEL_ROWS = 8;
 
+const ENLARGED_ROWS = 24;
+
+function rowsShown(total: number): string {
+  const count = `${total.toLocaleString()} ${total === 1 ? "value" : "values"}`;
+  return total > PANEL_ROWS ? `Top ${PANEL_ROWS} of ${count}` : `${count}, largest first`;
+}
+
 export function BreakdownPanel({ breakdown }: { breakdown: BreakdownRef }) {
   const { data, isLoading, isError, error, refetch } = useBreakdown(breakdown.column);
   const rows = data?.rows ?? [];
@@ -39,7 +48,7 @@ export function BreakdownPanel({ breakdown }: { breakdown: BreakdownRef }) {
   return (
     <Panel
       title={`Forecast by ${breakdown.label}`}
-      subtitle={rows.length > 0 ? `${count}, largest first` : "Where the forecast comes from"}
+      subtitle={rows.length > 0 ? rowsShown(rows.length) : "Where the forecast comes from"}
       state={{ isLoading, isError, error, refetch: () => void refetch() }}
       isEmpty={rows.length === 0}
       empty={{
@@ -81,7 +90,7 @@ function BreakdownChart({
 }) {
   const revision = useThemeRevision();
   const option = useMemo(
-    () => buildOption(rows.slice(0, enlarged ? 24 : PANEL_ROWS), currency),
+    () => buildOption(rows.slice(0, enlarged ? ENLARGED_ROWS : PANEL_ROWS), currency),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, enlarged, currency, revision],
   );
@@ -95,6 +104,25 @@ const LEGEND_TEXT = (colors: ChartPalette) => ({
   s: { fontSize: 10, lineHeight: 15, color: colors.textMuted },
 });
 
+function rowTooltip(
+  row: BreakdownRow | undefined,
+  marker: unknown,
+  currency: boolean,
+  colors: ChartPalette,
+): string {
+  if (!row) return "";
+  return [
+    tooltipHeader(row.label, colors),
+    tooltipRow(
+      typeof marker === "string" ? marker : colors.accent,
+      "Forecast",
+      formatCompact(row.forecast, currency),
+      colors,
+    ),
+    tooltipRow(colors.textMuted, "Share", formatPercent(row.share, 1), colors),
+  ].join("");
+}
+
 function buildOption(rows: BreakdownRow[], currency: boolean): ChartOption {
   const colors = chartColors();
   const palette = categoricalPalette(colors);
@@ -103,7 +131,14 @@ function buildOption(rows: BreakdownRow[], currency: boolean): ChartOption {
     const byLabel = new Map(rows.map((row) => [row.label, row]));
 
     return {
-      tooltip: { ...tooltipStyle(colors), trigger: "item" },
+      tooltip: {
+        ...tooltipStyle(colors),
+        trigger: "item",
+        formatter: (params: unknown) => {
+          const { name, color } = params as { name: string; color?: unknown };
+          return rowTooltip(byLabel.get(name), color, currency, colors);
+        },
+      },
       legend: {
         orient: "vertical",
 
@@ -149,7 +184,15 @@ function buildOption(rows: BreakdownRow[], currency: boolean): ChartOption {
   const ordered = [...rows].reverse();
   return {
     grid: { left: 4, right: 16, top: 8, bottom: 4, containLabel: true },
-    tooltip: { ...tooltipStyle(colors), trigger: "axis", axisPointer: { type: "shadow" } },
+    tooltip: {
+      ...tooltipStyle(colors),
+      trigger: "axis",
+      axisPointer: { type: "shadow" },
+      formatter: (params: unknown) => {
+        const [first] = (Array.isArray(params) ? params : [params]) as { dataIndex: number }[];
+        return first ? rowTooltip(ordered[first.dataIndex], colors.accent, currency, colors) : "";
+      },
+    },
     xAxis: {
       type: "value",
       axisLabel: { ...axisLabel(colors), formatter: (v: number) => formatCompact(v, currency) },
@@ -319,7 +362,7 @@ function Enlarged({
 
           <p className="text-caption text-text-muted">
             Showing {shown.length.toLocaleString()} of {rows.length.toLocaleString()}
-            {shown.length > 24 ? " — the chart draws the top 24" : ""}.
+            {shown.length > ENLARGED_ROWS ? ` — the chart draws the top ${ENLARGED_ROWS}` : ""}.
           </p>
         </>
       )}

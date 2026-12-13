@@ -4,6 +4,8 @@ import asyncio
 import multiprocessing
 import os
 import signal
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -517,7 +519,13 @@ def _in_daemonic_process() -> bool:
     return bool(multiprocessing.current_process().daemon)
 
 
+TASKKILL_TIMEOUT_SECONDS = 5.0
+
+
 def _kill_worker(pid: int) -> None:
+    if sys.platform == "win32":
+        _kill_tree_on_windows(pid)
+        return
     try:
         os.killpg(pid, signal.SIGKILL)
         return
@@ -525,6 +533,24 @@ def _kill_worker(pid: int) -> None:
         pass
     try:
         os.kill(pid, signal.SIGKILL)
+    except OSError:
+        logger.debug("Forecast worker %d had already exited", pid, exc_info=True)
+
+
+def _kill_tree_on_windows(pid: int) -> None:
+    try:
+        finished = subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            capture_output=True,
+            timeout=TASKKILL_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if finished.returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError):
+        logger.debug("taskkill could not end forecast worker %d", pid, exc_info=True)
+    try:
+        os.kill(pid, signal.SIGTERM)
     except OSError:
         logger.debug("Forecast worker %d had already exited", pid, exc_info=True)
 

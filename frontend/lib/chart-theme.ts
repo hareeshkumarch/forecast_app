@@ -17,6 +17,11 @@ const FALLBACK = {
   teal: "#1ab6ff",
   gold: "#ffab1a",
   sand: "#808080",
+  cobalt: "#0167b9",
+  aqua: "#009981",
+  violet: "#8149f5",
+  plum: "#b90194",
+  orchid: "#b67cc3",
   positive: "#00ff6a",
   negative: "#f53d6b",
   warning: "#ffab1a",
@@ -39,6 +44,11 @@ const VARIABLES: Record<keyof typeof FALLBACK, string> = {
   teal: "--teal",
   gold: "--gold",
   sand: "--sand",
+  cobalt: "--cobalt",
+  aqua: "--aqua",
+  violet: "--violet",
+  plum: "--plum",
+  orchid: "--orchid",
   positive: "--positive",
   negative: "--negative",
   warning: "--warning",
@@ -71,8 +81,19 @@ export function chartColors(): ChartPalette {
   return resolved;
 }
 
+const CATEGORICAL_KEYS = [
+  "accent",
+  "teal",
+  "gold",
+  "cobalt",
+  "aqua",
+  "violet",
+  "plum",
+  "orchid",
+] as const;
+
 export function categoricalPalette(colors: ChartPalette = chartColors()): string[] {
-  return [colors.accent, colors.teal, colors.gold, colors.positive, colors.negative, colors.navy];
+  return CATEGORICAL_KEYS.map((key) => colors[key]);
 }
 
 const RAMP_KEYS = ["borderStrong", "textMuted", "textSecondary", "accent"] as const;
@@ -142,6 +163,18 @@ export function axisValueFormatter(currency = true) {
   return (value: number): string => formatCompact(value, currency);
 }
 
+const HTML_ENTITIES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+export function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (character) => HTML_ENTITIES[character] ?? character);
+}
+
 export function tooltipRow(
   color: string,
   label: string,
@@ -151,11 +184,11 @@ export function tooltipRow(
   return `
     <div style="display:flex;align-items:center;gap:6px;margin-top:3px;">
       <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${color};"></span>
-      <span style="color:${colors.textSecondary};">${label}</span>
-      <span style="margin-left:auto;padding-left:14px;font-weight:600;color:${colors.textPrimary};">${value}</span>
+      <span style="color:${colors.textSecondary};">${escapeHtml(label)}</span>
+      <span style="margin-left:auto;padding-left:14px;font-weight:600;color:${colors.textPrimary};">${escapeHtml(value)}</span>
     </div>`;
 }
 
 export function tooltipHeader(title: string, colors: ChartPalette = chartColors()): string {
-  return `<div style="font-weight:600;color:${colors.textPrimary};font-size:11px;">${title}</div>`;
+  return `<div style="font-weight:600;color:${colors.textPrimary};font-size:11px;">${escapeHtml(title)}</div>`;
 }

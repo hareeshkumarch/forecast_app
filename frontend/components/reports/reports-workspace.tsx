@@ -237,9 +237,10 @@ export function ReportsWorkspace() {
   const router = useRouter();
   const openModal = useUiStore((state) => state.openModal);
   const selectedRunId = useUiStore((state) => state.runId);
-  const activeRunId = useUiStore((state) => state.activeRunId);
   const setRunId = useUiStore((state) => state.setRunId);
-  const setActiveRun = useUiStore((state) => state.setActiveRun);
+  const track = useUiStore((state) => state.track);
+  const openTracked = useUiStore((state) => state.openTracked);
+  const stopTracking = useUiStore((state) => state.stopTracking);
   const clearRun = useDeleteForecastRun();
 
   const [state, setState] = useState<StateFilter>("all");
@@ -297,7 +298,7 @@ export function ReportsWorkspace() {
     clearRun.mutate(run.id, {
       onSuccess: () => {
         if (selectedRunId === run.id) setRunId(null);
-        if (activeRunId === run.id) setActiveRun(null);
+        stopTracking("run", run.id);
       },
     });
   }
@@ -314,8 +315,8 @@ export function ReportsWorkspace() {
 
   function handleOpen(run: ForecastRun) {
     if (run.status === "pending" || run.status === "running") {
-      setActiveRun(run.id);
-      openModal("configure-forecast");
+      track({ kind: "run", id: run.id, name: run.name });
+      openTracked("run", run.id);
       return;
     }
     setRunId(run.id);

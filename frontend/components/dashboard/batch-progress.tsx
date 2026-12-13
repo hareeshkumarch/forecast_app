@@ -4,7 +4,9 @@ import { Download, FileText } from "lucide-react";
 
 import { Badge, Button, Skeleton } from "@/components/ui/primitives";
 import { downloadCombinedExport } from "@/hooks/use-dashboard";
+import { QUEUED_STAGES, STAGE_LABELS, queueLabel } from "@/hooks/use-forecast-progress";
 import { humanizeModel } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import type { BatchMeasureState, ForecastBatch } from "@/types/api";
 
 const STATE_COPY: Record<ForecastBatch["state"], string> = {
@@ -70,14 +72,34 @@ function MeasureRow({ measure }: { measure: BatchMeasureState }) {
   const run = measure.run;
   const status = run?.status ?? "pending";
   const percent = Math.round((run?.progress ?? 0) * 100);
+  const active = status === "running" || status === "pending";
+  const queued = status === "pending" || (active && QUEUED_STAGES.has(run?.stage ?? ""));
+  const cancelled = status === "failed" && run?.stage === "cancelled";
   const tone =
     status === "completed"
       ? "positive"
       : status === "failed"
-        ? "negative"
-        : status === "running"
-          ? "accent"
-          : "neutral";
+        ? cancelled
+          ? "neutral"
+          : "negative"
+        : queued
+          ? "neutral"
+          : "accent";
+  const label =
+    status === "completed"
+      ? "Completed"
+      : status === "failed"
+        ? cancelled
+          ? "Cancelled"
+          : "Failed"
+        : queued
+          ? queueLabel(measure.queue_ahead)
+          : `${percent}%`;
+  const doing = !active
+    ? null
+    : queued
+      ? "Starts when a model worker is free"
+      : (STAGE_LABELS[run?.stage ?? ""] ?? run?.stage ?? null);
 
   return (
     <li className="space-y-1.5 px-3 py-2.5">
@@ -86,24 +108,29 @@ function MeasureRow({ measure }: { measure: BatchMeasureState }) {
           {measure.target_column}
           {measure.unit ? <span className="text-text-muted"> · {measure.unit}</span> : null}
         </span>
-        <Badge tone={tone}>{status === "running" ? `${percent}%` : status}</Badge>
+        <Badge tone={tone}>{label}</Badge>
       </div>
-      {status === "running" || status === "pending" ? (
+      {active ? (
         <div
           className="h-1 w-full overflow-hidden rounded-none bg-surface-muted"
           role="progressbar"
           aria-label={`${measure.target_column} progress`}
-          aria-valuenow={percent}
+          aria-valuenow={queued ? undefined : percent}
+          aria-valuetext={queued ? label : undefined}
           aria-valuemin={0}
           aria-valuemax={100}
         >
           <div
-            className="h-full rounded-none bg-accent transition-[width] duration-300"
-            style={{ width: `${Math.max(percent, 3)}%` }}
+            className={cn(
+              "h-full rounded-none bg-accent transition-[width] duration-300",
+              queued && "animate-queue-stripe bg-queue-stripe bg-stripe opacity-60",
+            )}
+            style={{ width: queued ? "100%" : `${Math.max(percent, 3)}%` }}
           />
         </div>
       ) : null}
       <p className="text-caption text-text-muted">
+        {doing ? `${doing} · ` : ""}
         {measure.aggregation
           ? `Repeated dates combined by ${measure.aggregation}`
           : "Default aggregation"}

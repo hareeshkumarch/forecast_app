@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import subprocess
+import sys
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -24,7 +26,7 @@ def _answer() -> str:
 
 
 def _kill_myself() -> None:
-    os.kill(os.getpid(), signal.SIGKILL)
+    os.kill(os.getpid(), getattr(signal, "SIGKILL", signal.SIGTERM))
 
 
 @pytest.fixture
@@ -36,6 +38,18 @@ async def registry(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ExecutorReg
     pool.start()
     yield pool
     pool.shutdown()
+
+
+def test_killing_a_worker_ends_it_on_whichever_platform_this_is() -> None:
+    worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        job_runner._kill_worker(worker.pid)
+        worker.wait(timeout=15)
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+
+    assert worker.poll() is not None
 
 
 async def test_a_fit_past_the_limit_is_stopped_and_its_worker_replaced(

@@ -168,6 +168,12 @@ export function Badge({
   );
 }
 
+export const CONTROL_BORDER = cn(
+  "border border-control-border transition-colors duration-fast",
+  "hover:border-text-muted focus-visible:border-accent",
+  "disabled:border-border-strong disabled:hover:border-border-strong",
+);
+
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
   function Input({ className, id, ...rest }, ref) {
     const field = useContext(FieldContext);
@@ -178,9 +184,9 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
         aria-describedby={field?.describedBy}
         aria-invalid={field?.invalid || undefined}
         className={cn(
-          "h-11 w-full rounded-input border border-border bg-surface px-2.5 fine:h-8",
+          "h-11 w-full rounded-input bg-surface px-2.5 fine:h-8",
+          CONTROL_BORDER,
           "text-meta text-text-primary placeholder:text-text-muted",
-          "transition-colors duration-fast focus:border-accent focus:outline-none",
           "disabled:bg-surface-muted disabled:text-text-muted",
           className,
         )}

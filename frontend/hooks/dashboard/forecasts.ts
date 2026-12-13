@@ -33,6 +33,15 @@ export function useForecastRuns(query: RunQuery = {}) {
   });
 }
 
+export function useForecastRun(id: string | null) {
+  return useQuery({
+    queryKey: queryKeys.run(id ?? "none"),
+    queryFn: ({ signal }) => api.getForecastRun(id as string, signal),
+    enabled: Boolean(id),
+    retry: false,
+  });
+}
+
 export function forecastPointsOptions(runId: string, filters: DashboardFilters, seriesId?: string | null) {
   return queryOptions({
     queryKey: queryKeys.runPoints(runId, filters.start, filters.end, seriesId),

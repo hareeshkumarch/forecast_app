@@ -7,9 +7,10 @@ import { Modal } from "@/components/ui/modal";
 import { Badge, ErrorState, Skeleton } from "@/components/ui/primitives";
 import { useForecastMetrics, useSummary } from "@/hooks/use-dashboard";
 import { formatCompact, formatMetric, humanizeModel } from "@/lib/format";
+import { periodsAgo } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
-import type { ModelCandidate } from "@/types/api";
+import type { ForecastFrequency, ModelCandidate } from "@/types/api";
 
 function formatScore(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—";
@@ -103,7 +104,7 @@ export function ModelDetailModal() {
                     </th>
                     <th
                       className="table-header px-3 py-1.5 text-right font-medium"
-                      title="What this method's uncertainty range costs: its width, plus a penalty for the actuals that fell outside it"
+                      title="What this model's uncertainty range costs: its width, plus a penalty for the actuals that fell outside it"
                     >
                       Range cost
                     </th>
@@ -111,7 +112,7 @@ export function ModelDetailModal() {
                     <th className="table-header px-3 py-1.5 text-right font-medium">Folds</th>
                     <th
                       className="table-header px-3 py-1.5 text-right font-medium"
-                      title="Time spent backtesting this method, against the time it was allowed"
+                      title="Time spent backtesting this model, against the time it was allowed"
                     >
                       Fit time
                     </th>
@@ -119,15 +120,19 @@ export function ModelDetailModal() {
                 </thead>
                 <tbody>
                   {data.candidates.map((candidate) => (
-                    <CandidateRow key={candidate.id} candidate={candidate} />
+                    <CandidateRow
+                      key={candidate.id}
+                      candidate={candidate}
+                      frequency={data.frequency}
+                    />
                   ))}
                 </tbody>
               </table>
             </div>
             <p className="mt-1.5 text-caption text-text-muted">
               Lower is better for every column. The winner is the lowest weighted score across
-              backtest folds — accuracy first, with a method that quotes a range it cannot keep
-              paying for it, and a simpler method preferred when two are close.
+              backtest folds — accuracy first, with a model that quotes a range it cannot keep
+              paying for it, and a simpler model preferred when two are close.
             </p>
           </section>
         </div>
@@ -136,7 +141,13 @@ export function ModelDetailModal() {
   );
 }
 
-function CandidateRow({ candidate }: { candidate: ModelCandidate }) {
+function CandidateRow({
+  candidate,
+  frequency,
+}: {
+  candidate: ModelCandidate;
+  frequency: ForecastFrequency;
+}) {
   return (
     <tr
       className={cn(
@@ -162,7 +173,10 @@ function CandidateRow({ candidate }: { candidate: ModelCandidate }) {
             {candidate.failure_reason}
           </span>
         ) : (
-          <TuningNote params={candidate.params} />
+          <>
+            <TuningNote params={candidate.params} />
+            <DriverNote params={candidate.params} frequency={frequency} />
+          </>
         )}
       </td>
       <td className="px-3 py-2 text-right text-meta text-text-secondary num">
@@ -244,6 +258,38 @@ function describeFolds(candidate: ModelCandidate): string {
   return notes.join("; ");
 }
 
+const USED_DRIVER = /^(?:driver_(.+)_lag_(\d+)|(.+) \(lag (\d+)\))$/;
+
+function driverLabel(entry: string, frequency: ForecastFrequency): string {
+  const match = USED_DRIVER.exec(entry);
+  if (!match) return entry;
+  const name = match[1] ?? match[3] ?? entry;
+  const lag = Number(match[2] ?? match[4] ?? 0);
+  return lag > 0 ? `${name} (${periodsAgo(lag, frequency)})` : name;
+}
+
+function DriverNote({
+  params,
+  frequency,
+}: {
+  params: Record<string, unknown>;
+  frequency: ForecastFrequency;
+}) {
+  const offered = typeof params.drivers_offered === "number" ? params.drivers_offered : 0;
+  if (offered <= 0 || !Array.isArray(params.drivers_used)) return null;
+
+  const used = params.drivers_used
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => driverLabel(entry, frequency));
+
+  return (
+    <span className="mt-0.5 block pl-5 text-caption text-text-muted">
+      {`Used ${used.length} of ${offered} driver${offered === 1 ? "" : "s"} offered`}
+      {used.length > 0 ? `: ${used.join(", ")}` : ""}.
+    </span>
+  );
+}
+
 function TuningNote({ params }: { params: Record<string, unknown> }) {
   const method = typeof params.tuning_method === "string" ? params.tuning_method : null;
   const evaluations =
@@ -269,7 +315,7 @@ function TuningNote({ params }: { params: Record<string, unknown> }) {
   return (
     <span className="mt-0.5 block pl-5 text-caption text-text-muted">
       Tried {evaluations} setting{evaluations === 1 ? "" : "s"}
-      {folds > 0 ? ` over ${folds} stretch${folds === 1 ? "" : "es"} of held-out history` : ""}
+      {folds > 0 ? ` over ${folds} fold${folds === 1 ? "" : "s"} of held-out history` : ""}
       {members ? `, combining ${members.map(humanizeModel).join(", ")}` : ""}.
       {gain !== null ? ` That was ${gain.toFixed(1)}% better than the best of them alone.` : ""}
     </span>

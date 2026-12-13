@@ -38,12 +38,56 @@ describe("table sorting", () => {
     expect(result.current.sorted.map((row) => row.forecast_value)).toEqual([300, 600, 1_000]);
   });
 
-  it("sorts text columns alphabetically", () => {
+  it("sorts a text column A to Z on the first click", () => {
     const { result } = setup();
 
     act(() => result.current.toggle("region"));
 
+    expect(result.current.sort).toEqual({ key: "region", direction: "asc" });
+    expect(result.current.sorted.map((row) => row.region)).toEqual([
+      "Asia Pacific",
+      "Europe",
+      "North America",
+    ]);
+  });
+
+  it("sorts a text column Z to A on the second click", () => {
+    const { result } = setup();
+
+    act(() => result.current.toggle("region"));
+    act(() => result.current.toggle("region"));
+
+    expect(result.current.sort.direction).toBe("desc");
     expect(result.current.sorted[0]?.region).toBe("North America");
+  });
+
+  it("sorts a numeric column largest first on the first click", () => {
+    const { result } = setup("region");
+
+    act(() => result.current.toggle("forecast_value"));
+
+    expect(result.current.sort).toEqual({ key: "forecast_value", direction: "desc" });
+    expect(result.current.sorted.map((row) => row.forecast_value)).toEqual([1_000, 600, 300]);
+  });
+
+  it("still starts a text column A to Z when its first rows are blank", () => {
+    const rows = [
+      { name: null, size: 1 },
+      { name: "Pears", size: 2 },
+      { name: "Apples", size: 3 },
+    ];
+    const { result } = renderHook(() =>
+      useSortedRows<(typeof rows)[number], "name" | "size">(
+        rows,
+        { key: "size", direction: "desc" },
+        (row, key) => row[key],
+      ),
+    );
+
+    act(() => result.current.toggle("name"));
+
+    expect(result.current.sort.direction).toBe("asc");
+    expect(result.current.sorted.map((row) => row.name)).toEqual(["Apples", "Pears", null]);
   });
 
   it("sinks missing values to the bottom instead of treating them as zero", () => {

@@ -15,6 +15,7 @@ from app.datasets.profiler import natural_aggregation
 from app.forecasting.engine import (
     RECONCILABLE_AGGREGATIONS,
 )
+from app.forecasting.frequency import horizon_limit
 from app.models.entities import (
     Dataset,
 )
@@ -133,6 +134,16 @@ def _validated_horizon(
 ) -> int:
     if horizon <= 0:
         raise ValidationError("The forecast horizon has to be at least one period.")
+
+    limit = horizon_limit(frequency)
+    if horizon > limit:
+        if requested:
+            raise ValidationError(
+                f"A {horizon}-period horizon is past the limit for {frequency.value} data: "
+                f"at most {limit} periods can be forecast.",
+                detail={"frequency": frequency.value, "horizon_limit": limit},
+            )
+        horizon = limit
 
     start, end = dataset.date_range_start, dataset.date_range_end
     if start is None or end is None:

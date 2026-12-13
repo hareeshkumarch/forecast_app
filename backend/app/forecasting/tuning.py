@@ -8,6 +8,7 @@ import numpy as np
 import numpy.typing as npt
 
 from app.core.config import settings
+from app.forecasting.deadline import out_of_time
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -79,6 +80,7 @@ class TuningResult:
     folds: int
     fits: int
     cap: int
+    cut_short: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -88,6 +90,7 @@ class TuningResult:
             "tuning_fits": self.fits,
             "tuning_folds": self.folds,
             "tuning_score": None if not np.isfinite(self.score) else round(self.score, 6),
+            **({"search_cut_short": True} if self.cut_short else {}),
         }
 
 
@@ -302,38 +305,54 @@ def tune(
         method = "random"
 
     search = _Search(target, fit_predict, metric_weights, season)
+    cut_short = False
 
     contenders = candidates
+    screening_leader: tuple[dict[str, object], float] | None = None
     if len(splits) >= 2 and len(candidates) > MIN_SURVIVORS:
-        screened = [
-            (search.score(params, splits[:1]), index) for index, params in enumerate(candidates)
-        ]
+        screened: list[tuple[float, int]] = []
+        for index, params in enumerate(candidates):
+            if out_of_time() and any(np.isfinite(score) for score, _ in screened):
+                cut_short = True
+                break
+            screened.append((search.score(params, splits[:1]), index))
         alive = sorted((score, index) for score, index in screened if np.isfinite(score))
         keep = max(MIN_SURVIVORS, int(len(candidates) * SURVIVOR_SHARE))
         contenders = [candidates[index] for _, index in alive[:keep]]
         method = f"{method}_halving"
+        if alive:
+            screening_leader = (candidates[alive[0][1]], alive[0][0])
 
     best_params, best_score = defaults, float("inf")
 
     for params in contenders:
+        if out_of_time() and (np.isfinite(best_score) or screening_leader is not None):
+            cut_short = True
+            break
         score = search.score(params, splits)
         if np.isfinite(score) and score < best_score:
             best_params, best_score = params, score
 
+    if cut_short and not np.isfinite(best_score) and screening_leader is not None:
+        best_params, best_score = screening_leader
+
     if np.isfinite(best_score):
-        allowance = min(max(MIN_REFINEMENT, width // 2), cap - len(search.tried))
-        best_params, best_score, refined = _refine(
-            best_params, best_score, space, search.score, splits, allowance
-        )
-        if refined:
-            method = f"{method}_refined"
+        if not cut_short:
+            allowance = min(max(MIN_REFINEMENT, width // 2), cap - len(search.tried))
+            best_params, best_score, refined = _refine(
+                best_params, best_score, space, search.score, splits, allowance
+            )
+            if refined:
+                method = f"{method}_refined"
+            cut_short = out_of_time()
     else:
         method = "defaults_all_candidates_failed"
 
     result = TuningResult(
-        best_params, best_score, len(search.tried), method, len(splits), search.fits, cap
+        best_params, best_score, len(search.tried), method, len(splits), search.fits, cap, cut_short
     )
-    _CACHE.put(key, result)
+    if not cut_short:
+        _CACHE.put(key, result)
     return result
 
 
@@ -372,7 +391,7 @@ def _refine(
                 continue
             visited.add(signature)
 
-            if attempts >= allowance:
+            if attempts >= allowance or out_of_time():
                 return params, score, scored
             attempts += 1
 

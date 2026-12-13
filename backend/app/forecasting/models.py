@@ -12,6 +12,7 @@ import numpy.typing as npt
 from app.core.config import settings
 from app.forecasting import availability
 from app.forecasting.availability import ModelAvailability
+from app.forecasting.deadline import FitDeadlineExceeded, optimiser_watch, out_of_time
 from app.forecasting.diagnostics import SeriesProfile
 from app.forecasting.drivers import DriverPanel
 from app.forecasting.features import FeatureSpec, build_design_matrix, build_future_row
@@ -86,6 +87,10 @@ def recency_weights(n_rows: int, half_life_fraction: float) -> FloatArray | None
     half_life = max(half_life_fraction * n_rows, 1.0)
     age = np.arange(n_rows - 1, -1, -1, dtype=np.float64)
     return np.power(0.5, age / half_life)
+
+
+def _search_note(cut_short: bool) -> dict[str, object]:
+    return {"search_cut_short": True} if cut_short else {}
 
 
 def _aicc(log_likelihood: float, n_params: int, n_observations: int) -> float:
@@ -222,9 +227,13 @@ class HoltWintersForecaster:
         best_config: dict[str, object] | None = None
         best_score = float("inf")
         errors: list[str] = []
+        cut_short = False
 
         remembered = cast("dict[str, object] | None", (self.shape_cache or {}).get("hw_config"))
         for config in [remembered] if remembered else self._configurations(y):
+            if best_fit is not None and out_of_time():
+                cut_short = True
+                break
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
@@ -262,7 +271,7 @@ class HoltWintersForecaster:
         if self.shape_cache is not None:
             self.shape_cache["hw_config"] = best_config
 
-        self._config = {**best_config, "aicc": round(best_score, 3)}
+        self._config = {**best_config, "aicc": round(best_score, 3), **_search_note(cut_short)}
 
     def predict(self, horizon: int, future_periods: list[date]) -> FloatArray:
         if self._fitted is None:
@@ -330,8 +339,12 @@ class AutoEtsForecaster:
             (self.shape_cache or {}).get("ets_spec"),
         )
         space = [remembered] if remembered else self._taxonomy(y)
+        cut_short = False
 
         for error, trend, season, damped in space:
+            if best_fit is not None and out_of_time():
+                cut_short = True
+                break
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
@@ -343,7 +356,7 @@ class AutoEtsForecaster:
                         damped_trend=damped,
                         seasonal_periods=period if season else None,
                     )
-                    fitted = model.fit(disp=False)
+                    fitted = model.fit(disp=False, **optimiser_watch())
 
                 score = float(getattr(fitted, "aicc", np.nan))
                 if not np.isfinite(score):
@@ -353,6 +366,11 @@ class AutoEtsForecaster:
 
                 if score < best_score:
                     best_fit, best_spec, best_score = fitted, (error, trend, season, damped), score
+            except FitDeadlineExceeded:
+                if best_fit is None:
+                    raise
+                cut_short = True
+                break
             except Exception:
                 continue
 
@@ -371,6 +389,7 @@ class AutoEtsForecaster:
             "damped_trend": damped,
             "seasonal_periods": period if season else None,
             "aicc": round(best_score, 3),
+            **_search_note(cut_short),
         }
 
     def predict(self, horizon: int, future_periods: list[date]) -> FloatArray:
@@ -498,7 +517,11 @@ class ProphetForecaster:
         grid = [default, *(candidate for candidate in grid if candidate != default)][:cap]
 
         best, best_score, fits = default, float("inf"), 0
+        tried = 0
         for candidate in grid:
+            if np.isfinite(best_score) and out_of_time():
+                break
+            tried += 1
             errors: list[float] = []
             for train, holdout in windows:
                 actual = np.asarray(holdout["y"].to_numpy(), dtype=np.float64)
@@ -534,10 +557,11 @@ class ProphetForecaster:
                 best, best_score = candidate, score
 
         work = {
-            "tuning_evaluations": len(grid),
+            "tuning_evaluations": tried,
             "tuning_evaluation_cap": cap,
             "tuning_fits": fits,
             "tuning_folds": len(windows),
+            **_search_note(tried < len(grid)),
         }
         if not np.isfinite(best_score):
             return default, {"tuning_method": "defaults_all_failed", **work}
@@ -769,13 +793,19 @@ class SarimaxForecaster:
         best_drivers = False
         best_score = float("inf")
         errors: list[str] = []
+        cut_short = False
 
         for with_drivers in driver_choices:
+            if cut_short:
+                break
             exog = self._exog(y.size, with_drivers=with_drivers)
             remembered = cast(
                 "tuple[int, int, int] | None", (self.shape_cache or {}).get("sarimax_order")
             )
             for order in [remembered] if remembered else self._search_space(y):
+                if best_fit is not None and out_of_time():
+                    cut_short = True
+                    break
                 try:
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore")
@@ -788,7 +818,7 @@ class SarimaxForecaster:
                             enforce_invertibility=False,
                             trend="n",
                         )
-                        fitted = model.fit(disp=False, maxiter=200)
+                        fitted = model.fit(disp=False, maxiter=200, **optimiser_watch())
 
                     score = float(getattr(fitted, "aicc", np.nan))
                     if not np.isfinite(score):
@@ -803,6 +833,11 @@ class SarimaxForecaster:
                     if score < best_score:
                         best_fit, best_order, best_score = fitted, order, score
                         best_drivers = with_drivers
+                except FitDeadlineExceeded:
+                    if best_fit is None:
+                        raise
+                    cut_short = True
+                    break
                 except Exception as exc:
                     errors.append(f"{order}: {type(exc).__name__}")
                     continue
@@ -828,6 +863,7 @@ class SarimaxForecaster:
                 if best_drivers
                 else []
             ),
+            **_search_note(cut_short),
         }
 
     def predict(self, horizon: int, future_periods: list[date]) -> FloatArray:

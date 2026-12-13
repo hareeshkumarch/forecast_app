@@ -71,7 +71,7 @@ def test_a_model_that_would_overrun_its_allowance_stops_between_folds() -> None:
     result = _backtest(_Slow(0.05), FitBudget.starting_now(0.12, 60.0))
 
     assert result.stopped_by_budget
-    assert result.failed, "a stopped model does not compete on a partial record"
+    assert result.failed, "a model stopped with under half its folds run does not compete"
     assert result.folds_planned == 6
     assert 0 < result.n_folds < 6
     assert result.fit_seconds <= 0.12 + 0.05, "it stops before the fold that would overrun"
@@ -214,9 +214,10 @@ def test_a_single_slow_fold_finishes_and_is_reported_as_an_overrun(
     row = next(row for row in output.candidates if row["model"] == "holt_winters")
     report = output.diagnostics["fit_budget"]
 
-    assert not row["stopped_by_budget"], "a budget is checked between folds, not inside one"
+    assert not row["stopped_by_budget"], "a fit that cannot be interrupted still ends its fold"
     assert row["fit_seconds"] > row["budget_seconds"] == pytest.approx(0.05, abs=0.01)
-    assert report["enforcement"] == "advisory"
+    assert row["params"]["search_cut_short"] is True, "it stopped trying configurations"
+    assert report["enforcement"] == "cooperative"
     assert report["overran"]["holt_winters"] > 0.05
 
 

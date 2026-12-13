@@ -1,12 +1,21 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useContext } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ForecastModal } from "@/components/dashboard/forecast-modal";
+import { useForecastActivity } from "@/components/dashboard/forecast-run-watcher";
 import { FieldContext } from "@/components/ui/primitives";
 import type { SelectOption } from "@/components/ui/select";
+import { IDLE_PROGRESS, type ForecastProgress } from "@/hooks/use-forecast-progress";
+import { useConfirmStore } from "@/stores/confirm-store";
 import { useUiStore } from "@/stores/ui-store";
-import type { DatasetColumn, DatasetDetail, ModelKind, RunDefaults } from "@/types/api";
+import type {
+  DatasetColumn,
+  DatasetDetail,
+  ForecastBatch,
+  ModelKind,
+  RunDefaults,
+} from "@/types/api";
 
 const hooks = vi.hoisted(() => ({
   models: [
@@ -23,9 +32,13 @@ const hooks = vi.hoisted(() => ({
   ] as ModelKind[],
   dataset: null as DatasetDetail | null,
   capabilities: null as unknown,
+  quality: { blocked: false, issues: [], grouping: null } as unknown,
   start: vi.fn(),
   batch: vi.fn(),
   plan: vi.fn(),
+  retryBatch: vi.fn(),
+  retryRun: vi.fn(),
+  cancel: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -70,7 +83,9 @@ vi.mock("@/components/dashboard/batch-progress", () => ({ BatchProgress: () => n
 vi.mock("@/hooks/use-dashboard", () => {
   const mutation = (mutate: unknown) => ({ mutate, reset: vi.fn(), isPending: false });
   const quality = {
-    data: { blocked: false, issues: [], grouping: null },
+    get data() {
+      return hooks.quality;
+    },
     isLoading: false,
     error: null,
   };
@@ -89,9 +104,11 @@ vi.mock("@/hooks/use-dashboard", () => {
     useStartForecast: () => mutation(hooks.start),
     useStartForecastBatch: () => mutation(hooks.batch),
     useCreateForecastPlan: () => mutation(hooks.plan),
-    useRetryForecastBatch: () => mutation(vi.fn()),
-    useCancelForecastRun: () => mutation(vi.fn()),
-    useForecastBatch: () => ({ data: undefined }),
+    useRetryForecastBatch: () => mutation(hooks.retryBatch),
+    useRetryForecastRun: () => mutation(hooks.retryRun),
+    useCancelForecastRun: () => mutation(hooks.cancel),
+    useForecastBatch: () => ({ data: undefined, isError: false }),
+    useForecastRun: () => ({ data: undefined, refetch: vi.fn() }),
     useRefreshDashboard: () => vi.fn(),
   };
 });
@@ -230,12 +247,23 @@ function lastCall(spy: ReturnType<typeof vi.fn>) {
 
 beforeEach(() => {
   window.localStorage.clear();
-  hooks.start.mockReset();
-  hooks.batch.mockReset();
-  hooks.plan.mockReset();
+  window.sessionStorage.clear();
+  hooks.quality = { blocked: false, issues: [], grouping: null };
+  for (const spy of [
+    hooks.start,
+    hooks.batch,
+    hooks.plan,
+    hooks.retryBatch,
+    hooks.retryRun,
+    hooks.cancel,
+  ]) {
+    spy.mockReset();
+  }
   act(() => {
+    useConfirmStore.getState().resolve(false);
     useUiStore.getState().closeModal();
-    useUiStore.getState().setActiveRun(null);
+    useUiStore.setState({ tracked: [], trackedDetail: null, activeRunId: null });
+    useForecastActivity.setState({ runs: {}, batches: {} });
   });
 });
 
@@ -333,7 +361,7 @@ describe("the run dialog", () => {
       outlier_treatment: "winsorise",
       max_folds: 5,
       max_series: 200,
-      metric_weights: { wmape: 0.2, smape: 0.1, rmse: 0.7 },
+      metric_weights: { wmape: 0.2, mase: 0.1, rmse: 0.7 },
       gbm_max_depth: 5,
       gbm_learning_rate: 0.2,
       candidate_models: [
@@ -427,9 +455,459 @@ describe("the run dialog", () => {
 
     press("Run forecast");
 
-    expect(
-      screen.getByText("Tick at least one candidate algorithm — there is nothing to backtest."),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Tick at least one candidate model — there is nothing to backtest.",
+    );
     expect(hooks.start).not.toHaveBeenCalled();
+  });
+});
+
+describe("a run that cannot start", () => {
+  const NOTHING_TO_BACKTEST = "Tick at least one candidate model — there is nothing to backtest.";
+
+  it("says why beside the Run button, marks the models and puts the cursor there", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    await openDialog();
+    for (const model of FAST) tick(model);
+
+    press("Run forecast");
+
+    const footer = screen.getByRole("button", { name: "Run forecast" }).parentElement!;
+    expect(within(footer).getByRole("alert")).toHaveTextContent(NOTHING_TO_BACKTEST);
+
+    const models = screen.getByRole("group", { name: "Candidate models" });
+    expect(models).toHaveAccessibleDescription(NOTHING_TO_BACKTEST);
+    expect(document.activeElement).toBe(within(models).getAllByRole("checkbox")[0]);
+    expect(scrolled).toHaveBeenCalled();
+  });
+
+  it("marks the dataset field when no dataset is chosen", async () => {
+    hooks.dataset = null;
+    act(() => ui().openModal("configure-forecast"));
+    render(<ForecastModal />);
+
+    press("Run forecast");
+
+    const dataset = labelled("Dataset");
+    expect(document.activeElement).toBe(dataset);
+    expect(dataset.closest("[data-run-field]")).toHaveTextContent("Choose a dataset to forecast.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose a dataset to forecast.");
+    expect(hooks.start).not.toHaveBeenCalled();
+  });
+
+  it("takes the message away as soon as the form is changed", async () => {
+    await openDialog();
+    for (const model of FAST) tick(model);
+    press("Run forecast");
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    tick("theta");
+
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows what the server said beside the Run button", async () => {
+    hooks.start.mockImplementation(
+      (_run: unknown, options: { onError: (error: unknown) => void }) =>
+        act(() => options.onError(new Error("This dataset has no rows after 2026."))),
+    );
+    await openDialog();
+
+    press("Run forecast");
+
+    const footer = screen.getByRole("button", { name: "Run forecast" }).parentElement!;
+    expect(within(footer).getByRole("alert")).toHaveTextContent(
+      "This dataset has no rows after 2026.",
+    );
+  });
+
+  it("says in words why Run is switched off, with a way to the data check", async () => {
+    hooks.quality = {
+      blocked: true,
+      issues: [
+        {
+          code: "too_short",
+          severity: "severe",
+          message: "Only 3 periods of history — a forecast needs at least 8.",
+          remedy: "Upload more history.",
+          count: 1,
+        },
+      ],
+      grouping: null,
+    };
+    await openDialog();
+
+    const run = screen.getByRole("button", { name: "Run forecast" });
+    expect(run).toBeDisabled();
+    expect(within(run.parentElement!).getByRole("status")).toHaveTextContent(
+      "Only 3 periods of history — a forecast needs at least 8.",
+    );
+
+    press("Show the data check");
+
+    expect((document.activeElement as HTMLElement).dataset.runField).toBe("quality");
+  });
+
+  it("says in words why a grouping is refused, with a way to it", async () => {
+    hooks.quality = {
+      blocked: false,
+      issues: [],
+      grouping: {
+        columns: ["region", "product"],
+        series_count: 9000,
+        series_limit: 200,
+        own_models: 199,
+        pooled_series: 8801,
+        admission: "refuse",
+        message: "9,000 series is more than one run can forecast. Split by fewer columns.",
+      },
+    };
+    await openDialog();
+    tick("Forecast each one separately");
+
+    const run = screen.getByRole("button", { name: "Run forecast" });
+    expect(run).toBeDisabled();
+    expect(within(run.parentElement!).getByRole("status")).toHaveTextContent(
+      "9,000 series is more than one run can forecast.",
+    );
+
+    press("Show the grouping");
+
+    expect(document.activeElement).toBe(
+      screen.getByRole("checkbox", { name: /^Forecast each one separately\b/ }),
+    );
+  });
+});
+
+const RUN_A = "11111111-2222-4333-8444-555555555555";
+const RUN_B = "22222222-3333-4444-8555-666666666666";
+const BATCH = "44444444-5555-4666-8777-888888888888";
+
+const ui = () => useUiStore.getState();
+const asked = () => useConfirmStore.getState().request;
+
+async function answer(discard: boolean) {
+  await act(async () => {
+    useConfirmStore.getState().resolve(discard);
+  });
+}
+
+async function closeWithTheCross() {
+  await act(async () => {
+    fireEvent.click(screen.getByLabelText("Close"));
+  });
+}
+
+describe("closing the run dialog", () => {
+  it("closes without a question when nothing was changed from what the dataset seeded", async () => {
+    await openDialog();
+
+    await closeWithTheCross();
+
+    expect(asked()).toBeNull();
+    expect(ui().modal).toBe("none");
+  });
+
+  it("asks before throwing away a changed setting, and keeps it when told to", async () => {
+    await openDialog();
+    fill("How far ahead", "12");
+
+    await closeWithTheCross();
+
+    expect(asked()?.confirmLabel).toBe("Discard");
+    expect(ui().modal).toBe("configure-forecast");
+
+    await answer(false);
+    expect(ui().modal).toBe("configure-forecast");
+    expect(labelled("How far ahead")).toHaveValue(12);
+  });
+
+  it("closes once discarding is confirmed", async () => {
+    await openDialog();
+    tick("theta");
+
+    await closeWithTheCross();
+    await answer(true);
+
+    expect(ui().modal).toBe("none");
+  });
+
+  it("asks on Escape too", async () => {
+    await openDialog();
+    fill("Run name", "Q3 plan");
+
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    });
+
+    expect(asked()?.confirmLabel).toBe("Discard");
+    expect(ui().modal).toBe("configure-forecast");
+    await answer(false);
+  });
+
+  it("takes Cancel at its word", async () => {
+    await openDialog();
+    fill("Run name", "Q3 plan");
+
+    press("Cancel");
+
+    expect(asked()).toBeNull();
+    expect(ui().modal).toBe("none");
+  });
+
+  it("has nothing left to discard once the run has started", async () => {
+    starting(hooks.start, { id: RUN_A, name: "Q3 plan" });
+    await openDialog();
+    fill("Run name", "Q3 plan");
+    press("Run forecast");
+
+    await closeWithTheCross();
+
+    expect(asked()).toBeNull();
+    expect(ui().modal).toBe("none");
+  });
+
+  it("asks before leaving a run's progress when a half-filled form is behind it", async () => {
+    watchRun(RUN_A, { stage: "fitting" });
+    await openDialog();
+    fill("Run name", "Q3 plan");
+    act(() => ui().openTracked("run", RUN_A));
+
+    await act(async () => {
+      press("Run in background");
+    });
+
+    expect(asked()?.confirmLabel).toBe("Discard");
+    await answer(false);
+    expect(ui().modal).toBe("configure-forecast");
+
+    press("New forecast");
+    expect(labelled("Run name")).toHaveValue("Q3 plan");
+  });
+});
+
+function watchRun(id: string, progress: Partial<ForecastProgress>, name = "Earlier forecast") {
+  act(() => {
+    ui().track({ kind: "run", id, name });
+    useForecastActivity.setState((state) => ({
+      runs: {
+        ...state.runs,
+        [id]: { progress: { ...IDLE_PROGRESS, status: "running", ...progress }, run: undefined },
+      },
+    }));
+  });
+}
+
+function showBatch(state: ForecastBatch["state"], counts: ForecastBatch["counts"], lost = false) {
+  act(() =>
+    useForecastActivity.setState({
+      batches: {
+        [BATCH]: {
+          batch: {
+            id: BATCH,
+            dataset_id: "d1",
+            name: "Sales batch",
+            created_at: "2026-01-01T00:00:00Z",
+            measures: [],
+            counts,
+            state,
+          },
+          lost,
+          heardAt: null,
+        },
+      },
+    }),
+  );
+}
+
+function starting(spy: ReturnType<typeof vi.fn>, started: { id: string; name: string }) {
+  spy.mockImplementation((_payload: unknown, options: { onSuccess: (run: unknown) => void }) =>
+    act(() => options.onSuccess(started)),
+  );
+}
+
+describe("starting a forecast while another runs", () => {
+  it("opens the form, not the running forecast's progress", async () => {
+    watchRun(RUN_A, { stage: "fitting", progress: 0.6 });
+
+    await openDialog();
+
+    expect(labelled("Run name")).toHaveValue("Sales forecast");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("button", { name: "Run forecast" })).toBeEnabled();
+  });
+
+  it("starts the second forecast and watches both", async () => {
+    watchRun(RUN_A, { stage: "fitting", progress: 0.6 });
+    starting(hooks.start, { id: RUN_B, name: "Sales forecast" });
+    await openDialog();
+
+    press("Run forecast");
+
+    expect(ui().tracked.map((item) => item.id)).toEqual([RUN_A, RUN_B]);
+    expect(ui().trackedDetail).toEqual({ kind: "run", id: RUN_B });
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run forecast" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Run in background" })).toBeInTheDocument();
+  });
+
+  it("goes back to the form, as it was left, for a third", async () => {
+    starting(hooks.start, { id: RUN_A, name: "Q3 plan" });
+    await openDialog();
+    fill("Run name", "Q3 plan");
+    fill("How far ahead", "12");
+    press("Run forecast");
+
+    press("New forecast");
+
+    expect(labelled("Run name")).toHaveValue("Q3 plan");
+    expect(labelled("How far ahead")).toHaveValue(12);
+    expect(ui().tracked.map((item) => item.id)).toEqual([RUN_A]);
+  });
+
+  it("keeps watching a run that is sent to the background", async () => {
+    starting(hooks.start, { id: RUN_A, name: "Sales forecast" });
+    await openDialog();
+    press("Run forecast");
+
+    press("Run in background");
+
+    expect(ui().modal).toBe("none");
+    expect(ui().tracked.map((item) => item.id)).toEqual([RUN_A]);
+  });
+});
+
+describe("one forecast's progress in the dialog", () => {
+  async function openProgress(id: string, progress: Partial<ForecastProgress>) {
+    hooks.dataset = dataset();
+    watchRun(id, progress);
+    act(() => ui().openTracked("run", id));
+    render(<ForecastModal />);
+    await screen.findByRole("progressbar");
+  }
+
+  it("names the run and the stage it is at", async () => {
+    await openProgress(RUN_A, { stage: "backtesting", progress: 0.35 });
+
+    expect(screen.getByRole("dialog", { name: "Earlier forecast" })).toBeInTheDocument();
+    expect(screen.getAllByText("Backtesting candidate models").length).toBeGreaterThan(0);
+    expect(screen.getByText("35%")).toBeInTheDocument();
+  });
+
+  it("cancels the run on show, after asking", async () => {
+    watchRun(RUN_B, { stage: "fitting" }, "Other forecast");
+    await openProgress(RUN_A, { stage: "backtesting" });
+
+    press("Cancel forecast");
+    expect(hooks.cancel).not.toHaveBeenCalled();
+    press("Yes, cancel it");
+
+    expect(hooks.cancel.mock.calls[0]![0]).toBe(RUN_A);
+  });
+
+  it("says a run with no update for a minute is slow, not stuck", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openProgress(RUN_A, { stage: "fitting", heardAt: Date.now() });
+      expect(screen.queryByText(/No update for a minute/)).toBeNull();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(61_000);
+      });
+
+      expect(
+        screen.getByText("No update for a minute — still working, slower than usual."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Cancel forecast" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says it lost track of a run instead of spinning, and offers a way out", async () => {
+    await openProgress(RUN_A, { stage: "fitting", isLost: true });
+
+    expect(screen.getByText("Lost track of this run")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel forecast" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open in Reports" })).toBeInTheDocument();
+
+    press("Stop watching");
+
+    expect(ui().tracked).toEqual([]);
+    expect(ui().modal).toBe("none");
+  });
+
+  it("shows a cancelled run as cancelled and offers to run it again", async () => {
+    await openProgress(RUN_A, { status: "failed", stage: "cancelled", error: "Cancelled." });
+
+    expect(screen.getByText("Cancelled")).toBeInTheDocument();
+    expect(screen.getByText("Cancelled.").className).not.toContain("negative");
+
+    press("Retry");
+    expect(hooks.retryRun.mock.calls[0]![0]).toBe(RUN_A);
+  });
+
+  it("stops watching a finished run once it has been looked at", async () => {
+    await openProgress(RUN_A, { status: "completed", stage: "complete", progress: 1 });
+    act(() => ui().settleTracked("run", RUN_A, "completed"));
+
+    press("View forecast");
+
+    expect(ui().runId).toBe(RUN_A);
+    expect(ui().tracked).toEqual([]);
+    expect(ui().modal).toBe("none");
+  });
+
+  it("keeps a failed run in the tray when its details are closed", async () => {
+    await openProgress(RUN_A, { status: "failed", stage: "failed", error: "No history." });
+    act(() => ui().settleTracked("run", RUN_A, "failed"));
+
+    fireEvent.click(screen.getByText("Close"));
+
+    expect(ui().modal).toBe("none");
+    expect(ui().tracked.map((item) => item.id)).toEqual([RUN_A]);
+  });
+});
+
+describe("a batch sent to the background", () => {
+  it("is still watched, and reopens with its retry for the measures that failed", async () => {
+    starting(hooks.batch, { id: BATCH, name: "Sales batch" });
+    await openDialog();
+    press("units");
+    press("Run 2 forecasts");
+    showBatch("running", { all: 2, completed: 0, failed: 0, active: 2 });
+
+    expect(ui().trackedDetail).toEqual({ kind: "batch", id: BATCH });
+    press("Run in background");
+
+    expect(ui().modal).toBe("none");
+    expect(ui().tracked).toMatchObject([{ kind: "batch", id: BATCH, name: "Sales batch" }]);
+
+    cleanup();
+    showBatch("partial", { all: 2, completed: 1, failed: 1, active: 0 });
+    act(() => {
+      ui().settleTracked("batch", BATCH, "failed");
+      ui().openTracked("batch", BATCH);
+    });
+    render(<ForecastModal />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry failed" }));
+
+    expect(hooks.retryBatch).toHaveBeenCalledWith(BATCH);
+  });
+
+  it("says so when the batch can no longer be read", async () => {
+    hooks.dataset = dataset();
+    act(() => {
+      ui().track({ kind: "batch", id: BATCH, name: "Sales batch" });
+      ui().openTracked("batch", BATCH);
+    });
+    showBatch("running", { all: 2, completed: 0, failed: 0, active: 2 }, true);
+    render(<ForecastModal />);
+
+    expect(await screen.findByText(/Lost track of these forecasts/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open in Reports" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop watching" })).toBeInTheDocument();
   });
 });

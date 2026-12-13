@@ -13,6 +13,7 @@ from app.schemas.forecast import (
     ForecastRunRead,
 )
 from app.services import audit_service, batch_service, forecast_service, user_service
+from app.services.job_runner import scheduler
 
 router = APIRouter(prefix="/forecast-batches", tags=["forecasts"])
 
@@ -30,6 +31,7 @@ def _read(state: batch_service.BatchState) -> ForecastBatchRead:
                 unit=measure.unit,
                 attempts=measure.attempts,
                 run=None if measure.run is None else ForecastRunRead.model_validate(measure.run),
+                queue_ahead=None if measure.run is None else scheduler.position_of(measure.run.id),
             )
             for measure in state.measures
         ],

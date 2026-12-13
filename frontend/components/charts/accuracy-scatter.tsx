@@ -115,7 +115,7 @@ export function AccuracyScatter({
         top: 0,
         right: 0,
         itemGap: 14,
-        icon: "circle",
+        data: series.map((entry) => ({ name: entry.name, icon: entry.symbol })),
         textStyle: { ...axisLabel(colors), color: colors.textSecondary },
       },
       tooltip: {

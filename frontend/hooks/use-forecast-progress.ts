@@ -23,10 +23,14 @@ export interface ForecastProgress {
 
   isPolling: boolean;
 
+  isLost: boolean;
+
   lastUpdatedAt: number | null;
+
+  heardAt: number | null;
 }
 
-const IDLE: ForecastProgress = {
+export const IDLE_PROGRESS: ForecastProgress = {
   status: "idle",
   progress: 0,
   stage: "",
@@ -37,49 +41,85 @@ const IDLE: ForecastProgress = {
   isStreaming: false,
   isReconnecting: false,
   isPolling: false,
+  isLost: false,
   lastUpdatedAt: null,
+  heardAt: null,
 };
+
+const IDLE = IDLE_PROGRESS;
 
 const MAX_STREAM_ATTEMPTS = 3;
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_CEILING_MS = 8_000;
 const POLL_INTERVAL_MS = 2_000;
+const BACKGROUND_POLL_MS = 4_000;
 const STREAM_RESUME_MS = 30_000;
+const LOST_AFTER_MISSES = 4;
+export const STALLED_AFTER_MS = 60_000;
 
 function offline(): boolean {
   return typeof navigator !== "undefined" && navigator.onLine === false;
 }
 
-type Transport = "connecting" | "streaming" | "retrying" | "polling";
+function isGone(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && (error as { status?: unknown }).status === 404
+  );
+}
+
+type Transport = "connecting" | "streaming" | "retrying" | "polling" | "background";
 
 function isTerminal(status: ForecastProgressEvent["status"]): boolean {
   return status === "completed" || status === "failed";
 }
 
+interface Followed {
+  runId: string | null;
+  ended: boolean;
+  queued: boolean;
+  newestFrame: number;
+  newestSignature: string;
+}
+
+const NOTHING_FOLLOWED: Followed = {
+  runId: null,
+  ended: false,
+  queued: false,
+  newestFrame: 0,
+  newestSignature: "",
+};
+
 export function useForecastProgress(
   runId: string | null,
   onComplete?: (event: ForecastProgressEvent) => void,
+  { live = true }: { live?: boolean } = {},
 ): ForecastProgress {
   const [state, setState] = useState<ForecastProgress>(IDLE);
 
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
+  const followed = useRef<Followed>(NOTHING_FOLLOWED);
+
   useEffect(() => {
     if (!runId) {
+      followed.current = NOTHING_FOLLOWED;
       setState(IDLE);
       return;
     }
 
     const id = runId;
-    setState({ ...IDLE, status: "pending", stage: "queued" });
+    if (followed.current.runId !== id) {
+      followed.current = { ...NOTHING_FOLLOWED, runId: id };
+      setState({ ...IDLE, status: "pending", stage: "queued" });
+    }
+    const seen = followed.current;
+    if (seen.ended) return;
 
     let done = false;
     let attempts = 0;
-    let queued = false;
-    let newestFrame = 0;
-    let newestSignature = "";
-    let currentTransport: Transport = "connecting";
+    let misses = 0;
+    let currentTransport: Transport = live ? "connecting" : "background";
     let pollInFlight = false;
     let source: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -102,8 +142,42 @@ export function useForecastProgress(
     function settle(event: ForecastProgressEvent) {
       if (done) return;
       done = true;
+      seen.ended = true;
       teardown();
       onCompleteRef.current?.(event);
+    }
+
+    function lose() {
+      if (done) return;
+      done = true;
+      seen.ended = true;
+      teardown();
+      setState((previous) => ({
+        ...previous,
+        isStreaming: false,
+        isReconnecting: false,
+        isPolling: false,
+        isLost: true,
+      }));
+    }
+
+    function missed(error: unknown) {
+      if (done) return;
+      if (isGone(error)) {
+        lose();
+        return;
+      }
+      if (offline()) return;
+      misses += 1;
+      if (misses < LOST_AFTER_MISSES) return;
+      setState((previous) => (previous.isLost ? previous : { ...previous, isLost: true }));
+    }
+
+    function reached() {
+      if (misses >= LOST_AFTER_MISSES) {
+        setState((previous) => (previous.isLost ? { ...previous, isLost: false } : previous));
+      }
+      misses = 0;
     }
 
     function apply(
@@ -111,6 +185,7 @@ export function useForecastProgress(
       transport: Transport,
     ): boolean {
       if (done) return false;
+      reached();
       const signature =
         event.updated_at ??
         [
@@ -121,18 +196,18 @@ export function useForecastProgress(
           event.error,
           event.queue_ahead,
         ].join(":");
-      if (signature === newestSignature) return false;
+      if (signature === seen.newestSignature) return false;
       const parsed = event.updated_at
         ? Date.parse(event.updated_at)
         : Number.NaN;
       const frameTime = Number.isNaN(parsed) ? Date.now() : parsed;
 
-      if (frameTime < newestFrame && !isTerminal(event.status)) return false;
-      newestFrame = frameTime;
-      newestSignature = signature;
+      if (frameTime < seen.newestFrame && !isTerminal(event.status)) return false;
+      seen.newestFrame = frameTime;
+      seen.newestSignature = signature;
 
       const waiting = event.stage === "waiting";
-      if (waiting) queued = true;
+      if (waiting) seen.queued = true;
 
       setState({
         status: event.status,
@@ -141,11 +216,13 @@ export function useForecastProgress(
         message: event.message,
         error: event.error,
         queueAhead: waiting ? (event.queue_ahead ?? 0) : null,
-        hasQueued: queued,
+        hasQueued: seen.queued,
         isStreaming: !isTerminal(event.status) && transport === "streaming",
         isReconnecting: !isTerminal(event.status) && transport === "retrying",
         isPolling: !isTerminal(event.status) && transport === "polling",
+        isLost: false,
         lastUpdatedAt: frameTime,
+        heardAt: Date.now(),
       });
       if (isTerminal(event.status)) settle(event);
       return true;
@@ -168,30 +245,31 @@ export function useForecastProgress(
     }
 
     function startPolling() {
-      scheduleStreamResume();
+      if (live) scheduleStreamResume();
       if (pollTimer || done) return;
 
-      currentTransport = "polling";
+      currentTransport = live ? "polling" : "background";
       setState((previous) => ({
         ...previous,
         isStreaming: false,
         isReconnecting: false,
-        isPolling: true,
+        isPolling: live,
       }));
 
       const check = async () => {
         if (done || pollInFlight) return;
         pollInFlight = true;
         try {
-          apply(await getForecastProgress(id, controller.signal), "polling");
-        } catch {
+          apply(await getForecastProgress(id, controller.signal), currentTransport);
+        } catch (error) {
+          missed(error);
         } finally {
           pollInFlight = false;
         }
       };
 
       void check();
-      pollTimer = setInterval(() => void check(), POLL_INTERVAL_MS);
+      pollTimer = setInterval(() => void check(), live ? POLL_INTERVAL_MS : BACKGROUND_POLL_MS);
     }
 
     function connect() {
@@ -297,11 +375,21 @@ export function useForecastProgress(
       connect();
     }
 
+    if (!live) {
+      startPolling();
+      return () => {
+        done = true;
+        teardown();
+      };
+    }
+
     void Promise.resolve(getForecastProgress(id, controller.signal))
       .then((event) => {
-        if (event && newestFrame === 0) apply(event, currentTransport);
+        if (event && seen.newestFrame === 0) apply(event, currentTransport);
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (isGone(error)) lose();
+      });
     connect();
     window.addEventListener("online", onOnline);
     return () => {
@@ -309,9 +397,42 @@ export function useForecastProgress(
       window.removeEventListener("online", onOnline);
       teardown();
     };
-  }, [runId]);
+  }, [runId, live]);
 
   return state;
+}
+
+export const QUEUED_STAGES = new Set(["queued", "requeued", "waiting"]);
+
+export function queueLabel(ahead: number | null | undefined): string {
+  if (ahead === null || ahead === undefined) return "Queued";
+  return ahead === 0 ? "Queued · next in line" : `Queued · ${ahead} ahead`;
+}
+
+export type RunPhase = "queued" | "running" | "completed" | "failed" | "cancelled" | "lost";
+
+export function runPhase(progress: ForecastProgress): RunPhase {
+  if (progress.status === "completed") return "completed";
+  if (progress.status === "failed") return progress.stage === "cancelled" ? "cancelled" : "failed";
+  if (progress.isLost) return "lost";
+  if (progress.status !== "running" || QUEUED_STAGES.has(progress.stage)) return "queued";
+  return "running";
+}
+
+export function useStalled(heardAt: number | null, working: boolean): boolean {
+  const [stalled, setStalled] = useState(false);
+
+  useEffect(() => {
+    setStalled(false);
+    if (!working || heardAt === null) return;
+    const quiet = setTimeout(
+      () => setStalled(true),
+      Math.max(0, heardAt + STALLED_AFTER_MS - Date.now()),
+    );
+    return () => clearTimeout(quiet);
+  }, [heardAt, working]);
+
+  return stalled;
 }
 
 export const RUN_STAGES = [
@@ -335,6 +456,7 @@ export function stagesFor(grouped: boolean, queued = false): string[] {
 export function useElapsed(
   startedAt: number | null,
   running: boolean,
+  endedAt: number | null = null,
 ): string | null {
   const [seconds, setSeconds] = useState<number | null>(null);
 
@@ -344,12 +466,12 @@ export function useElapsed(
       return;
     }
     const read = () =>
-      setSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+      setSeconds(Math.max(0, Math.floor(((endedAt ?? Date.now()) - startedAt) / 1000)));
     read();
-    if (!running) return;
+    if (!running || endedAt !== null) return;
     const tick = setInterval(read, 1000);
     return () => clearInterval(tick);
-  }, [startedAt, running]);
+  }, [startedAt, running, endedAt]);
 
   if (seconds === null) return null;
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

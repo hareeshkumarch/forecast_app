@@ -1,40 +1,159 @@
 "use client";
 
-import { CheckCircle2, ChevronRight, Clock, Loader2, TriangleAlert, X } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { create } from "zustand";
 
-import { useRefreshDashboard } from "@/hooks/use-dashboard";
-import { type ForecastProgress, useForecastProgress } from "@/hooks/use-forecast-progress";
+import {
+  useForecastBatch,
+  useForecastRun,
+  useRefreshDashboard,
+  useRetryForecastBatch,
+} from "@/hooks/use-dashboard";
+import {
+  IDLE_PROGRESS,
+  type ForecastProgress,
+  useForecastProgress,
+} from "@/hooks/use-forecast-progress";
 import { humanizeModel } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { toast } from "@/stores/toast-store";
 import { useUiStore } from "@/stores/ui-store";
+import type { ForecastBatch, ForecastProgressEvent, ForecastRun } from "@/types/api";
 
-const IDLE: ForecastProgress = {
-  status: "idle",
-  progress: 0,
-  stage: "",
-  message: null,
-  error: null,
-  queueAhead: null,
-  hasQueued: false,
-  isStreaming: false,
-  isReconnecting: false,
-  isPolling: false,
-  lastUpdatedAt: null,
-};
+export interface WatchedRun {
+  progress: ForecastProgress;
+  run: ForecastRun | undefined;
+}
 
-const ForecastProgressContext = createContext<ForecastProgress>(IDLE);
+export interface WatchedBatch {
+  batch: ForecastBatch | undefined;
+  lost: boolean;
+  heardAt: number | null;
+}
 
-export function useActiveForecastProgress(): ForecastProgress {
-  return useContext(ForecastProgressContext);
+interface ForecastActivity {
+  runs: Record<string, WatchedRun>;
+  batches: Record<string, WatchedBatch>;
+}
+
+export const useForecastActivity = create<ForecastActivity>(() => ({ runs: {}, batches: {} }));
+
+const UNSEEN_RUN: WatchedRun = { progress: IDLE_PROGRESS, run: undefined };
+const UNSEEN_BATCH: WatchedBatch = { batch: undefined, lost: false, heardAt: null };
+
+export function useWatchedRun(id: string | null): WatchedRun {
+  return useForecastActivity((state) => (id ? state.runs[id] : undefined)) ?? UNSEEN_RUN;
+}
+
+export function useWatchedBatch(id: string | null): WatchedBatch {
+  return useForecastActivity((state) => (id ? state.batches[id] : undefined)) ?? UNSEEN_BATCH;
+}
+
+function without<T>(entries: Record<string, T>, id: string): Record<string, T> {
+  const kept = { ...entries };
+  delete kept[id];
+  return kept;
+}
+
+function RunWatcher({
+  id,
+  live,
+  onSettled,
+}: {
+  id: string;
+  live: boolean;
+  onSettled: (event: ForecastProgressEvent) => void;
+}) {
+  const progress = useForecastProgress(id, onSettled, { live });
+  const { data: run, refetch } = useForecastRun(id);
+
+  const { status } = progress;
+  const knownStatus = useRef(status);
+  useEffect(() => {
+    if (knownStatus.current === status) return;
+    knownStatus.current = status;
+    void refetch();
+  }, [status, refetch]);
+
+  useEffect(() => {
+    useForecastActivity.setState((state) => ({ runs: { ...state.runs, [id]: { progress, run } } }));
+  }, [id, progress, run]);
+
+  useEffect(
+    () => () => useForecastActivity.setState((state) => ({ runs: without(state.runs, id) })),
+    [id],
+  );
+
+  return null;
+}
+
+function BatchWatcher({ id }: { id: string }) {
+  const { data: batch, isError: lost } = useForecastBatch(id);
+  const { mutate: retryFailed } = useRetryForecastBatch();
+  const refreshDashboard = useRefreshDashboard();
+  const refresh = useRef(refreshDashboard);
+  refresh.current = refreshDashboard;
+
+  const pulse =
+    batch?.measures
+      .map(({ run }) =>
+        [run?.status, run?.stage, run?.progress, run?.progress_updated_at].join(":"),
+      )
+      .join("|") ?? null;
+  const [heardAt, setHeardAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (pulse !== null) setHeardAt(Date.now());
+  }, [pulse]);
+
+  useEffect(() => {
+    useForecastActivity.setState((state) => ({
+      batches: { ...state.batches, [id]: { batch, lost, heardAt } },
+    }));
+  }, [id, batch, lost, heardAt]);
+
+  useEffect(
+    () => () => useForecastActivity.setState((state) => ({ batches: without(state.batches, id) })),
+    [id],
+  );
+
+  useEffect(() => {
+    if (!batch) return;
+    const ui = useUiStore.getState();
+    const tracked = ui.tracked.find((item) => item.kind === "batch" && item.id === id);
+    if (!tracked) return;
+    if (batch.state === "running") {
+      ui.resumeTracked("batch", id);
+      return;
+    }
+    if (tracked.outcome !== null) return;
+
+    ui.settleTracked("batch", id, batch.state === "completed" ? "completed" : "failed");
+    refresh.current();
+
+    const { all, completed, failed } = batch.counts;
+    if (batch.state === "completed") {
+      toast.action(
+        "success",
+        batch.name,
+        { label: "Show details", onClick: () => useUiStore.getState().openTracked("batch", id) },
+        `${completed} of ${all} finished`,
+      );
+      return;
+    }
+    toast.action(
+      "error",
+      batch.name,
+      { label: "Retry failed", onClick: () => retryFailed(id) },
+      `${completed} finished · ${failed} failed`,
+    );
+  }, [batch, id, retryFailed]);
+
+  return null;
 }
 
 export function ForecastRunProvider({ children }: { children: ReactNode }) {
-  const activeRunId = useUiStore((state) => state.activeRunId);
-  const setRunId = useUiStore((state) => state.setRunId);
-  const closeModal = useUiStore((state) => state.closeModal);
+  const tracked = useUiStore((state) => state.tracked);
+  const liveRunId = useUiStore((state) => state.activeRunId);
   const refreshDashboard = useRefreshDashboard();
   const router = useRouter();
   const pathname = usePathname();
@@ -42,16 +161,19 @@ export function ForecastRunProvider({ children }: { children: ReactNode }) {
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
 
-  const progress = useForecastProgress(activeRunId, (event) => {
-    useUiStore.getState().finishActiveRun();
+  function announce(event: ForecastProgressEvent) {
+    const id = event.run_id;
+    const ui = useUiStore.getState();
+    const run = ui.tracked.find((item) => item.kind === "run" && item.id === id);
+    if (!run || run.outcome !== null) return;
+
+    const name = run.name ?? useForecastActivity.getState().runs[id]?.run?.name ?? null;
+    const named = (text: string) => (name ? `${name} · ${text}` : text);
 
     if (event.status === "completed") {
-      setRunId(event.run_id);
+      ui.settleTracked("run", id, "completed");
+      ui.setRunId(id);
       refreshDashboard();
-
-      const winner = event.selected_model
-        ? `${humanizeModel(event.selected_model)} won the backtest.`
-        : "The dashboard now reflects this run.";
 
       toast.action(
         "success",
@@ -59,35 +181,59 @@ export function ForecastRunProvider({ children }: { children: ReactNode }) {
         {
           label: pathnameRef.current === "/dashboard" ? "See the numbers" : "View forecast",
           onClick: () => {
-            closeModal();
+            const latest = useUiStore.getState();
+            latest.setRunId(id);
+            latest.stopTracking("run", id);
+            latest.closeModal();
             if (pathnameRef.current !== "/dashboard") router.push("/dashboard");
           },
         },
-        winner,
+        named(
+          event.selected_model
+            ? `${humanizeModel(event.selected_model)} won the backtest.`
+            : "The dashboard now reflects this run.",
+        ),
       );
       return;
     }
 
-    if (event.status === "failed") {
-      if (event.stage === "cancelled") {
-        toast.info("Forecast cancelled", "No more model work will be started for this run.");
-        return;
-      }
-      toast.action(
-        "error",
-        "Forecast failed",
-        { label: "Show details", onClick: () => useUiStore.getState().openModal("configure-forecast") },
-        event.error ?? "The run did not finish.",
+    if (event.stage === "cancelled") {
+      ui.settleTracked("run", id, "cancelled");
+      toast.info(
+        "Forecast cancelled",
+        named("No more model work will be started for this run."),
       );
+      return;
     }
-  });
 
-  useTabTitleProgress(progress);
+    ui.settleTracked("run", id, "failed");
+    toast.action(
+      "error",
+      "Forecast failed",
+      { label: "Show details", onClick: () => useUiStore.getState().openTracked("run", id) },
+      named(event.error ?? "The run did not finish."),
+    );
+  }
+
+  const newestRunId = tracked.filter((item) => item.kind === "run").at(-1)?.id ?? null;
+  useTabTitleProgress(useWatchedRun(liveRunId ?? newestRunId).progress);
 
   return (
-    <ForecastProgressContext.Provider value={progress}>
+    <>
+      {tracked.map((item) =>
+        item.kind === "run" ? (
+          <RunWatcher
+            key={`run:${item.id}`}
+            id={item.id}
+            live={item.id === liveRunId}
+            onSettled={announce}
+          />
+        ) : (
+          <BatchWatcher key={`batch:${item.id}`} id={item.id} />
+        ),
+      )}
       {children}
-    </ForecastProgressContext.Provider>
+    </>
   );
 }
 
@@ -121,73 +267,4 @@ function useTabTitleProgress(progress: ForecastProgress): void {
       document.title = base;
     };
   }, [progress.status, progress.progress, progress.queueAhead]);
-}
-
-export function ForecastRunPill() {
-  const activeRunId = useUiStore((state) => state.activeRunId);
-  const modal = useUiStore((state) => state.modal);
-  const openModal = useUiStore((state) => state.openModal);
-  const setActiveRun = useUiStore((state) => state.setActiveRun);
-  const progress = useActiveForecastProgress();
-
-  if (!activeRunId || modal === "configure-forecast") return null;
-
-  const done = progress.status === "completed";
-  const failed = progress.status === "failed";
-  const percent = Math.round(progress.progress * 100);
-  const queued = progress.queueAhead !== null;
-
-  return (
-    <div
-      className={cn(
-        "fixed bottom-3 left-3 z-40 flex items-center gap-1 rounded-card border shadow-popover",
-        "bg-surface pl-1 pr-1 text-caption",
-        failed ? "border-negative-border" : done ? "border-positive-border" : "border-border",
-      )}
-      role="status"
-    >
-      <button
-        type="button"
-        onClick={() => openModal("configure-forecast")}
-        className="flex min-h-9 items-center gap-2 rounded-button px-2 transition-colors duration-fast hover:bg-surface-muted"
-      >
-        {done ? (
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-positive" aria-hidden />
-        ) : failed ? (
-          <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-negative" aria-hidden />
-        ) : queued ? (
-          <Clock className="h-3.5 w-3.5 shrink-0 text-text-muted" aria-hidden />
-        ) : (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" aria-hidden />
-        )}
-        <span className="font-medium text-text-primary">
-          {done
-            ? "Forecast ready"
-            : failed
-              ? "Forecast failed"
-              : queued
-                ? progress.queueAhead === 0
-                  ? "Queued — next in line"
-                  : `Queued — ${progress.queueAhead} ahead`
-                : `Forecasting… ${percent}%`}
-        </span>
-        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-muted" aria-hidden />
-      </button>
-
-      <span aria-live="polite" className="sr-only">
-        {done ? "Forecast complete." : failed ? "Forecast failed." : ""}
-      </span>
-
-      {done || failed ? (
-        <button
-          type="button"
-          aria-label="Dismiss"
-          onClick={() => setActiveRun(null)}
-          className="mr-0.5 rounded-button p-1.5 text-text-muted transition-colors duration-fast hover:bg-surface-muted hover:text-text-primary"
-        >
-          <X className="h-3.5 w-3.5" aria-hidden />
-        </button>
-      ) : null}
-    </div>
-  );
 }

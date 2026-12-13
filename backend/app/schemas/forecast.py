@@ -17,7 +17,7 @@ from typing_extensions import Self  # noqa: UP035
 
 from app.core.config import MAX_BACKTEST_FOLDS, MAX_GROUPING_DEPTH
 from app.datasets.queries import DEFAULT_MAX_SERIES
-from app.forecasting.frequency import as_moment
+from app.forecasting.frequency import LONGEST_HORIZON, as_moment
 from app.models.enums import (
     ForecastFrequency,
     GapFill,
@@ -52,7 +52,7 @@ def _accuracy(wmape: float | None) -> float | None:
     return None if value != value else round(value, 2)
 
 
-Horizon = Annotated[int, Field(ge=1, le=365)]
+Horizon = Annotated[int, Field(ge=1, le=LONGEST_HORIZON)]
 Folds = Annotated[int, Field(ge=1, le=MAX_BACKTEST_FOLDS)]
 TreeDepth = Annotated[int, Field(ge=1, le=10)]
 LearningRate = Annotated[float, Field(gt=0.0, le=1.0)]
@@ -559,6 +559,7 @@ class BatchMeasureRead(BaseModel):
     unit: str | None
     attempts: NonNegativeInt
     run: ForecastRunRead | None
+    queue_ahead: NonNegativeInt | None = None
 
 
 class ForecastBatchRead(BaseModel):

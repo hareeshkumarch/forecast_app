@@ -23,8 +23,8 @@ import {
   tooltipRow,
   tooltipStyle,
 } from "@/lib/chart-theme";
-import { FORECAST_VIEW_LABELS, formatCompact, periodFormatter } from "@/lib/format";
-import { labelGranularity, periodsPerYear } from "@/lib/periods";
+import { FORECAST_VIEW_LABELS, formatCompact, formatInteger, periodFormatter } from "@/lib/format";
+import { labelGranularity, periodWord, periodsPerYear } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { useThemeRevision } from "@/stores/prefs-store";
 import { useUiStore } from "@/stores/ui-store";
@@ -54,6 +54,14 @@ function displayWindow(
     offset,
     trimmed: offset,
   };
+}
+
+function historyShown(data: ForecastPointsResponse, history?: number): string | null {
+  const boundary = data.boundary_index ?? data.points.length;
+  const { trimmed } = displayWindow(data.points, boundary, history);
+  if (trimmed === 0) return null;
+  const unit = periodWord(data.frequency, boundary);
+  return `Last ${formatInteger(boundary - trimmed)} of ${formatInteger(boundary)} ${unit} of history`;
 }
 
 function buildOption(
@@ -297,6 +305,7 @@ export function ForecastVsActual({
   );
 
   const empty = data && data.points.length > 0 ? null : true;
+  const shown = data ? historyShown(data) : null;
 
   return (
     <Panel
@@ -370,6 +379,9 @@ export function ForecastVsActual({
       }
     >
       {option ? <EChart option={option} ariaLabel="Forecast versus actual over time" /> : null}
+      {shown ? (
+        <p className="px-1 pt-2 text-caption text-text-muted">{shown}. Enlarge to see everything.</p>
+      ) : null}
     </Panel>
   );
 }
@@ -398,6 +410,7 @@ function Enlarged({ data, view }: { data: ForecastPointsResponse; view: Forecast
     [data, view, history, band, revision],
   );
 
+  const shown = historyShown(data, history);
   const boundary = data.boundary_index ?? data.points.length;
   const rows = useMemo(
     () => [...data.points].reverse().map((point, index) => ({
@@ -438,6 +451,8 @@ function Enlarged({ data, view }: { data: ForecastPointsResponse; view: Forecast
           />
           Show the likely range
         </label>
+
+        {shown ? <p className="text-caption text-text-muted">{shown}</p> : null}
       </div>
 
       <div className="h-[min(46vh,380px)]">

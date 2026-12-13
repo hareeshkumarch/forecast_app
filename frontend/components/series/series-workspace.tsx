@@ -53,7 +53,7 @@ const SORTS: { value: SeriesSort; label: string; hint: string }[] = [
     label: "Biggest risk",
     hint: "Where the most money could be wrong",
   },
-  { value: "wmape", label: "Least accurate", hint: "The lines we trust least, first" },
+  { value: "wmape", label: "Least accurate", hint: "The series we trust least, first" },
   { value: "forecast_total", label: "Biggest", hint: "The largest numbers first" },
   { value: "label", label: "Name", hint: "Alphabetical" },
 ];
@@ -62,21 +62,21 @@ const LEVELS = [
   {
     value: "all",
     label: "Every level",
-    hint: "The total, the groups, and every single line",
+    hint: "The total, the groups, and every single series",
   },
   {
     value: "leaf",
-    label: "Individual lines only",
+    label: "Individual series only",
     hint: "Skip the totals and groups above them",
   },
 ];
 
 const STATES: { value: "all" | SeriesStatus; label: string; hint: string }[] = [
-  { value: "all", label: "Any state", hint: "However the line was arrived at" },
+  { value: "all", label: "Any state", hint: "However the series was arrived at" },
   {
     value: "forecast",
     label: "Fitted",
-    hint: "Forecast from this line's own history",
+    hint: "Forecast from the series' own history",
   },
   {
     value: "estimated",
@@ -86,7 +86,7 @@ const STATES: { value: "all" | SeriesStatus; label: string; hint: string }[] = [
   {
     value: "pooled",
     label: "Pooled",
-    hint: "The long tail, forecast together as one line",
+    hint: "The long tail, forecast together as one series",
   },
   {
     value: "blocked",
@@ -128,7 +128,7 @@ export function SeriesWorkspace() {
           </h1>
           <p className="mt-0.5 text-caption text-text-muted">
             {run?.group_by.length
-              ? `${run.series_count.toLocaleString()} lines, broken down by ${run.group_by.join(" and ")}`
+              ? `${run.series_count.toLocaleString()} series, broken down by ${run.group_by.join(" and ")}`
               : "Forecasts broken down by whatever a run was split on"}
           </p>
         </header>
@@ -160,7 +160,7 @@ export function SeriesWorkspace() {
             <EmptyState
               icon={SlidersHorizontal}
               title="This run forecasts one total"
-              message="Choose what to break the forecast down by when you start a run — product by store, account by service — and each combination gets forecast on its own."
+              message="Choose what to break the forecast down by when you start a run — product by store, account by service — and each series gets forecast on its own."
               action={<NewForecastButton label="Run a broken-down forecast" />}
             />
           </Card>
@@ -286,8 +286,8 @@ function SeriesTable({
             title="Where the error actually is"
             subtitle={
               population.total > population.rows.length
-                ? `The ${population.rows.length} biggest of ${population.total.toLocaleString()} lines, by what is at stake`
-                : "Every line, by size against how wrong it tends to be"
+                ? `The ${population.rows.length} biggest of ${population.total.toLocaleString()} series, by what is at stake`
+                : "Every series, by size against how wrong it tends to be"
             }
           />
           <div className="px-2 pb-2">
@@ -305,7 +305,7 @@ function SeriesTable({
           title="Where to look first"
           subtitle={
             sort === "value_at_risk"
-              ? "The lines where the most money could be wrong, at the top"
+              ? "The series where the most money could be wrong, at the top"
               : SORTS.find((s) => s.value === sort)?.hint
           }
         />
@@ -339,7 +339,7 @@ function SeriesTable({
             disabled={!features.seriesStatusFilter}
             label={
               features.seriesStatusFilter
-                ? "How the line was arrived at"
+                ? "How the series was arrived at"
                 : "Filtering by state needs a newer backend than this one"
             }
             className="w-full sm:w-[168px]"
@@ -414,7 +414,7 @@ function SeriesTable({
                     </th>
                     <th
                       className="px-3 py-2 text-right font-medium"
-                      title="How accurate we expect this line to be, from testing on its past"
+                      title="How accurate we expect this series to be, from backtest folds on its past"
                     >
                       {scored ? "Expected" : "Accuracy"}
                     </th>
@@ -429,7 +429,7 @@ function SeriesTable({
                     ) : null}
                     <th
                       className="px-4 py-2 text-right font-medium"
-                      title="How much of this line's forecast its own error could be wrong about"
+                      title="How much of this series' forecast its own error could be wrong about"
                     >
                       At risk
                     </th>

@@ -20,9 +20,12 @@ from app.database.base import utcnow
 from app.database.exposure import reachable_tables
 from app.database.session import active_target
 from app.forecasting import availability
+from app.forecasting.drivers import MAX_DRIVERS
+from app.forecasting.engine import LEAF_MODELS
+from app.forecasting.frequency import HORIZON_LIMITS
 from app.forecasting.models import label_for
 from app.models.entities import ForecastRun
-from app.models.enums import ModelKind, RunStatus
+from app.models.enums import ForecastFrequency, ModelKind, RunStatus
 from app.schemas.common import StrictModel
 from app.services import artifact_service, capacity_service, retention_service
 from app.services.job_runner import executors, scheduler
@@ -47,6 +50,11 @@ class CapabilitiesResponse(BaseModel):
     models: tuple[ModelCapabilityRead, ...]
     max_grouping_depth: Annotated[int, Field(ge=1)] = MAX_GROUPING_DEPTH
     max_covariates: Annotated[int, Field(ge=1)] = MAX_COVARIATES
+    max_drivers_used: Annotated[int, Field(ge=1)] = MAX_DRIVERS
+    per_series_models: tuple[ModelKind, ...] = LEAF_MODELS
+    horizon_limits: dict[ForecastFrequency, Annotated[int, Field(ge=1)]] = Field(
+        default_factory=lambda: dict(HORIZON_LIMITS)
+    )
 
     @computed_field
     @property
