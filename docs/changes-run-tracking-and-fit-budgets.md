@@ -100,23 +100,27 @@ An audit of the app found three things:
 
 ## Work in another session (not on this branch)
 
-A second session is working in a separate worktree on branch
-`claude/audit-perf-fixes`. As of this note it has **no commits and is not on
-GitHub**; the summary below is read from its changed files and new test names
-and has not been reviewed here.
+A second session worked in a separate worktree on branch
+`claude/audit-perf-fixes`. It is pushed to GitHub at `b738250` (five commits on
+top of `main`), **not merged, no pull request**. The summary below is taken from
+its commit messages; the code has not been reviewed from this branch.
 
-- **Fewer database round trips per request.** The signed-in account is read
-  once per request, and a database session sends nothing until its first read.
-- **Streams do not hold a database session.** The progress stream closes its
-  session before streaming starts, and a refused stream never reaches the
-  workspace lookup.
-- **Mapping cache.** Column-mapping work is cached (`mapping_service.py`).
-- **Frontend structure.** App pages move under an `(app)` route group with its
-  own layout, the root providers are slimmed, and the landing page artwork and
-  theme toggle are reworked.
+- **The progress stream no longer holds a database connection** while it is
+  open (`dc74c0c`).
+- **Fewer database round trips.** A request that never reads opens no
+  transaction, and the caller's account is read once per request (`88c505d`).
+- **Dataset mapping and coverage are faster**, and coverage is fixed for tables
+  with covariates (`e72e699`).
+- **The landing page is lighter.** The signed-in app's code, font and
+  prefetches stay off it; the app pages move under an `(app)` route group
+  (`46a2ce2`).
 
-Both branches change `frontend/lib/api.ts`, `frontend/app/globals.css` and the
-forecast API schema, so they need reconciling before either is merged.
+The two branches change no file in common, and a trial merge of one into the
+other is clean, so they can be merged to `main` in either order. One thing to
+know: that branch moves the page files to `frontend/app/(app)/<route>/page.tsx`.
+
+Neither branch needs a database migration. That branch's own deployment needs,
+if any, are not covered here.
 
 ## Deploying
 
